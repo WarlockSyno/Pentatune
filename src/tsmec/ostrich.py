@@ -1,0 +1,646 @@
+"""Moates Ostrich 2.0 EPROM emulator: read/write the ROM and live-update a tune.
+
+Protocol (Moates hardware protocols v19, and MP Tune's own Ostrich routines):
+
+- 921600 baud, 8-N-1. Every request ends in CS = sum of the request bytes & 0xFF.
+- 'V''V' -> major, minor, 'O'. MP Tune takes major >= 20 with 'O' as an Ostrich.
+- 'Z''R' n MMSB MSB CS          -> n*256 bytes + CS     bulk read from MMSB:MSB:00
+- 'Z''W' n MMSB MSB data CS     -> 'O'                  bulk write, n*256 bytes
+- 'R' n MSB LSB CS              -> n bytes + CS         small read (n = 0 means 256)
+- 'W' n MSB LSB data CS         -> 'O'                  small write
+- Anything other than 'O' (usually '?') is a failure: bad checksum or command.
+
+The 32K T-SMEC ROM sits at the top of the Ostrich's 64K window, so file
+offset 0 of the BIN is emulator address 0x8000, the same as the ECU sees it.
+MP Tune reads and writes 4K blocks from page (65536 - size) / 256.
+
+Live update works like MP Tune's "auto update the Ostrich": after each edit,
+only the changed bytes go over (one 'W' per run of changes), followed by the
+checksum fix-up byte (0xFF50, where MP Tuner puts it), so the image stays valid for fault 53 at the next key-on.
+Each write is read back and compared.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+
+from .build import checksum
+from .cal.parser import CalFile
+
+BAUD = 921600
+ROM_SIZE = 0x8000
+ROM_BASE = 0x10000 - ROM_SIZE
+BLOCK = 0x1000          # bulk transfer size, as MP Tune uses
+SMALL_MAX = 255         # largest 'W' / 'R' payload we send in one command
+OK = ord("O")
+
+
+class OstrichError(RuntimeError):
+    pass
+
+
+class VerifyError(OstrichError):
+    """Read-back differs after one retry of the bad blocks. `mismatches` is [(address, wrote, read)],
+    the first few; `blocks` the 4K block addresses that still differ."""
+
+    def __init__(self, blocks: list[int], mismatches: list[tuple[int, int, int]], total: int):
+        self.blocks, self.mismatches, self.total = blocks, mismatches, total
+        first = ", ".join(f"{a:#06x} wrote {w:02X} read {r:02X}" for a, w, r in mismatches[:4])
+        super().__init__(f"verify failed: {total} byte(s) differ in block(s) "
+                         f"{', '.join(f'{b:#06x}' for b in blocks)} after a retry ({first})")
+
+
+def _cs(data: bytes | bytearray) -> int:
+    return sum(data) & 0xFF
+
+
+def _check_range(addr: int, n: int) -> None:
+    """Small reads and writes stay inside the 64K address space (a 16-bit address would wrap)."""
+    if addr < 0 or addr + n > 0x10000:
+        raise ValueError(f"{n} byte(s) at {addr:#06x} run past the end of the Ostrich's address space")
+
+
+def _untraced(fn):
+    """While a trace streams, the Ostrich only listens for 't': pause it around any other command
+    and start it again afterwards (only if the command worked)."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(self, *a, **k):
+        if not getattr(self, "tracing", False):
+            return fn(self, *a, **k)
+        args = self._trace_args
+        self.stop_trace()
+        out = fn(self, *a, **k)
+        self.start_trace(*args)
+        return out
+    return run
+
+
+class Ostrich:
+    """One Ostrich on a serial port (or anything with write/read/reset_input_buffer)."""
+    name = "Ostrich"
+    has_banks = True
+    can_trace = True
+    uncommitted = False      # an Ostrich keeps what it's sent (it's battery/flash backed)
+
+    def __init__(self, port, timeout: float = 1.0):
+        if isinstance(port, str):
+            import serial
+            port = serial.Serial(port, BAUD, timeout=timeout)
+        self.port = port
+        self.version = ""
+
+    def close(self):
+        try:
+            self.port.close()
+        except Exception:
+            pass
+
+    def _read(self, n: int, what: str) -> bytes:
+        r = self.port.read(n)
+        if len(r) != n:
+            try:
+                self.port.reset_input_buffer()   # a late reply must not be taken as the next command's answer
+            except Exception:
+                pass
+            raise OstrichError(f"{what}: expected {n} bytes, got {len(r)} (timeout)")
+        return r
+
+    def _ack(self, what: str):
+        r = self._read(1, what)
+        if r[0] != OK:
+            raise OstrichError(f"{what}: Ostrich answered {r!r} instead of 'O' (checksum or command rejected)")
+
+    def detect(self) -> str:
+        self.port.reset_input_buffer()
+        self.port.write(b"VV")
+        r = self._read(3, "version")
+        if r[2] != OK or r[0] < 20:
+            raise OstrichError(f"not an Ostrich 2.0 (version reply {r.hex(' ')})")
+        self.version = f"{r[0]}.{r[1]:02d}"
+        return self.version
+
+    # ----- bulk -----
+    @_untraced
+    def read_rom(self, size: int = ROM_SIZE) -> bytes:
+        out = bytearray()
+        for addr in range(0x10000 - size, 0x10000, BLOCK):
+            req = bytes([ord("Z"), ord("R"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF])
+            self.port.write(req + bytes([_cs(req)]))
+            data = self._read(BLOCK + 1, f"read {addr:#06x}")
+            if _cs(data[:-1]) != data[-1]:
+                raise OstrichError(f"read {addr:#06x}: checksum mismatch")
+            out += data[:-1]
+        return bytes(out)
+
+    @_untraced
+    def write_rom(self, image: bytes, verify: bool = True) -> None:
+        size = len(image)
+        if size % BLOCK or size > 0x10000:
+            raise OstrichError(f"image size {size} is not a whole number of 4K blocks")
+        base = 0x10000 - size
+        for off in range(0, size, BLOCK):
+            self._write_block(base + off, image[off:off + BLOCK])
+        if not verify:
+            return
+        bad = self._bad_blocks(image)
+        for addr in bad:                    # one retry of just the blocks that came back wrong
+            off = addr - base
+            self._write_block(addr, image[off:off + BLOCK])
+        if bad and (still := self._bad_blocks(image, only=bad)):
+            got = {a: self._read_block(a) for a in still}
+            mism = [(a + i, image[a - base + i], got[a][i]) for a in still for i in range(BLOCK)
+                    if got[a][i] != image[a - base + i]]
+            raise VerifyError(still, mism[:16], len(mism))
+
+    def _write_block(self, addr: int, data: bytes):
+        req = bytes([ord("Z"), ord("W"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF]) + bytes(data)
+        self.port.write(req + bytes([_cs(req)]))
+        self._ack(f"write {addr:#06x}")
+
+    def _read_block(self, addr: int) -> bytes:
+        req = bytes([ord("Z"), ord("R"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF])
+        self.port.write(req + bytes([_cs(req)]))
+        data = self._read(BLOCK + 1, f"read {addr:#06x}")
+        if _cs(data[:-1]) != data[-1]:
+            raise OstrichError(f"read {addr:#06x}: checksum mismatch")
+        return data[:-1]
+
+    def _bad_blocks(self, image: bytes, only: list[int] | None = None) -> list[int]:
+        base = 0x10000 - len(image)
+        addrs = only if only is not None else range(base, 0x10000, BLOCK)
+        return [a for a in addrs if self._read_block(a) != bytes(image[a - base:a - base + BLOCK])]
+
+    # ----- small -----
+    @_untraced
+    def read(self, addr: int, n: int) -> bytes:
+        if not 1 <= n <= 256:
+            raise ValueError("read 1 to 256 bytes at a time")
+        _check_range(addr, n)
+        req = bytes([ord("R"), n & 0xFF, addr >> 8, addr & 0xFF])
+        self.port.write(req + bytes([_cs(req)]))
+        data = self._read(n + 1, f"read {addr:#06x}")
+        if _cs(data[:-1]) != data[-1]:
+            raise OstrichError(f"read {addr:#06x}: checksum mismatch")
+        return data[:-1]
+
+    @_untraced
+    def write(self, addr: int, data: bytes, verify: bool = True) -> None:
+        _check_range(addr, len(data))
+        for i in range(0, len(data), SMALL_MAX):
+            chunk = data[i:i + SMALL_MAX]
+            a = addr + i
+            req = bytes([ord("W"), len(chunk), a >> 8, a & 0xFF]) + chunk
+            self.port.write(req + bytes([_cs(req)]))
+            self._ack(f"write {a:#06x}")
+            if verify and self.read(a, len(chunk)) != chunk:
+                raise OstrichError(f"verify failed at {a:#06x}")
+
+    # ----- banks (Ostrich 2.0 holds eight 64K banks, 0-7) -----
+    def _bank_cmd(self, *body: int) -> None:
+        req = bytes([ord("B"), *body])
+        self.port.write(req + bytes([_cs(req)]))
+
+    @_untraced
+    def set_rw_bank(self, n: int) -> None:
+        """Bank that reads and writes go to (volatile, resets to 0 at power-up)."""
+        self._check_bank(n)
+        self._bank_cmd(ord("R"), n)
+        self._ack(f"select R/W bank {n}")
+
+    @_untraced
+    def set_emulation_bank(self, n: int) -> None:
+        """Bank the ECU sees, switched instantly (volatile)."""
+        self._check_bank(n)
+        self._bank_cmd(ord("E"), n)
+        self._ack(f"emulate bank {n}")
+
+    @_untraced
+    def rw_bank(self) -> int:
+        self._bank_cmd(ord("R"), ord("R"))
+        return self._read(1, "read R/W bank")[0]
+
+    @_untraced
+    def emulation_bank(self) -> int:
+        self._bank_cmd(ord("E"), ord("R"))
+        return self._read(1, "read emulation bank")[0]
+
+    @staticmethod
+    def _check_bank(n: int) -> None:
+        if not 0 <= n <= 7:
+            raise ValueError("Ostrich banks are 0 to 7")
+
+    @_untraced
+    def write_bank(self, n: int, image: bytes, verify: bool = True) -> None:
+        """Write a whole BIN into bank n, leaving the R/W bank where it was."""
+        before = self.rw_bank()
+        with self._on_bank(before):
+            self.set_rw_bank(n)
+            if self.rw_bank() != n:       # never write into a bank we didn't mean to
+                raise OstrichError(f"asked for bank {n} but the Ostrich reports bank {self.rw_bank()}; nothing written")
+            self.write_rom(image, verify)
+
+    @_untraced
+    def copy_bank(self, src: int, dst: int, verify: bool = True) -> None:
+        """Copy one bank's 32K image to another, leaving the R/W bank where it was."""
+        before = self.rw_bank()
+        with self._on_bank(before):
+            self.set_rw_bank(src)
+            img = self.read_rom()
+        self.write_bank(dst, img, verify)
+
+    @_untraced
+    def read_bank(self, n: int) -> bytes:
+        """Read bank n's 32K image, leaving the R/W bank where it was."""
+        before = self.rw_bank()
+        with self._on_bank(before):
+            self.set_rw_bank(n)
+            return self.read_rom()
+
+    @contextmanager
+    def _on_bank(self, before: int):
+        """Put the R/W bank back to `before` afterwards, even if selecting the other bank failed halfway.
+        If both the work and the restore fail, the work's error is the one raised: it says what went
+        wrong first."""
+        try:
+            yield
+        except BaseException:
+            try:
+                self._restore_rw(before)
+            except Exception:
+                pass
+            raise
+        self._restore_rw(before)
+
+    def _restore_rw(self, bank: int) -> None:
+        """Put the R/W bank back; one retry, since leaving it on another bank sends later writes there."""
+        try:
+            self.set_rw_bank(bank)
+        except OstrichError:
+            self.set_rw_bank(bank)
+
+    # ----- trace: which ROM addresses the ECU is reading right now -----
+    def start_trace(self, start: int, end: int, per_packet: int = 16) -> None:
+        """Stream address hits inside [start, end] (nonredundant, absolute, 3-byte).
+
+        x1 = 0b00000110: streaming, windowed only, nonredundant only.
+        """
+        x1 = 0b110
+        req = bytes([ord("T"), x1, 0, 0, per_packet, 0,
+                     start >> 16, (start >> 8) & 0xFF, start & 0xFF, end >> 16, (end >> 8) & 0xFF, end & 0xFF])
+        self.port.reset_input_buffer()
+        self.port.write(req + bytes([_cs(req)]))
+        self._ack("start trace")
+        self._trace_buf = bytearray()
+        self._trace_args = (start, end, per_packet)
+        self.tracing = True
+
+    def trace_hits(self, max_bytes: int = 3 * 256) -> list[int]:
+        """Addresses reported since the last call (may be empty)."""
+        waiting = getattr(self.port, "in_waiting", max_bytes)
+        if waiting:
+            self._trace_buf += self.port.read(min(waiting, max_bytes))
+        n = len(self._trace_buf) // 3 * 3
+        hits = [(self._trace_buf[i] << 16) | (self._trace_buf[i + 1] << 8) | self._trace_buf[i + 2]
+                for i in range(0, n, 3)]
+        del self._trace_buf[:n]
+        return hits
+
+    def stop_trace(self) -> None:
+        """Soft stop: the packet in progress finishes, then 'O'."""
+        if not getattr(self, "tracing", False):
+            return
+        self.port.write(b"t")
+        self.tracing = False
+        for _ in range(4096):  # drain hits until the ack lands on a tuple boundary
+            b = self.port.read(1)
+            if not b:
+                break
+            if b[0] == OK and len(self._trace_buf) % 3 == 0:
+                break
+            self._trace_buf += b
+        self._trace_buf = bytearray()
+
+
+FTDI = (0x0403, 0x6001)    # the Ostrich 2.0's USB serial chip
+
+
+def port_score(p, last: str = "", last_serial: str = "") -> int:
+    """How likely a list_ports entry is the Ostrich: remembered port and serial number first, then an
+    FTDI chip, then a Moates/Ostrich name. Ports without USB ids (built-in COM ports) score below zero."""
+    vid, pid = getattr(p, "vid", None), getattr(p, "pid", None)
+    from .portwatch import USB_SERIAL_VIDS
+    score = 50 if vid in USB_SERIAL_VIDS else -1000      # never modems, Arduinos or built-in COM ports
+    if last and p.device == last:
+        score += 1000
+    if last_serial and getattr(p, "serial_number", None) == last_serial:
+        score += 800
+    if (vid, pid) == FTDI:
+        score += 300
+    text = f"{getattr(p, 'description', '')} {getattr(p, 'manufacturer', '') or ''}".lower()
+    if "ostrich" in text or "moates" in text:
+        score += 100
+    return score
+
+
+def rank_ports(ports, last: str = "", last_serial: str = "", skip=()) -> list:
+    """USB ports worth probing, most likely first; `skip` (the logger and wideband ports) never are."""
+    scored = [(port_score(p, last, last_serial), i, p) for i, p in enumerate(ports) if p.device not in set(skip)]
+    return [p for s, _i, p in sorted(scored, key=lambda t: (-t[0], t[1])) if s >= 0]
+
+
+def scan_ports(last: str = "", last_serial: str = "", skip=(), first_only: bool = False) -> list[tuple[str, str]]:
+    """(port, version) for every likely port that answers like an Ostrich, best guess first.
+    Only USB ports are opened, and never the ones in `skip`."""
+    try:
+        import serial
+        from serial.tools import list_ports
+    except ImportError:
+        return []
+    found = []
+    for p in rank_ports(list_ports.comports(), last, last_serial, skip):
+        if first_only and found:
+            break
+        try:
+            s = serial.Serial(p.device, BAUD, timeout=0.3)
+        except Exception:
+            continue
+        try:
+            found.append((p.device, Ostrich(s).detect()))
+        except Exception:
+            pass
+        finally:
+            s.close()
+    return found
+
+
+class SimulatedOstrich:
+    """The Ostrich's side of the protocol over a 64K memory, for tests and demos."""
+
+    def __init__(self, image: bytes | None = None, version: tuple[int, int] = (20, 9)):
+        self.banks = [bytearray(b"\xFF" * 0x10000) for _ in range(8)]
+        self.rw = self.emu = 0
+        if image:
+            self.mem[0x10000 - len(image):] = image
+        self.trace: tuple[int, int, int] | None = None   # (start, end, per_packet) while tracing
+        self.hits: list[int] = []                        # addresses the "ECU" reads next
+        self.version = version
+        self.out = bytearray()
+        self.inp = bytearray()
+        self.writes = 0
+        self.baudrate = BAUD
+
+    @property
+    def mem(self) -> bytearray:
+        """The bank selected for reads and writes."""
+        return self.banks[self.rw]
+
+    @property
+    def in_waiting(self) -> int:
+        self._pump_trace()
+        return len(self.out)
+
+    def _pump_trace(self):
+        if not self.trace:
+            return
+        start, end, per = self.trace
+        inside = [a for a in self.hits if start <= a <= end]
+        self.hits.clear()
+        for i in range(0, len(inside) - len(inside) % per, per):
+            for a in inside[i:i + per]:
+                self.out += bytes([a >> 16, (a >> 8) & 0xFF, a & 0xFF])
+
+    def reset_input_buffer(self):
+        self.out.clear()
+
+    def close(self):
+        pass
+
+    def read(self, n: int) -> bytes:
+        r, self.out = bytes(self.out[:n]), self.out[n:]
+        return r
+
+    def write(self, data: bytes):
+        self.inp += data
+        self._run()
+
+    def _reply(self, b: bytes):
+        self.out += b
+
+    def _run(self):
+        b = self.inp
+        while b:
+            c = b[0]
+            if self.trace:
+                if c == ord("t"):
+                    self._pump_trace()
+                    self.trace = None
+                    self._reply(b"O")
+                del b[:1]
+                continue
+            if c == ord("T"):
+                if len(b) < 13:
+                    return
+                if _cs(b[:12]) != b[12]:
+                    self._reply(b"?")
+                else:
+                    self.trace = ((b[6] << 16) | (b[7] << 8) | b[8], (b[9] << 16) | (b[10] << 8) | b[11], b[4] or 1)
+                    self._reply(b"O")
+                del b[:13]
+                continue
+            if c == ord("B"):
+                if len(b) < 4:
+                    return
+                if _cs(b[:3]) != b[3]:
+                    self._reply(b"?")
+                elif b[2] in (ord("R"), ord("E"), ord("S")) and b[1] in (ord("R"), ord("E")):
+                    self._reply(bytes([self.rw if b[1] == ord("R") else self.emu]))
+                elif b[1] in (ord("R"), ord("E")) and b[2] <= 7:
+                    if b[1] == ord("R"):
+                        self.rw = b[2]
+                    else:
+                        self.emu = b[2]
+                    self._reply(b"O")
+                else:
+                    self._reply(b"?")
+                del b[:4]
+                continue
+            if c == ord("V"):
+                if len(b) < 2:
+                    return
+                self._reply(bytes([*self.version, OK]))
+                del b[:2]
+            elif c == ord("Z"):
+                if len(b) < 6:
+                    return
+                n = b[2] * 256
+                addr = (b[3] << 16) | (b[4] << 8)
+                if b[1] == ord("R"):
+                    if _cs(b[:5]) != b[5]:
+                        self._reply(b"?")
+                    else:
+                        data = bytes(self.mem[addr:addr + n])
+                        self._reply(data + bytes([_cs(data)]))
+                    del b[:6]
+                else:
+                    if len(b) < 6 + n:
+                        return
+                    if _cs(b[:5 + n]) != b[5 + n]:
+                        self._reply(b"?")
+                    else:
+                        self.mem[addr:addr + n] = b[5:5 + n]
+                        self.writes += 1
+                        self._reply(b"O")
+                    del b[:6 + n]
+            elif c in (ord("R"), ord("W")):
+                if len(b) < 5:
+                    return
+                n = b[1] or 256
+                addr = (b[2] << 8) | b[3]
+                if c == ord("R"):
+                    if _cs(b[:4]) != b[4]:
+                        self._reply(b"?")
+                    else:
+                        data = bytes(self.mem[addr:addr + n])
+                        self._reply(data + bytes([_cs(data)]))
+                    del b[:5]
+                else:
+                    if len(b) < 5 + n:
+                        return
+                    if _cs(b[:4 + n]) != b[4 + n]:
+                        self._reply(b"?")
+                    else:
+                        self.mem[addr:addr + n] = b[4:4 + n]
+                        self.writes += 1
+                        self._reply(b"O")
+                    del b[:5 + n]
+            else:
+                self._reply(b"?")
+                del b[:1]
+
+
+# ---------------------------------------------------------------- live update
+
+def demo_image(cal: CalFile) -> bytes:
+    """A stand-in ROM for the simulated Ostrich: this cal, no program, valid checksum."""
+    img = bytearray(ROM_SIZE)
+    for addr, d in cal_layout(cal):
+        off = addr - checksum.ROM_BASE
+        img[off:off + d.size] = d.value.to_bytes(d.size, "big")
+    img[-2:] = b"\x80\x00"  # a reset vector, so it doesn't look blank
+    return checksum.fix(bytes(img), checksum.MP_TUNER_FIX)
+
+
+def cal_layout(cal: CalFile) -> list[tuple[int, object]]:
+    """(ROM address, Datum) for every cal byte, in ROM order from 0x8000."""
+    out, addr = [], checksum.ROM_BASE
+    for d in sorted(cal._all_data(), key=lambda d: (d.line, d.col)):
+        out.append((addr, d))
+        addr += d.size
+    return out
+
+
+def _runs(a: bytes, b: bytes, gap: int = 4) -> list[tuple[int, int]]:
+    """(start, end) offsets where a and b differ; runs closer than `gap` merge."""
+    runs: list[list[int]] = []
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            if runs and i - runs[-1][1] <= gap:
+                runs[-1][1] = i + 1
+            else:
+                runs.append([i, i + 1])
+    return [(s, e) for s, e in runs]
+
+
+def bank_problem(img: bytes, ref: bytes | None = None, cal_len: int = 0) -> str | None:
+    """Why the car shouldn't be switched to a bank holding `img`, or None when it can run it.
+    With `ref` (the working bank) and the cal's length, the program after the cal has to be the
+    same build: switching a running ECU onto different code mid-instruction crashes it."""
+    if len(img) < ROM_SIZE or img[-2:] == b"\xFF\xFF":
+        return "it's blank"
+    if not checksum.is_valid(img):
+        return "its checksum is bad"
+    if not checksum.reset_ok(img):
+        return "its reset vector doesn't point into the program"
+    if ref is not None and cal_len:
+        skip = {checksum.MP_TUNER_FIX - checksum.ROM_BASE, *range(*checksum.EEPROM)}
+        if any(a != b for i, (a, b) in enumerate(zip(img[cal_len:], ref[cal_len:]), cal_len) if i not in skip):
+            return "it holds a different firmware build than the working bank"
+    return None
+
+
+class PushError(OstrichError):
+    """A live update stopped partway: the Ostrich may hold half the change and a bad checksum."""
+
+
+class LiveSync:
+    """Keeps an Ostrich's ROM in step with a CalFile being edited."""
+
+    def __init__(self, dev: Ostrich, cal: CalFile):
+        self.dev, self.cal = dev, cal
+        self.layout = cal_layout(cal)
+        self.chkfix = checksum.MP_TUNER_FIX     # MP Tuner's correction byte, free in every T-SMEC build
+        self.image = bytearray(dev.read_rom(ROM_SIZE))   # what the Ostrich holds now
+        self.bytes_sent = 0
+
+    def _wanted(self) -> bytes:
+        img = bytearray(self.image)
+        for addr, d in self.layout:
+            off = addr - checksum.ROM_BASE
+            img[off:off + d.size] = d.value.to_bytes(d.size, "big")
+        if self.chkfix is not None:
+            img = bytearray(checksum.fix(bytes(img), self.chkfix))
+        return bytes(img)
+
+    def firmware_ok(self) -> bool:
+        """False when the Ostrich holds no usable program (blank, or checksum bad)."""
+        reset = self.image[-2:]
+        return reset != b"\xFF\xFF" and checksum.is_valid(bytes(self.image))
+
+    def pending(self) -> list[tuple[int, int]]:
+        return _runs(bytes(self.image), self._wanted())
+
+    def in_sync(self) -> bool:
+        return not self.pending()
+
+    def layout_mismatches(self) -> list[str]:
+        """Tables whose layout bytes on the Ostrich (a curve's point count, a word curve's 0xFF end) differ
+        from the tune: a tune for another build. Sending it would put every byte after the first
+        such table at the wrong address, and the checksum fix-up would hide that from the ECU."""
+        at = {id(d): addr - checksum.ROM_BASE for addr, d in self.layout}
+        bad = []
+        for t in self.cal.tables:
+            if t.kind.value == "curve" and t.data:
+                d = t.data[0]
+            elif t.kind.value == "wcurve" and t.data:
+                d = t.data[-1]
+            else:
+                continue
+            off = at[id(d)]
+            if int.from_bytes(self.image[off:off + d.size], "big") != d.value:
+                bad.append(t.cname)
+        return bad
+
+    def push(self) -> int:
+        """Send every changed byte. Returns how many bytes went over. The tune's layout has to match
+        what the Ostrich holds (`layout_mismatches`); a write that fails partway raises PushError."""
+        bad = self.layout_mismatches()
+        if bad:
+            raise OstrichError("the open tune's layout doesn't match the Ostrich's (" + ", ".join(bad[:5])
+                               + "): nothing sent. Write a BIN built from this tune first.")
+        want = self._wanted()
+        sent = 0
+        try:
+            for s, e in _runs(bytes(self.image), want):
+                self.dev.write(checksum.ROM_BASE + s, want[s:e])
+                self.image[s:e] = want[s:e]
+                sent += e - s
+        except Exception as e:
+            if not sent:
+                raise
+            raise PushError(f"{e}. The update stopped partway, so the Ostrich's checksum is probably bad: "
+                            "the car will set code 53 at the next key-on. Reconnect and send the changes "
+                            "again (or write a BIN) before you turn the key off.") from e
+        finally:
+            self.bytes_sent += sent
+        return sent

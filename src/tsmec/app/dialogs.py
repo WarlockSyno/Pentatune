@@ -1,0 +1,272 @@
+"""Tools menu dialogs: fuel calculator, injectors, MAP sensor, revision notes,
+and the log channel picker."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout)
+
+from ..cal import convert, fuel, meta
+from ..cal.parser import CalFile
+
+
+class FuelDialog(QDialog):
+    """Target AFR per MAP for one fuel table; applying rescales its pulsewidths."""
+
+    def __init__(self, parent, cal: CalFile):
+        super().__init__(parent)
+        self.cal = cal
+        self.changed = False
+        self.sugg: list[fuel.Suggestion] = []
+        self.setWindowTitle("Fuel calculator")
+        self.resize(760, 640)
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.which = QComboBox()
+        for k, label in fuel.LABELS.items():
+            self.which.addItem(f"{label} ({fuel.TABLES[k]})", k)
+        self.which.setCurrentIndex(1)
+        self.which.currentIndexChanged.connect(self._load)
+        top.addWidget(QLabel("Table"))
+        top.addWidget(self.which)
+        top.addStretch(1)
+        lay.addLayout(top)
+
+        fill = QHBoxLayout()
+        self.f_from, self.f_to, self.f_afr = QDoubleSpinBox(), QDoubleSpinBox(), QDoubleSpinBox()
+        for sp, lo, hi, v in ((self.f_from, 0, 60, 15), (self.f_to, 0, 60, 60), (self.f_afr, 8, 20, 11.5)):
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setValue(v)
+        b = QPushButton("Fill")
+        b.clicked.connect(self._fill)
+        for w in (QLabel("Set"), self.f_from, QLabel("to"), self.f_to, QLabel("psi abs to AFR"), self.f_afr, b):
+            fill.addWidget(w)
+        fill.addStretch(1)
+        lay.addLayout(fill)
+
+        self.grid = QTableWidget(fuel.BINS, 2)
+        self.grid.setHorizontalHeaderLabels(["MAP", "Target AFR"])
+        self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        lay.addWidget(self.grid, 2)
+        self.out = QPlainTextEdit(readOnly=True)
+        self.out.setMaximumHeight(160)
+        lay.addWidget(self.out, 1)
+        btns = QHBoxLayout()
+        apply = QPushButton("Apply targets")
+        apply.clicked.connect(self._apply)
+        log = QPushButton("Suggest from log...")
+        log.clicked.connect(self._suggest)
+        self.use = QPushButton("Apply suggestions")
+        self.use.setEnabled(False)
+        self.use.clicked.connect(self._use)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        for w in (apply, log, self.use):
+            btns.addWidget(w)
+        btns.addStretch(1)
+        btns.addWidget(close)
+        lay.addLayout(btns)
+        self._load()
+
+    def _key(self) -> str:
+        return self.which.currentData()
+
+    def _load(self, *_):
+        tgt = fuel.targets(self.cal, self._key())
+        for k, v in enumerate(tgt):
+            m = QTableWidgetItem(f"{k} psi abs  ({k - fuel.ATMOSPHERIC:+.1f} gauge)")
+            m.setFlags(m.flags() & ~Qt.ItemIsEditable)
+            self.grid.setItem(k, 0, m)
+            self.grid.setItem(k, 1, QTableWidgetItem(f"{v:.2f}"))
+        self.sugg = []
+        self.use.setEnabled(False)
+        text = ("Edit targets, then Apply. Each fuel point's pulsewidth is scaled by old AFR / new AFR "
+                "at that point's MAP. Entry k is the target at k psi absolute.")
+        try:
+            rows = [d for d in fuel.delivered(self.cal, self._key()) if d.pw_us > 0]
+        except (ValueError, KeyError):
+            rows = []
+        if rows:
+            text += "\n\nWhat the table delivers now (MP Tuner's fuel model):\n" + "\n".join(
+                f"  point {d.point + 1:2}  {d.map_abs:5.1f} psi abs  {d.pw_us:6.0f} us  AFR {d.afr:5.2f} "
+                f"vs target {d.target:5.2f}" for d in rows)
+        self.out.setPlainText(text)
+
+    def _fill(self):
+        lo, hi = sorted((self.f_from.value(), self.f_to.value()))
+        for k in range(fuel.BINS):
+            if lo <= k <= hi:
+                self.grid.item(k, 1).setText(f"{self.f_afr.value():.2f}")
+
+    def _apply(self):
+        try:
+            new = [float(self.grid.item(k, 1).text()) for k in range(fuel.BINS)]
+            rows = fuel.set_targets(self.cal, self._key(), new)
+        except ValueError as e:
+            QMessageBox.warning(self, "Fuel calculator", str(e))
+            return
+        self.changed = True
+        self.out.setPlainText("Applied (one undo step):\n" + "\n".join(
+            f"  {m:5.1f} psi abs   {a:6} -> {b:6}  ({(b / a - 1) * 100 if a else 0:+.1f}%)" for m, a, b in rows))
+
+    def _suggest(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Log for fuel suggestions", "", "Logs (*.csv *.mpl);;All files (*)")
+        if not path:
+            return
+        from ..analysis.report import load_log
+        try:
+            _, rows = load_log(path)
+        except Exception as e:
+            QMessageBox.critical(self, "Couldn't read log", str(e))
+            return
+        self.sugg = fuel.suggest(self.cal, self._key(), rows)
+        if not self.sugg:
+            self.out.setPlainText("No fuel point had 10 or more samples with MAP, AFRatio and TPSV in this "
+                                  "throttle range.")
+            return
+        self.out.setPlainText("Suggested corrections (applied capped at ±15%):\n" + "\n".join(
+            f"  point {g.point + 1:2}  {g.map_abs:5.1f} psi abs  {g.samples:5} samples  AFR {g.measured:5.2f} "
+            f"vs target {g.target:5.2f}  fuel {(g.factor - 1) * 100:+.1f}%" for g in self.sugg))
+        self.use.setEnabled(True)
+
+    def _use(self):
+        fuel.apply_suggestions(self.cal, self._key(), self.sugg)
+        self.changed = True
+        self.use.setEnabled(False)
+        self.out.appendPlainText("\nApplied (one undo step).")
+
+
+def injector_dialog(parent, cal: CalFile) -> list[str] | None:
+    old = float(cal.header.get("mpinjsize", "0") or 0)
+    if not old:
+        QMessageBox.warning(parent, "Injectors", "This calibration doesn't record its injector size (;mpinjsize).")
+        return None
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Change injectors")
+    f = QFormLayout(dlg)
+    sp = QDoubleSpinBox()
+    sp.setRange(10, 200)
+    sp.setDecimals(1)
+    sp.setSuffix(" lb/hr")
+    sp.setValue(old)
+    f.addRow("Current", QLabel(f"{old:g} lb/hr"))
+    f.addRow("New injectors", sp)
+    f.addRow(QLabel("Same fuel pressure assumed. Every table tagged for injector scaling is rescaled."))
+    bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    bb.accepted.connect(dlg.accept)
+    bb.rejected.connect(dlg.reject)
+    f.addRow(bb)
+    if dlg.exec() != QDialog.Accepted or sp.value() == old:
+        return None
+    return convert.resize_injectors(cal, sp.value())
+
+
+def map_sensor_dialog(parent, cal: CalFile) -> list[str] | None:
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Change MAP sensor")
+    f = QFormLayout(dlg)
+    box = QComboBox()
+    for bar in (1.0, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5):
+        box.addItem(f"{bar:g} bar", bar)
+        if bar == cal.map_bar:
+            box.setCurrentIndex(box.count() - 1)
+    f.addRow("Current", QLabel(f"{cal.map_bar:g} bar"))
+    f.addRow("New sensor", box)
+    f.addRow(QLabel("Rescales every MAP-based table and the sensor constants. Matches MP Tuner's conversion "
+                    "of your car's tune."))
+    bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    bb.accepted.connect(dlg.accept)
+    bb.rejected.connect(dlg.reject)
+    f.addRow(bb)
+    if dlg.exec() != QDialog.Accepted or box.currentData() == cal.map_bar:
+        return None
+    return convert.change_map_sensor(cal, box.currentData())
+
+
+def notes_dialog(parent, cal: CalFile) -> bool:
+    text = meta.revision_notes(cal)
+    if text is None:
+        QMessageBox.information(parent, "Revision notes", "This calibration has no revision notes block.")
+        return False
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Revision notes")
+    dlg.resize(720, 520)
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(QLabel(f"Model: {meta.describe_model(cal) or 'unknown'}  ·  MAP sensor {cal.map_bar:g} bar  ·  "
+                         f"injectors {cal.header.get('mpinjsize', '?')} lb/hr"))
+    ed = QPlainTextEdit(text)
+    lay.addWidget(ed)
+    bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+    bb.accepted.connect(dlg.accept)
+    bb.rejected.connect(dlg.reject)
+    lay.addWidget(bb)
+    if dlg.exec() != QDialog.Accepted or ed.toPlainText() == text:
+        return False
+    meta.set_revision_notes(cal, ed.toPlainText())
+    return True
+
+
+class ChannelPicker(QDialog):
+    """Pick which RAM channels to log, from everything the ASM tags."""
+
+    def __init__(self, parent, channels, chosen: list[str]):
+        super().__init__(parent)
+        self.setWindowTitle("Log channels")
+        self.resize(560, 620)
+        lay = QVBoxLayout(self)
+        self.search = QLineEdit(placeholderText="Filter")
+        self.search.textChanged.connect(self._filter)
+        lay.addWidget(self.search)
+        self.list = QListWidget()
+        for c in channels:
+            it = QListWidgetItem(f"{c.name}  ({c.unit})  {c.symbol}  @{c.address:#04x}")
+            it.setData(Qt.UserRole, c.name)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if c.name in chosen else Qt.Unchecked)
+            self.list.addItem(it)
+        lay.addWidget(self.list)
+        self.count = QLabel()
+        lay.addWidget(self.count)
+        self.list.itemChanged.connect(self._count)
+        self._count()
+        row = QHBoxLayout()
+        for text, fn in (("Defaults", self._defaults), ("None", self._none)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        row.addWidget(bb)
+        lay.addLayout(row)
+
+    def chosen(self) -> list[str]:
+        return [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.Checked]
+
+    def _count(self, *_):
+        n = len(self.chosen())
+        # each byte read is a round trip at 62500 baud; words take two
+        self.count.setText(f"{n} channel(s). Fewer channels log faster.")
+
+    def _filter(self, text):
+        text = text.lower()
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setHidden(bool(text) and text not in it.text().lower())
+
+    def _set(self, names):
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setCheckState(Qt.Checked if it.data(Qt.UserRole) in names else Qt.Unchecked)
+
+    def _defaults(self):
+        from ..logger.channels import DEFAULT_NAMES
+        self._set(DEFAULT_NAMES)
+
+    def _none(self):
+        self._set([])

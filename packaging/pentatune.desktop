@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pentatune
+GenericName=ECU tuning
+Comment=Tuning suite for T-SMEC (Dodge SMEC)
+Exec=pentatune-gui %f
+Icon=pentatune
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=pentatune

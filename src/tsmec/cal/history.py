@@ -1,0 +1,127 @@
+"""Tune snapshots: a copy of the tune every time it is saved, to compare
+against or roll back to.
+
+Snapshots live next to the tune in `<tune name>.history/`, one `.mpt` per save
+named by time, with an `index.json` holding each one's note. Identical saves
+in a row are skipped. Restoring copies the snapshot's values and header tags
+(fuel targets, MAP sensor, injector size) into the open tune as one undo step,
+so a restore can itself be undone.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .parser import CalFile
+
+KEEP = 200
+
+
+@dataclass
+class Snapshot:
+    path: Path
+    when: float
+    note: str
+
+    @property
+    def label(self) -> str:
+        s = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.when))
+        return f"{s}  {self.note}" if self.note else s
+
+
+def folder(tune: str | Path) -> Path:
+    p = Path(tune)
+    return p.with_name(p.name + ".history")
+
+
+def _index(d: Path) -> dict:
+    try:
+        return json.loads((d / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def snapshots(tune: str | Path) -> list[Snapshot]:
+    """Newest first."""
+    d = folder(tune)
+    if not d.is_dir():
+        return []
+    idx = _index(d)
+    out = []
+    for f in d.glob("*.mpt"):
+        meta = idx.get(f.name, {})
+        out.append(Snapshot(f, meta.get("when", f.stat().st_mtime), meta.get("note", "")))
+    return sorted(out, key=lambda s: -s.when)
+
+
+def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapshot | None:
+    """Snapshot the tune as it is now. Returns None when it matches the last snapshot."""
+    tune = Path(tune or cal.path)
+    d = folder(tune)
+    data = cal.text().encode("latin-1")
+    prev = snapshots(tune)
+    if prev and prev[0].path.read_bytes() == data:
+        return None
+    d.mkdir(exist_ok=True)
+    now = time.time()
+    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}.mpt"
+    (d / name).write_bytes(data)
+    idx = _index(d)
+    idx[name] = {"when": now, "note": note}
+    for old in prev[KEEP - 1:]:
+        old.path.unlink(missing_ok=True)
+        idx.pop(old.path.name, None)
+    (d / "index.json").write_text(json.dumps(idx, indent=1), encoding="utf-8")
+    return Snapshot(d / name, now, note)
+
+
+def restore(cal: CalFile, snap: Snapshot | str | Path) -> int:
+    """Copy a snapshot's values into `cal` (one undo step). Returns tables changed."""
+    src = CalFile.load(snap.path if isinstance(snap, Snapshot) else snap)
+    bad = [t.cname for t in cal.tables
+           if t.cname not in src.by_name or len(src.by_name[t.cname].data) != len(t.data)]
+    if bad:
+        raise ValueError(f"This snapshot has a different table layout ({', '.join(bad[:5])}); open it as a tune instead.")
+    changed = set()
+    with cal.edit("Restore snapshot"):
+        for t in cal.tables:
+            for i, d in enumerate(src.by_name[t.cname].data):
+                if t.data[i].value != d.value:
+                    cal.set_raw(t, i, d.value)
+                    changed.add(t.cname)
+        for key, val in src.header.items():
+            if key in cal.header_lines and cal.header.get(key) != val:
+                cal.set_tag(None, key, val)
+    return len(changed)
+
+
+def table_diff(cal: CalFile, snap: Snapshot | str | Path) -> list[tuple[str, int]]:
+    """(table, cells that differ) between the open tune and a snapshot, in tune order."""
+    src = CalFile.load(snap.path if isinstance(snap, Snapshot) else snap)
+    out = []
+    for t in cal.tables:
+        o = src.by_name.get(t.cname)
+        if o is None or len(o.data) != len(t.data):
+            continue
+        n = sum(1 for a, b in zip(t.data, o.data) if a.value != b.value)
+        if n:
+            out.append((t.cname, n))
+    return out
+
+
+def restore_tables(cal: CalFile, snap: Snapshot | str | Path, names) -> int:
+    """Copy only these tables from a snapshot (one undo step). Returns cells changed."""
+    src = CalFile.load(snap.path if isinstance(snap, Snapshot) else snap)
+    names, n = list(names), 0
+    with cal.edit(f"Restore {len(names)} table(s) from snapshot"):
+        for name in names:
+            t, o = cal.by_name.get(name), src.by_name.get(name)
+            if t is None or o is None or len(o.data) != len(t.data):
+                continue
+            for i, d in enumerate(o.data):
+                if t.data[i].value != d.value:
+                    cal.set_raw(t, i, d.value)
+                    n += 1
+    return n

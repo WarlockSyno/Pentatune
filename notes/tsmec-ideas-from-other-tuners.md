@@ -1,0 +1,73 @@
+# T-SMEC Suite: Ideas from Other Tuning Software
+
+Oct 8, 2026 · @Warlock
+
+The biggest wins are knowing at a glance where every edit lives (Ostrich, file or BIN) and tuning straight from the live point on a curve; both come up again and again across HP Tuners, TunerStudio, Hondata, Haltech and TunerPro users.
+
+## Recommended, in order
+
+Each idea below is missing from the suite today (checked against the code). Size is a rough guess: S is an afternoon, M a day, L more.
+
+| # | Idea | Seen in | What users said | How it fits T-SMEC | Size |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **Where does this edit live?** A per-table badge showing whether the change is in the Ostrich, saved to the file, and built into a BIN, plus a compare-on-connect that reads the Ostrich and offers keep or upload per table | TunerStudio, MoTeC M1, Moates EmUtility | Link users lost tunes because Save and Store are different steps ([Link forum](https://forums.linkecu.com/topic/15901-issues-saving-file-on-ecu/)); a TunerStudio user's only copy after a PC crash was in the controller ([msefi](https://msefi.com/viewtopic.php?p=215618)); a TunerPro bug silently sent wrong data and the car "would die" ([TunerPro forum](https://www.tunerpro.net/forum3/viewtopic.php?p=726)) | The suite already tracks pending Ostrich bytes and saved-vs-changed; this joins them into one visible state per table | M |
+| 2 | **Change the live point with a key.** While logging or replaying, a key nudges the curve point(s) the ECU is reading now, split by interpolation weight; another applies the wideband correction there | Hondata SManager, Crome, Haltech NSP (Q / W keys), MaxxECU (Ctrl+T) | A TunerPro user's complaint that "each cell still has to be selected first" ([TunerPro forum](https://www.tunerpro.net/forum3/viewtopic.php?p=13632)); Haltech documents Q for the live cell and W for it and everything above ([Haltech](https://support.haltech.com/portal/en/kb/articles/quick-tune)) | Ideal with the Ostrich: hold a steady point, press a key, feel the change | M |
+| 3 | **Trace trail and weighted cursor on curves.** A fading trail of where the ECU read during the pull (Clear button), with the two neighbouring points shaded by their weight and the exact x marked on the axis | TunerStudio tell-tale, Honda Tuning Suite, SManager proportional tracing | Nistune users asked for peak points shown on the table ([Nistune](https://forum.nistune.com/viewtopic.php?p=691)); evidence is mostly vendor docs | Today the cursor is a single point; a trail shows the whole pull at a glance | S |
+| 4 | **Correction overlay in the editor.** The curve itself switches between Value, Measured AFR, Suggested change and Hits, coloured lean red and rich blue; select points and apply all or half | Haltech trace (T, then R), SManager Lambda Overlay, HP Tuners Paste Special Half | HP Academy teaches applying half the error on later passes to avoid overshoot ([HPA webinar](https://www.hpacademy.com/previous-webinars/292-optimising-your-tune-with-histograms-2)) | Brings auto-tune and the histogram into the table editor instead of separate panels | M |
+| 5 | **Rolling logger with triggers and profiles.** Always keep the last 10 minutes; start or mark on WOT (TPS over 80%, re-arm under 20% and 2000 rpm); named channel sets such as "WOT pull" and "Cruise" | MaxxECU, EcuTek, TunerStudio | A MaxxECU owner: "the datalogger was very easy to use" ([HPA forum](https://www.hpacademy.com/forum/off-topic-discussion/show/maxxecu-feedback-comments-needed-about-them/)) | A hesitation you already drove through is never lost | M |
+| 6 | **Log and table linked both ways.** Click a log moment and the curve shows that point; select a curve point and the log highlights the samples that hit it; a drag-selected time range drives the histogram | TunerStudio Ultra, EFILive, HP Tuners | Shown as a top tip in the [HPA TunerStudio webinar](https://www.hpacademy.com/webinars/231-megasquirt-tuner-studio-software-tutorial-plus-tips-and-tricks/); Link users hit a replay cursor that ignored single-row tables ([Link forum](https://forums.linkecu.com/topic/3886-pclink-log-playback-questionsissues/)) | Matters most on a curve-based ECU | M |
+| 7 | **Interpolated value between curve points.** Hovering anywhere on a curve shows the value the ECU will actually use there | TunerStudio 3.3 | Changelog only, but it costs little | Today the hover only names the nearest point | S |
+| 8 | **Scatter on the curve.** Log samples plotted as dots on the curve graph, coloured by a third channel (e.g. AFR error against coolant on warm-up enrichment) | TunerStudio Ultra, MegaLogViewer HD | Called the "most advanced logging software" for its scatter and histogram views ([HPA forum](https://www.hpacademy.com/forum/general-tuning-discussion/show/log-viewer-software/)) | A natural fit for 1D curves | S |
+| 9 | **Help pane that follows the selection.** A dock with the full firmware description, related tables, units and gotchas for whatever is selected | Link PCLink, ECUMaster EMU Black, MoTeC | The clearest user praise in the research: Link's help "is massive" and "awesome" ([HPA forum](https://www.hpacademy.com/forum/general-tuning-discussion/show/ecu-choice-link-aem-haltech-ecumasters)) | The suite already has 520 firmware-traced descriptions; today only the first sentence shows | S |
+| 10 | **"Needs a key cycle" flag.** Mark tables the firmware copies to RAM at start-up, so a live Ostrich change to them visibly waits for the next key-on | MoTeC M1, TunerStudio 1.31 | Thin user evidence; prevents "my live change didn't work" | Needs an ASM pass to find which values are copied at reset | M |
+| 11 | **Automatic restore points.** A snapshot on every save, Ostrich write and BIN build, with partial restore and an optional comment | MoTeC Package History, TunerStudio, EFILive | An HP Tuners user asked for "source control"-style history ([HPT forum](https://forum.hptuners.com/showthread.php?p=757439)) | Today snapshots are manual | S |
+| 12 | **Event log.** A timestamped list of connects, writes, builds, faults, wideband dropouts and alarms | ECUMaster EMU Black, Link | EMU Pro users asked for "an event log like Link's" ([ECUMaster community](https://community.ecumaster.com/t/gui-assistance-options-for-floating-windows-more-like-black-gui/2506)) | Pairs with crash reports and hardware checks | S |
+| 13 | **Session resilience.** Keep the laptop awake while logging, reconnect the wideband and logger automatically, never need a restart | Honda Tuning Suite | HP Tuners users: the wideband channel "disappears and I cannot get it back until I close HPTuners" ([HPT forum](https://forum.hptuners.com/showthread.php?p=666086)) | The suite stops on link errors today | S |
+| 14 | **Lock points.** Lock curve points (cranking, idle) so neither auto-tune nor bulk edits change them | Crome | Manual feature, no user quotes | Protects hand-set points from auto-tune | S |
+| 15 | **Ramp edit.** Give a change for each end of a selection and it ramps across (e.g. +0% to +8%) | WinOLS (edit matrix) | Taught by HP Academy for smooth transitions ([HPA](https://www.hpacademy.com/courses/winols-mastery-map-identification-and-editing/winols-practical-skills-modifying-maps)) | Two numbers on a curve | S |
+| 16 | **A/B tune switch.** One key swaps the Ostrich between two banks to feel a change back to back | COBB map switching | Thin user evidence | The suite already manages Ostrich banks | S |
+
+## Pitfalls users hate, and where the suite stands
+
+Most of these the suite already avoids; three are open and are cheap to close.
+
+| What users hate | Example | Suite today |
+| --- | --- | --- |
+| Live changes silently wrong or not sent | TunerPro sent bad data when more than 10 cells changed at once ([forum](https://www.tunerpro.net/forum3/viewtopic.php?p=726)) | Every Ostrich write is read back, and a failed verify retries the bad 4K blocks and names the addresses. Missing: a per-table badge (idea 1) |
+| Values quietly rounded or clamped | WinOLS turned an entered 14 into 13.5; users called silent limit changes "very painful" ([sr20forum](https://sr20forum.nfshost.com/tuning/!48225-xdf-files-changing-limits-on-its-own.html?page=2)) | **Open.** The editor rounds to the byte without saying so. Fix: show "stored as 13.5" when the typed value can't be held |
+| Display precision hiding the stored value | A stored 30.5 shown as 30, with no fix found ([HPA forum](https://www.hpacademy.com/forum/practical-dyno-tuning/show/display-one-decimal-place-of-the-value-in-fuel-ve-table)) | **Open.** Grids show a fixed 1 or 2 decimals. Fix: decimals follow each table's resolution |
+| Tracing that steals the table you're editing | FlashPro kept switching tables even with tracing off ([Hondata forum](https://www.hondata.mobi/forum/viewtopic.php?p=44003)) | Follow the ECU is opt-in and won't switch while you're typing |
+| Simple mode hiding tables a guide talks about | A beginner's tables didn't match the training video ([HPA forum](https://www.hpacademy.com/forum/general-tuning-discussion/show/beginning-tunerhptuners-issue/)) | An exact name search finds hidden tables. **Partly open:** say "hidden in Simple mode" and offer to show it |
+| A wideband or logger dropout that needs a restart | HP Tuners wideband channel gone until restart ([forum](https://forum.hptuners.com/showthread.php?p=666086)) | Gauges now grey out on stale data; reconnecting is manual (idea 13) |
+| Live edits kept apart from the tune file | HP Tuners live changes live in ECU RAM and are lost on key-off unless copied across ([HPT help](https://www.hptuners.eu/help/vcm_editor_rtt_using.htm)) | The Ostrich follows the open tune, so there is one copy |
+| Cryptic or silent errors | Greyed-out menus with no reason ([msefi](https://msefi.com/viewtopic.php?p=231558)); a filter on a missing channel crashing ([RomRaider](https://mailserver.romraider.com/forum/viewtopic.php?p=148308)) | Hardware check names the failing step with a hint; crash reports instead of closing |
+| Firmware and definition mismatch giving garbage | Speeduino negative axes until the matching INI was loaded ([forum](https://speeduino.com/forum/viewtopic.php?p=70275)) | Opening a BIN with a mismatched template is refused; the BIN's checksum and reset vector are checked |
+| One setting in two places that disagree | TunerStudio and MegaLogViewer had different widebands set, leaning a car to 16.5 AFR ([msefi](https://msefi.com/viewtopic.php?p=235536)) | One settings store for the wideband and units |
+| Clutter and no obvious place to start | "Where do I start here?" ([Tahoe forum](https://www.tahoeyukonforum.com/goto/post?id=1215881)) | Start page, setup assistant, Simple mode and workspaces |
+
+## Better designs for features already built
+
+The compare view is where other tools are furthest ahead.
+
+| Feature | Better design | Seen in |
+| --- | --- | --- |
+| Tune compare | One key cycles Source, Compare and Difference views and keeps the selection; another filters the tree to differing tables; you can edit in the Difference view (zero a cell to match the other tune) and copy selected differences across | [COBB Accesstuner](https://cobbtuning.atlassian.net/wiki/spaces/PRS/pages/73465978/Accesstuner+Map+Comparison), [HP Tuners](https://support.hptuners.com/support/solutions/articles/153000105873-comparing-two-tune-files) |
+| Changed-vs-saved marks | Show each changed cell as % change or as its old value, red for up and blue for down; "Return to saved" for just the selected cells | WinOLS ([HPA](https://www.hpacademy.com/courses/winols-mastery-map-identification-and-editing/winols-practical-skills-modifying-maps)), TunerPro, [PCMTec](https://forum.pcmtec.com/topic/913-howto-comparing-files-and-using-parameter-files/) |
+| Histogram | Fade cells below a hit threshold and show the count; paste only hit cells, then blend the unhit neighbours | [HP Tuners](https://docs.hptuners.com/CORE_VCM_Live/03_Editing_Tunable_Parameters/Using_Histrogram_View/) |
+| Copy and paste | "Copy with labels": pasting lines up by axis value, interpolates when breakpoints differ, and refuses with a clear message when units differ | [HP Tuners](https://www.hptuners.eu/help/vcm_editor_table_editor.htm) |
+| Auto-tune guards | A wideband delay that varies with rpm instead of one fixed lag, and a coverage map of how much data each point had | TunerStudio VE Analyze Live ([msefi](https://www.msefi.com/viewtopic.php?p=249928)); users found default delays "way off" ([HybridZ](https://forums.hybridz.org/topic/88772-tried-out-auto-tune-with-tunerstudio-ms)) |
+| Snapshots | Automatic, with partial restore and a difference report before restoring (idea 11) | [TunerStudio](https://www.tunerstudio.com/index.php/products/tuner-studio), [MoTeC](https://help.motec.com.au/m1/tune/1.5/Topics/About_the_Package_History_1.5.html) |
+| Log replay | Replay drives every view, curves included, with a marker in the open table | ECUMaster EMU Black, [MaxxECU](https://www.maxxecu.com/webhelp/mtune-live_logger.html) |
+| Table names | A short fixed ID per table (EFILive's "B4001") that works in Ctrl+K and in forum posts. The suite's MP Tuner short names (GOVNER, WOTMAP) already do this job | [EFILive](https://www.enginelabs.com/?p=139192) |
+
+## Already in the suite
+
+The research also turned up several things the suite already has: paste special with "multiply by half %", histogram copy-with-axis and minimum hits, range statistics on a dragged log span, a pop-out log window for a second screen, command palette search, Simple and Advanced modes, workspaces, a start page, the live cursor following the ECU, auto-tune lag and authority limits, read-back verify on Ostrich writes, gauge alarms and stale-data greying.
+
+## How this was researched
+
+Four research agents searched forums, manuals and release notes for HP Tuners, EFILive, COBB, EcuTek, TunerStudio, MegaLogViewer, rusEFI, Speeduino, Haltech, Link, ECUMaster, MaxxECU, MoTeC, Hondata, Honda Tuning Suite, TunerPro, WinOLS, Crome and Nistune. Every claim above links the page an agent opened. Evidence notes:
+
+- Strong user evidence: HP Tuners, TunerStudio, Link and TunerPro forums. Much of the rest is vendor documentation, marked as such in the tables.
+- Nothing usable was found on MP Tuner, MP Scan or D-Cal: the turbododge.com and turbo-mopar pages blocked fetching. If you know threads where people discuss MP Tuner's pain points, those would be the most relevant source of all.
+- LibreTune couldn't be found online (the closest match, LibreTuner, is an archived Mazdaspeed flashing tool), although Pentatune's docs folder has a comparison with it.

@@ -1,0 +1,112 @@
+"""DRB-II commands at 7812.5 baud: actuator tests and clearing stored fault codes.
+
+Traced from T-SMEC v19 (DRB_ChrRxd, DRBIIOuput_MM, SetupATM, ClearErrorCodes, ASM 3402-3830).
+Not yet tried on a car; the replies below are what the ASM sends, the timing is inferred.
+
+* Every received byte is echoed. Commands 0x13-0x1C take extra bytes (DRBSerialToggles);
+  0x13 (actuator test) is two bytes: 0x13, then the sub-test.
+* 0x13 sub: only with the engine stopped (TimerOverflowsBetweenDistPulses > 0x28) and
+  O2 feedback off, sub <= 0x19. The ECU answers the sub-test number while the test runs
+  (it repeats it every main loop), or 0x00 when refused or for an unused sub-test.
+  Receiving 0x13 with the engine stopped resets KeyOnOrEngineRunningTime to 2; the test
+  ends by itself when that reaches 0x96, so the suite re-sends it to keep a test going.
+  Sub-test 0x00 is "no test", which is how the suite stops one.
+* 0x17 clears codes: one byte, engine stopped. Each 0x17 counts (answer 0xFF); the 25th
+  erases the list and answers 0xE0 three times. With the engine running it answers 0x00
+  and the count restarts.
+* None of this works in hi-speed logger mode: stop logging first.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from .protocol import LOW_BAUD, LinkError
+
+CMD_ATM = 0x13
+CMD_CLEAR = 0x17
+CLEAR_COUNT = 0x19            # BitFlags_4e must pass 0x18
+ERASED = 0xE0
+COUNTING = 0xFF
+
+
+@dataclass(frozen=True)
+class Test:
+    sub: int
+    name: str
+    risky: str = ""           # why it needs a second thought, if it does
+
+
+# ATMFunctionTable (ASM 3433); unused entries are ATM_Return
+TESTS = [
+    Test(0x01, "Ignition coil", "fires the coil: keep clear of the plug leads"),
+    Test(0x04, "Injectors, bank 1", "pulses injectors: puts fuel in the cylinders"),
+    Test(0x05, "Injectors, bank 2", "pulses injectors: puts fuel in the cylinders"),
+    Test(0x07, "AIS motor open/close"),
+    Test(0x08, "Radiator fan relay"),
+    Test(0x09, "A/C clutch relay"),
+    Test(0x0A, "ASD relay", "powers the fuel pump and coil"),
+    Test(0x0B, "Purge solenoid"),
+    Test(0x0C, "Speed control servo solenoids"),
+    Test(0x0D, "Alternator field"),
+    Test(0x0E, "Tachometer"),
+    Test(0x0F, "PTU indicator / solenoid"),
+    Test(0x10, "EGR solenoid"),
+    Test(0x11, "Wastegate solenoid"),
+    Test(0x12, "Baro read solenoid"),
+    Test(0x14, "All solenoids and relays", "includes the ASD relay"),
+]
+BY_SUB = {t.sub: t for t in TESTS}
+
+
+class Drb:
+    """The low-speed DRB link. `port` is pyserial-like (or SimulatedEcu)."""
+
+    def __init__(self, port, settle: float = 0.15):
+        self.port = port
+        self.settle = settle
+        self.port.baudrate = LOW_BAUD
+
+    def _send(self, b: int):
+        self.port.write(bytes([b]))
+        r = self.port.read(1)
+        if not r:
+            raise LinkError(f"no echo of {b:#04x}: key on? cable? logger stopped?")
+        if r[0] != b:
+            raise LinkError(f"echo of {b:#04x} came back as {r[0]:#04x}")
+
+    def _answer(self) -> int:
+        r = self.port.read(1)
+        if not r:
+            raise LinkError("the ECU didn't answer")
+        return r[0]
+
+    def actuator(self, sub: int) -> bool:
+        """Start (or keep going) sub-test `sub`; 0 stops. True if the ECU took it."""
+        self.port.reset_input_buffer()
+        self._send(CMD_ATM)
+        self._send(sub)
+        a = self._answer()
+        time.sleep(self.settle)
+        self.port.reset_input_buffer()     # it repeats the answer every loop while the test runs
+        return a == sub if sub else True
+
+    def stop(self):
+        self.actuator(0)
+
+    def clear_codes(self, progress: Callable[[int], None] | None = None) -> None:
+        """Send 0x17 until the ECU says the codes are erased. Raises if it refuses (engine running)."""
+        self.port.reset_input_buffer()
+        for n in range(1, CLEAR_COUNT + 3):
+            self._send(CMD_CLEAR)
+            a = self._answer()
+            if progress:
+                progress(n)
+            if a == ERASED:
+                time.sleep(self.settle)
+                self.port.reset_input_buffer()
+                return
+            if a != COUNTING:
+                raise LinkError("the ECU refused to clear codes: the engine must be stopped (key on, engine off)")
+        raise LinkError(f"no 'erased' answer after {CLEAR_COUNT + 2} requests")

@@ -1,0 +1,22 @@
+Pentatune
+Copyright (C) 2026 Warlock (github.com/WarlockSyno)
+
+The program source code is licensed under the GNU General Public License,
+version 3 or (at your option) any later version. See LICENSE.
+
+Not covered by that licence:
+
+- The Pentatune name, icon and wordmark. The icon (src/tsmec/app/assets/,
+  packaging/pentatune.*) is original artwork with no font in it. The wordmark
+  uses the Dodger typeface by Iconian Fonts (iconian.com), which is free for
+  non-commercial use only; commercial use needs a licence from Iconian.
+  Forks should use their own name and logo.
+
+- T-SMEC firmware source, stock calibrations and BIN images. These belong to
+  their respective authors and are not in this repository. Pentatune works with
+  copies you supply; the tests that need them skip unless they are in
+  tests/fixtures/ or a folder named by TSMEC_FIXTURES.
+
+- MP Tuner, MP Scan and Moates products. Pentatune reads and writes their file
+  formats and talks to Moates hardware from published or observed behaviour; it
+  contains none of their code.
