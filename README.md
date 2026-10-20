@@ -114,7 +114,7 @@ Pentatune is a portable desktop tuning suite for T-SMEC (Dodge SMEC) on Windows 
 | One ROM single-cable logging (`tsmec.logger.rbcp`) | `tsmec rbcp patch ASM OUT.asm [--channels RPM,MAP,...] [--every 2]` adds a routine to the firmware that sends RAM values through the One ROM (RBCP pipe 0) to its USB serial port, so one cable both tunes and logs; `tsmec rbcp log OUT.rbcp.json log.csv [PORT]` records them. At reset the ECU puts the One ROM in command-response mode (knock run from internal RAM), then every 2nd main loop sends a 27-byte frame for the 19 dashboard channels (~0.6 ms of the 10.75 ms loop on the emulator, ~45 frames/s, inferred). With an Ostrich or EPROM it does nothing. The key-off ROM checksum ignores the back-channel bytes so no code 53. Code at 0xF000, back-channel 0xFC00, command page 0xFD00. Tested on the 68HC11 emulator against a modelled One ROM only; needs One ROM firmware 0.7.2+ with the host-control plugin. |
 | Feature footprint (`tsmec.emu.footprint`) | `tsmec footprint ASM TUNE.mpt [--out report.md]`, read only: step 1 of the module system. Decodes the assembled firmware (decoder built from the assembler's own opcode tables), walks every main-loop call, interrupt and the reset code (jump tables followed), and lists per feature the code it reaches and owns, the RAM it reads and writes, the tables it reads and the output bits it drives. Removal candidates (cruise, EGR, T2 wastegate, purge, NO2, knock CEL) show the code and RAM freed and anything else that reads what they write. Static: RAM figures are upper bounds where an index register can't be followed. |
 | Output router (`tsmec.build.router`) | Step 2 of the module system, not yet in any build the car runs. `router_patch(asm, outmap)` makes the output update take each driver pin's value through a 17-byte OUTMAP table at 0x8F00: up to four moved pins per port (port A: cruise, CEL, ASD, fan, A/C, PTU, purge; port B: EGR, baro, emissions lamp), each taking another function, inverted, or held off. The empty table is stock behaviour: on the 68HC11 emulator the patched output update makes the same port and RAM writes as stock over 300 random RAM states, with routing off and on. Cost: routing off +17 instructions per main loop, on with no moves +60, about +35 per moved pin. Router code sits in free ROM after the main code (0xD4EA). |
-| Tests | 328 tests. About 200 of them run against the T-SMEC v19 source, the protect template and the car's tune and BIN, which are kept out of the repository (see `NOTICE`): put copies in `tests/fixtures/` or set `TSMEC_FIXTURES` to their folder. Without them those tests are skipped and the other ~120 still run. |
+| Tests | 435 tests collected. With the five private fixtures in place, a real run gives 427 passed and 8 skipped; point `TSMEC_GOLDEN` at the four archived calibrations and the same run gives 433 passed and 2 skipped. The skips are the assembler parity test (`ASxxxx t6811.asm not available` when ASxxxx isn't installed) and the golden-set checks, which skip when that folder is absent. About 200 of the tests run against the T-SMEC v19 source, the protect template and the car's tune and BIN, which are kept out of the repository (see `NOTICE`): put copies in `tests/fixtures/` or set `TSMEC_FIXTURES` to their folder. Without them those tests are skipped and the other ~120 still run. |
 
 ## Not built yet
 
@@ -136,6 +136,49 @@ tsmec gui
 ```
 
 On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1` if they aren't already installed.
+
+### Golden set check
+
+The firmware refactor gates on five calibrations rebuilding their BINs byte for byte (playbook task P1-T1). The four archived calibrations are third-party files and are not in the repository, so the check reads them from `TSMEC_GOLDEN`, adds the car's own pair from `tests/fixtures`, and skips (exit 0) when the folder is unset or a file is missing:
+
+```bash
+TSMEC_GOLDEN=/path/to/_reference python -m tsmec.build.golden
+TSMEC_GOLDEN=/path/to/_reference pytest -q tests/test_golden.py
+```
+
+It assembles each pair with the built-in assembler, ignores exactly the two bytes the playbook names (0x800C and 0xFF50, both written after assembly), reports any other difference by address with the nearest label, and exits non-zero on one. `--assembler asxxxx` runs the same comparison over ASxxxx output; that path is written but unverified here, since ASxxxx V5 is not installed.
+
+### Coverage and the ratchet
+
+```bash
+QT_QPA_PLATFORM=offscreen python scripts/check_coverage.py    # suite under coverage + gate
+python scripts/check_coverage.py --update-baseline            # ONLY to re-record the floors
+```
+
+One command runs pytest under coverage restricted to `src/` (the package is
+`src/tsmec`), prints a per-module report, and exits non-zero naming the module
+and the drop when any module falls below its floor in
+`scripts/coverage_baseline.json`. The baseline carries the date and the
+Python/PySide6/pytest/coverage versions of the run that set it, so a later drop
+is attributable. The comparison is by percentage with a tolerance
+(`tolerance_pp` in the file, per-module overrides possible), so a small edit does
+not trip it, and a failing test that still
+executes code does not pull a module down. A normal run never writes the
+baseline; `--update-baseline` is the explicit flag that does.
+
+Run it with the five private fixtures in place: the floors were recorded with
+them, and without them the fixture-backed modules read near 0% and the gate
+fires. That is why the gate is not in `.github/workflows/ci.yml`: the fixtures
+are not ours to publish, so CI can only run the suite, never this baseline.
+
+Conditional recipe: if the full run dies with `Fatal Python error:
+none_dealloc` (exit 134, no failure line) after the GUI tests have all passed,
+that is the shiboken refcount bug recorded for Python 3.11 with PySide6 6.12;
+it did NOT reproduce on the Python 3.13.12 venv the baseline was measured on.
+If you do hit it, the crashed run is not a coverage result: re-measure with
+`python scripts/check_coverage.py --per-file` (one `coverage run -a` per test
+file, one combined report) or with `--pytest-args="-k not app"` to skip the GUI
+modules, and `--report FILE` re-checks a saved coverage json without re-running.
 
 ## Portable build
 
@@ -163,6 +206,8 @@ src/tsmec/
   ostrich.py Moates Ostrich 2.0 driver and live sync
   cli.py
 tests/       fixtures/ = the car's current 3-bar tune and BIN, plus the protect template
+scripts/     check_coverage.py: per-module coverage report and the ratchet gate
+             (floors in scripts/coverage_baseline.json)
 docs/        how the project is built and changed (the firmware refactor playbook,
              the module system design)
 notes/       research and findings about the ECU itself, not about this code
