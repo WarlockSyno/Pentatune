@@ -72,3 +72,17 @@ Some code comments cite `notes/firmware-enhancements.md` and
 - Keep statements in README and docstrings honest about what has been tested.
   Mark inferred numbers as inferred; the suite's own docs use
   `[verified]` / `[measured]` / `[inferred]` and that convention is worth keeping.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Defaults: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
