@@ -8,6 +8,10 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Differential-execution harness and mutation self-test
+  (`src/tsmec/emu/diffharness.py`): lockstep-compares an original vs a
+  mutated firmware image per instruction, reports the first divergence by
+  address/routine/cycle, with a tolerated-difference exclusion list.
 - Local markdown issue tracker (`.scratch/<feature>/spec.md` + numbered
   ticket files) and the agent-skills config that reads it: issue-tracker
   format, triage label strings, and domain-doc layout (`docs/agents/`).
