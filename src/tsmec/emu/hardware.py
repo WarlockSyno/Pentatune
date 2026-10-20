@@ -231,6 +231,11 @@ class Chip:
         self.pia2_a_in = 0
         self.pia2_b_in = 0x07
         self.switches = 0x00
+        # MC6821 view of the PIAs: DDR vs output register picked by CR bit 2,
+        # inputs read the pins. Off by default: the legacy combined view
+        # (latch OR pins) is what the boot-level tests were written against.
+        self.pia_ddr_model = False
+        self.pia_ddr = {a: 0 for a in PIA1 + PIA2}
 
         # interrupt machinery
         self.irq_line = False
@@ -451,10 +456,18 @@ class Chip:
     def _pia_read(self, a):
         pins = (self.pia1_a_in, 0, self.pia1_b_in, 0) if a < 0x5000 \
             else (self.pia2_a_in, 0, self.pia2_b_in, 0)
-        return (self.pia[a] | pins[a & 3]) & 0xFF
+        if not self.pia_ddr_model or (a & 1):
+            return (self.pia[a] | pins[a & 3]) & 0xFF if not (a & 1) else self.pia[a]
+        if not self.pia[a | 1] & 0x04:             # CR bit 2 clear: DDR is mapped
+            return self.pia_ddr[a]
+        ddr = self.pia_ddr[a]
+        return ((self.pia[a] & ddr) | (pins[a & 3] & ~ddr)) & 0xFF
 
     def _pia_write(self, a, v):
-        self.pia[a] = v & 0xFF
+        if self.pia_ddr_model and not (a & 1) and not self.pia[a | 1] & 0x04:
+            self.pia_ddr[a] = v & 0xFF
+        else:
+            self.pia[a] = v & 0xFF
 
     # ---------------------------------------------------------------- interrupts
     def set_vector(self, name: str, target: int):
@@ -543,6 +556,11 @@ class Chip:
     def feed_ad(self, channel: int, value: int):
         self.ad[channel & 7] = value & 0xFF
 
+    def set_dist_sync(self, level: bool):
+        """The distributor window-blade (cam sync) line, bit 5 of the switch
+        port (swp_DistSync): high while the window blade is in the sensor."""
+        self.switches = (self.switches | 0x20) if level else (self.switches & ~0x20) & 0xFF
+
     def dist_pulse(self, rising: bool):
         """One edge of the distributor reference signal (the IC1 path for rpm)."""
         self.porta_in = (self.porta_in | 0x04) if rising else (self.porta_in & ~0x04) & 0xFF
@@ -611,7 +629,9 @@ class Chip:
         self._ad_step()
         self._sci_step()
         self._cop_step()
-        if self.pactl & 0x03 and self.t >= self._rti_next:
+        if self.t >= self._rti_next:
+            # RTR1:0 = 00 is the fastest rate (4.1 ms), not "off": the real-time
+            # flag always runs, only RTII (TMSK2 bit 6) decides if it interrupts
             self.tflg2 |= RTIF
             self._rti_next = self.t + RTI_RATES[self.pactl & 0x03]
         while self._events and self._events[0][0] <= self.t:

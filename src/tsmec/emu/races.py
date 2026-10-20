@@ -40,15 +40,10 @@ Candidates
 
 Interpreter note
 ----------------
-The copy of hc11mini.py in this tree predates ticket 04's interpreter hooks:
-`rti`, `fdiv`, `idiv`, `cpd`, `tap`, `jmp ind,X`, the 1A/CD prefix pages,
-`ccr()` and the `io_write` hook are all missing, so `hardware.Chip` cannot run
-the image as shipped (tests/test_hardware_model.py fails at its first test).
-This module does not touch that file: it subclasses CPU with exactly the hooks
-ticket 04's own tests pin down (semantics and flag behaviour copied from those
-tests) and installs it into hardware.py's namespace. If the tree's interpreter
-is ever completed, the guard stops installing the subclass and nothing here
-changes.
+The stub interpreter below is a fallback for trees whose hc11mini.py lacks ticket 04's
+hooks (rti, fdiv, idiv, tap, ccr). This tree has them, so the guard leaves the real CPU in
+place and the demonstrations run on it. (Until 2026-10-20 the guard probed the instance
+attribute io_write on the class, always installed the stub, and the demonstrations ran on it.)
 
 Determinism: every demonstration is open-loop. There is no randomness, no wall
 clock and no search; the same calls replay the same instruction stream. Timer
@@ -324,7 +319,9 @@ def _ensure_interpreter() -> None:
     global _CPU_PATCHED
     if _CPU_PATCHED:
         return
-    if not (hasattr(CPU, "io_write") and hasattr(CPU, "ccr")):
+    # io_write is an instance attribute (set in __init__), so probe a built instance, not the class
+    probe = CPU(bytes(0x10000))
+    if not (hasattr(probe, "io_write") and hasattr(probe, "ccr")):
         hardware.CPU = _Interpreter
     _CPU_PATCHED = True
 

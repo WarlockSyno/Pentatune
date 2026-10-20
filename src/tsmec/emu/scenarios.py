@@ -85,12 +85,25 @@ scenario notes carry their share of it):
 - code 45 (overboost) reaches the 0x1E-0x25 list only after the throw has
   debounced ~9 times through a PIA-side counter, so it latches several
   hundred milliseconds of sustained condition after the fuel cut;
-- the decel fuel cut never engages: TargetIdleSpeed holds 0x2B00 through
-  these runs, putting the DFC rpm-delta window out of scripted reach, and
-  the modelled speedo rate (a documented guess in hardware.py) reads 1 mph
-  as raw 39, over the DFC speed switch;
-- key-off cannot reach Stop_Routine for the same RTI reason; the firmware's
-  visible answer is the PIA1 relay-driver word changing 08:46 -> FF:F6.
+- the decel fuel cut engages in decel_fuel_cut (observed). The old "never
+  engages" verdict came from three stimulus gaps, not firmware limits: (1) the
+  single-blade distributor never made the firmware decide the engine was running
+  (BitFlags_54 bit 7 stayed set, so KeyOnOrEngineRunningTime never counted and the
+  DFC gate returned early); (2) the throttle never read as idle (the firmware
+  learns TPS minimum 4 counts at key-on, below THRLOW, so a legal closed-throttle
+  reading is "off idle" until the brake/high-rpm/low-MAP self-cal raises it);
+  (3) rpm words are 8x rpm on the real distributor (4 blades per cam rev, the old
+  stimulus gave 1), so DCLRPH/DFRPMH are in reach at ordinary decel rpm. Costs
+  ~8 simulated seconds of running (the run-time byte counts once per 256 loops);
+- key-off reaches Stop_Routine in key_off (observed). The old "RTI is not
+  enabled" explanation was wrong about the cause: v19 indeed never sets RTII
+  (inferred from the ASM, whose only TMSK2 write is SetupSystemRegisters, and
+  observed: no RTI interrupt ever fires), but the shutdown does not use the RTI.
+  The main loop calls GetControlFeedback_DetermineIfShutdownRequired_MM every pass
+  and with BitFlags_2e bit 3 set and the three PIA2 port B sense inputs reading
+  low it falls into Shutdown_Routine then Stop_Routine in two loops. The model
+  masked the low sense lines because PIA reads returned the output latch OR the
+  pins; with the MC6821 DDR model (bring_up turns it on) input bits read the pins.
 """
 from __future__ import annotations
 
@@ -121,6 +134,7 @@ DASH_TABLE_MAX = 50              # ErrorCodesToDash_Table is 5 rows of 10 bytes
 # charge temp, knock, ambient (boot() feeds 1, 2, 3, 4 and 7).
 AD_MAP, AD_BATTERY, AD_O2, AD_TPS = 0, 1, 2, 3
 AD_COOLANT, AD_CHARGE, AD_KNOCK, AD_AMBIENT = 4, 5, 6, 7
+COOLANT_HOT = 0x20              # low counts = hot: CoolantTemp reads 0xFF (> DCLMCT 0xD2)
 
 # fault codes the trace can show, names from the ASM's bit definitions next to
 # the ErrorBitRegister equates (the service-manual numbering, BCD in the table)
@@ -161,6 +175,15 @@ class Scenario:
     ad: dict = field(default_factory=dict)           # channel -> [(t_ms, counts)]
     events: list = field(default_factory=list)       # [(t_ms, label, fn(chip))]
     note: str = ""                                   # what the scenario is for
+    # Distributor shape. The default (1 edge pair per cam revolution, no sync
+    # line) is the original single-blade stimulus, kept so the older scenarios'
+    # traces do not move. dist_pulses=4 with dist_sync=True is the real
+    # distributor: four reference blades per cam revolution and a window-blade
+    # sync line (switch port bit 5), without which the firmware never decides
+    # the engine is running (BitFlags_54 bit 7 stays set).
+    dist_pulses: int = 1
+    dist_sync: bool = False
+    brake: list = field(default_factory=list)        # [(t_ms, on)] brake switch (sw2 bit 6)
 
     def value_at(self, script, t_ms, default=0.0):
         """The script value at t_ms: step at the first point, linear between
@@ -187,21 +210,14 @@ def default_scenarios(cal: CalFile) -> list[Scenario]:
       coolant counts or trip the stuck-sensor latch, after which the firmware
       simulates MAP from TPS and the scripted MAP never lands again. Fed
       constantly from t=0, MapValue tracks the channel exactly.
-    - The decel fuel cut is scripted but not expected to engage: the
-      TargetIdleSpeed word sits at 0x2B00 through these runs, so the
-      rpm-delta gate (DCLRPH, high byte 0x11) needs the rpm word past
-      15,360 counts, a scripted rpm above ~7,700 that no calibrated scenario
-      reaches; the modelled speedo rate (documented as a guess in
-      hardware.py) also reads 1 mph as raw 39, over the DFC speed switch at
-      any real mph. The trace shows the closed-throttle decel paths running
-      and the report says the cut itself was not reached.
-    - Key-off cannot reach Stop_Routine: the ignition-sense shutdown check
-      sits behind a key-on countdown serviced from Interrupt_RealTime, and
-      v19 never enables the RTI interrupt, so there is no software shutdown
-      path. The scenario drops the PIA2 driver-sense lines and collapses the
-      battery sense anyway; the firmware's visible answer is the PIA1
-      relay-driver word changing 08:46 to FF:F6 (the sense-line half is
-      masked because the firmware drives those same bits in its own latch).
+    - The decel fuel cut engages, but only under the full list of conditions the
+      firmware checks: engine running (real distributor: dist_pulses=4 with the
+      window-blade sync line), KeyOnOrEngineRunningTime above DCLMER, hot coolant,
+      speed under MPHREF, TPS at idle, rpm over TargetIdleSpeed by DCLRPH. See the
+      decel_fuel_cut scenario note for how each is driven.
+    - Key-off reaches Stop_Routine: the shutdown check runs in the main loop (no
+      RTI needed). The scenario drops the PIA2 driver-sense lines; with the DDR
+      model they read low and the firmware stops.
 
     Overboost levels come from the cal: MapValue - BaroPressure past MPSHFA
     trips code 45 immediately, past MPSHFT it arms the countdown, below that
@@ -273,30 +289,39 @@ def default_scenarios(cal: CalFile) -> list[Scenario]:
              ad={AD_TPS: [(0, wot)], AD_MAP: [(0, overboost_map)]}),
         base("lift", 900,
              "throttle slammed shut mid-pull: TPS to closed at 150 ms while "
-             "rpm coasts 4500 down to 2000. The decel fuel cut needs an rpm "
-             "delta this build's TargetIdleSpeed never allows, so the trace "
-             "shows the closed-throttle paths without the cut",
+             "rpm coasts 4500 down to 2000. This stimulus uses the single-blade "
+             "distributor, so the engine is never considered running and the "
+             "decel cut cannot engage here; see decel_fuel_cut for the cut",
              rpm=[(0, 4500), (900, 2000)], mph=[(0, 55)],
              ad={AD_TPS: [(0, wot), (150, closed)],
                  AD_MAP: [(0, below_ob_arm)]}),
-        base("decel_fuel_cut", 900,
-             "closed throttle at 2600 rpm, road load: the DFC engage window "
-             "(DCLRPH above TargetIdleSpeed) is not reachable in this build "
-             "(TargetIdle holds 0x2B00, and the modelled speedo rate reads "
-             "1 mph as raw 39), so this exercises the decel paths and "
-             "records that the cut itself did not engage",
-             rpm=[(0, 750), (300, 2600)], mph=[(0, 1)],
-             ad={AD_MAP: [(0, 0x5C)]}),
+        base("decel_fuel_cut", 11_500,
+             "closed-throttle decel at near-zero road speed, hot engine: the "
+             "firmware's decel fuel cut (CalculateTargetIdleSpeedAndAisPosition_MM "
+             "raises Turbonator_DecelFuelCut, ControlEngineCutout_MM then sets "
+             "MainFuelOff). Needs, all driven here: the engine recognised as "
+             "running (real 4-blade distributor with a window-blade sync line), "
+             "KeyOnOrEngineRunningTime above DCLMER (it counts once per 256 "
+             "loops, so ~8 s of running), coolant above DCLMCT, road speed under "
+             "MPHREF, throttle at idle (TPS within 2 counts of the learned "
+             "minimum; the minimum is learned upward by the brake/high-rpm/low-MAP "
+             "self-cal while TPS reads 0x50), and rpm over TargetIdleSpeed by "
+             "more than DCLRPH (cut) and DFRPMH (injectors off). rpm then falls "
+             "back to idle and the cut releases",
+             rpm=[(0, 750), (700, 750), (900, 2600), (10_000, 2600), (11_000, 1350)],
+             mph=[(0, 0)],
+             ad={AD_MAP: [(0, 0x10)],              # decel vacuum, fed constant from t=0
+                 AD_COOLANT: [(0, COOLANT_HOT)],
+                 AD_TPS: [(0, closed), (900, 0x50), (1500, 0x21)]},
+             dist_pulses=4, dist_sync=True,
+             brake=[(900, True)]),
         base("key_off", 600,
              "key-on, then ignition dropped at 200 ms: the battery sense "
              "collapses (B+ unwinding) and the PIA2 driver-sense lines go "
-             "low. The firmware's answer is visible in the output snapshot: "
-             "the PIA1 relay-driver word changes from 08:46 to FF:F6 and "
-             "stays. Two things the model cannot show, both documented: the "
-             "sense-line drop is masked because the firmware drives those "
-             "same bits in its own latch, and there is no software shutdown "
-             "path (the check that would see the drop sits behind a "
-             "countdown serviced by an RTI v19 never enables)",
+             "low. The main loop's GetControlFeedback_DetermineIfShutdownRequired_MM "
+             "sees the three sense inputs low and walks Shutdown_Routine into "
+             "Stop_Routine within a couple of loops; the runner stops there and "
+             "records the hit. No RTI involved: v19 never sets RTII",
              rpm=[(0, 0)], mph=[(0, 0)],
              ad={AD_BATTERY: [(0, 0xC2), (200, 0x10)]},
              events=[(200, "ignition_sense_low",
@@ -336,6 +361,7 @@ def bring_up(chip: Chip, fw: Firmware) -> None:
     fixed-rate log trains: scenarios script every edge themselves, and a train
     cannot be re-rated mid-run)."""
     chip.validate_vectors()
+    chip.pia_ddr_model = True        # MC6821 DDR/pin semantics: input pins read as pins
     chip.watches[fw.addr("Stop_Routine")] = "Stop_Routine"
     chip.feed_ad(AD_BATTERY, 0xC2)
     chip.feed_ad(AD_O2, 0x26)
@@ -351,14 +377,25 @@ def _schedule_edges(chip: Chip, sc: Scenario):
     shape dist_train() streams; the speedo is a 50 percent duty square wave.
     Periods come from the script value at the start of each revolution."""
     t_ms = 0.0
+    n = max(1, sc.dist_pulses)
     while t_ms < sc.duration_ms:
         rpm = sc.value_at(sc.rpm, t_ms)
         if rpm <= 0:
             t_ms += 10.0                     # engine stopped: poke the script again later
             continue
         period_ms = 120_000.0 / rpm          # E cycles per cam rev / 2000
-        chip.at(t_ms * 1000.0, lambda rising=True: chip.dist_pulse(rising))
-        chip.at((t_ms + period_ms / 4.0) * 1000.0, lambda rising=False: chip.dist_pulse(rising))
+        sub_ms = period_ms / n               # one reference blade
+        for k in range(n):
+            rise = t_ms + k * sub_ms
+            chip.at(rise * 1000.0, lambda rising=True: chip.dist_pulse(rising))
+            chip.at((rise + sub_ms / 4.0) * 1000.0, lambda rising=False: chip.dist_pulse(rising))
+            if sc.dist_sync and k == 0:
+                # window blade: the sync line rises in the gap before the
+                # blade's reference edge and falls with it
+                chip.at(max(0.0, rise - 0.375 * sub_ms) * 1000.0,
+                        lambda level=True: chip.set_dist_sync(level))
+                chip.at((rise + sub_ms / 4.0) * 1000.0,
+                        lambda level=False: chip.set_dist_sync(level))
         t_ms += period_ms
     t_ms = 0.0
     while t_ms < sc.duration_ms:
@@ -370,6 +407,14 @@ def _schedule_edges(chip: Chip, sc: Scenario):
         chip.at(t_ms * 1000.0, lambda rising=True: chip.speedo_pulse(rising))
         chip.at((t_ms + period_ms / 2.0) * 1000.0, lambda rising=False: chip.speedo_pulse(rising))
         t_ms += period_ms
+
+
+def _schedule_brake(chip: Chip, sc: Scenario):
+    """Brake switch (StartupSwitchMirror2 bit 6 comes from switch-port bit 6)."""
+    for t_ms, on in sc.brake:
+        def fn(on=on):
+            chip.switches = (chip.switches | 0x40) if on else (chip.switches & ~0x40) & 0xFF
+        chip.at(t_ms * 1000.0, fn)
 
 
 def _schedule_ad(chip: Chip, sc: Scenario):
@@ -423,6 +468,7 @@ def run_scenario(sc: Scenario, fw: Firmware, *, chip: Chip | None = None) -> Sce
     result = ScenarioResult(name=sc.name)
     bring_up(chip, fw)
     _schedule_ad(chip, sc)
+    _schedule_brake(chip, sc)
     for t_ms, _label, fn in sc.events:
         chip.at(t_ms * 1000.0, lambda fn=fn: fn(chip))   # events run against the live chip
     _schedule_edges(chip, sc)
@@ -437,9 +483,10 @@ def run_scenario(sc: Scenario, fw: Firmware, *, chip: Chip | None = None) -> Sce
 
     def stop_seen() -> bool:
         if chip.watch_hits:
-            result.stop_hit = chip.watch_hits[0][0] * 0.5
-            result.notes.append("Stop_Routine entered at %.1f ms (watch hit)"
-                                % (result.stop_hit / 1000.0))
+            if result.stop_hit is None:            # note it once, keep ending the run
+                result.stop_hit = chip.watch_hits[0][0] * 0.5
+                result.notes.append("Stop_Routine entered at %.1f ms (watch hit)"
+                                    % (result.stop_hit / 1000.0))
             return True
         return False
 
@@ -506,6 +553,15 @@ def run_scenario(sc: Scenario, fw: Firmware, *, chip: Chip | None = None) -> Sce
         if row["stack_bytes"] > result.worst_stack:
             result.worst_stack, result.worst_stack_index = row["stack_bytes"], row["loop"]
             result.worst_stack_t_us = row["t_us"]
+    dfc = [r for r in result.rows if "dfc" in r["fuel_cut"].split("+")]
+    if dfc:
+        result.notes.append("decel fuel cut engaged at loop %d (t=%.1f ms)"
+                            % (dfc[0]["loop"], dfc[0]["t_us"] / 1000.0))
+        off = [r for r in dfc if "fuelfoff" in r["fuel_cut"].split("+")]
+        if off:
+            result.notes.append("decel fuel shutoff (MainFuelOff) raised at loop %d "
+                                "(t=%.1f ms), %d of %d decel loops cut"
+                                % (off[0]["loop"], off[0]["t_us"] / 1000.0, len(off), len(dfc)))
     if result.loops >= max_loops and result.stop_hit is None:
         result.notes.append("hit the %d-loop safety cap before %.1f ms: the "
                             "loop pacing lost its slot" % (max_loops, sc.duration_ms))

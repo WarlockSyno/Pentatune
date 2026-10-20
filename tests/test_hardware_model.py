@@ -456,6 +456,56 @@ def test_rti_fires_at_its_programmed_rate():
     assert run_until(chip, lambda: chip.stats.interrupts.get("RTI") == 1, 10)
 
 
+def test_rti_rate_select_zero_is_the_fastest_rate_not_off():
+    # PACTL RTR1:0 = 00 selects the 4.1 ms rate (8192 E cycles); it does not
+    # switch the real-time clock off. The firmware itself programs PACTL = 0
+    # (SetupSystemRegisters), so a model that only ticks for non-zero RTR
+    # never raises RTIF on the real image.
+    chip = idle_chip()
+    assert chip.pactl == 0
+    chip._advance(1)
+    assert chip.tflg2 & RTIF                   # rate clock starts on the first tick
+    chip.cpu.wr(0x1025, RTIF)
+    chip._advance(8191)
+    assert not chip.tflg2 & RTIF
+    chip._advance(1)
+    assert chip.tflg2 & RTIF                   # exactly 8192 cycles later
+
+
+def test_pia_ddr_model_splits_inputs_from_outputs_and_selects_by_cr_bit2():
+    # MC6821: with CR bit 2 clear the data address is the DDR; with it set the
+    # address is the output register, and a read returns the output latch on
+    # DDR=1 bits and the pin on DDR=0 bits. The legacy combined view (latch OR
+    # pins) stays the default so existing boot tests keep their meaning.
+    chip = idle_chip()
+    chip.pia_ddr_model = True
+    chip.pia2_b_in = 0x00
+    chip.cpu.wr(0x5003, 0x00)                  # CRB bit 2 clear: DDR selected
+    chip.cpu.wr(0x5002, 0xF0)                  # bits 7:4 outputs, 3:0 inputs
+    assert chip.cpu.rd(0x5002) == 0xF0         # a read of the DDR gives the DDR
+    chip.cpu.wr(0x5003, 0x3D)                  # bit 2 set: output register selected
+    chip.cpu.wr(0x5002, 0xFF)                  # firmware drives the whole latch
+    assert chip.cpu.rd(0x5002) == 0xF0         # input bits show the (low) pins
+    chip.pia2_b_in = 0x07
+    assert chip.cpu.rd(0x5002) == 0xF7
+    assert chip.cpu.rd(0x5003) == 0x3D         # control register reads back
+
+
+@needs_asm
+def test_firmware_never_sets_rtii_so_interrupt_realtime_is_unreachable():
+    # ASM: the only TMSK2 write is SetupSystemRegisters (A:B = 0x0002, PR1 only)
+    # plus read-modify-write that clears 0xF1 (TOI/RTII/PAOVI/PAII/PR0) and sets
+    # 0x02. Nothing sets RTII (0x40), so Interrupt_RealTime can never run.
+    # Observed here on the real image through boot and some hundred loops.
+    fw = Firmware(ASM, CalFile.load(CAL))
+    chip = Chip(fw.image, fw.symbols)
+    chip.run_steps(1, start=chip._vector_target("RESET"))
+    chip.run_steps(200_000)
+    assert chip.tmsk2 & 0x40 == 0
+    assert chip.pactl == 0
+    assert chip.stats.interrupts.get("RTI", 0) == 0
+
+
 def test_pia_ports_read_latch_or_harness_and_switch_port_reads():
     # PIA reads return the output latch OR the harness-set input pins; PIA2
     # port B resets with bits 2:0 high, the pulled-up driver sense lines the

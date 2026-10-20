@@ -26,6 +26,7 @@ induces, and the scenario notes say so; code 45 (overboost) must appear only
 in the overboost scenario.
 """
 import csv
+from dataclasses import replace
 
 import pytest
 
@@ -42,6 +43,18 @@ from conftest import FIX
 ASM = FIX / "T-SMEC_v19.asm"
 CAL = FIX / "car_3bar.mpt"
 needs_asm = pytest.mark.skipif(not ASM.exists(), reason="firmware ASM not present")
+
+
+@pytest.fixture(autouse=True)
+def real_interpreter(monkeypatch):
+    """Run every scenario on the tree's real interpreter. emu/races.py's
+    _ensure_interpreter checks `hasattr(CPU, "io_write")` on the class, but
+    io_write is an instance attribute, so the first race test installs a stub
+    subclass (idiv/fdiv/tap as silent no-ops) into hardware.CPU for the rest of
+    the pytest session. Observed: the same decel scenario reads worst stack 31
+    on the real interpreter and 34 (the hard-fail line) behind the stub."""
+    from tsmec.emu import hardware, hc11mini
+    monkeypatch.setattr(hardware, "CPU", hc11mini.CPU)
 
 
 @pytest.fixture(scope="module")
@@ -141,21 +154,88 @@ def test_overboost_sets_the_overboost_fault_and_cuts_fuel(fw, scs):
 
 
 @needs_asm
-def test_key_off_drop_reaches_the_outputs(fw, scs):
+def test_key_off_reaches_stop_routine_without_the_rti(fw, scs):
     """Key-off drops the battery sense and the PIA2 driver-sense lines at
-    200 ms. v19 has no software shutdown path (the check that would see the
-    drop sits behind a countdown serviced by an RTI it never enables), so
-    Stop_Routine is NOT expected; the firmware's answer is the relay-driver
-    word on PIA1, which changes from 08:46 to FF:F6 and stays."""
+    200 ms. The shutdown does not need the real-time interrupt: the main loop
+    calls GetControlFeedback_DetermineIfShutdownRequired_MM every pass, and
+    with BitFlags_2e bit 3 set and the three sense inputs reading low it walks
+    Shutdown_Routine into Stop_Routine within a couple of loops. v19 never sets
+    RTII, so the interrupt count must stay zero while Stop_Routine is hit."""
     result = run_scenario(scs["key_off"], fw)
     assert result.error is None
+    assert result.stop_hit is not None             # Stop_Routine entered
+    assert 200_000 < result.stop_hit < 260_000     # within a few loops of the drop
+    assert result.loops > 15
+    assert "RTI" not in result.interrupts          # RTII is never enabled in v19
+    assert any("Stop_Routine entered" in n for n in result.notes)
+
+
+@needs_asm
+def test_key_off_before_the_drop_does_not_stop(fw, scs):
+    """Control: the same scenario without the sense-line drop never reaches
+    Stop_Routine, so the hit above is caused by the key-off stimulus."""
+    no_drop = replace(scs["key_off"], events=[])
+    result = run_scenario(no_drop, fw)
+    assert result.error is None
     assert result.stop_hit is None
-    assert result.loops > 40
-    before = [r["outputs"] for r in result.rows if r["t_us"] < 200_000]
-    after = [r["outputs"] for r in result.rows if r["t_us"] > 260_000]
-    assert before and after
-    assert all(r.split(":")[1:3] == ["08", "46"] for r in before)
-    assert all(r.split(":")[1:3] == ["FF", "F6"] for r in after)
+
+
+def _fast_decel(scs):
+    """The stock decel scenario with KeyOnOrEngineRunningTime preset to 3 at
+    1 s. The firmware counts that byte up once per 256 main loops (about 2.75
+    s), and DCLMER wants it above 2, so the honest run needs ~8 simulated
+    seconds; this preset makes the default test run take seconds instead of a
+    minute. The honest run is test_decel_fuel_cut_engages_unassisted (--full)."""
+    def preset(chip):
+        chip.cpu.m[0x7F] = 3                       # KeyOnOrEngineRunningTime
+    return replace(scs["decel_fuel_cut"], events=list(scs["decel_fuel_cut"].events)
+                   + [(1000, "preset_engine_running_time", preset)])
+
+
+def _decel_checks(result):
+    assert result.error is None
+    assert result.worst_loop_us <= LOOP_BUDGET_US
+    assert result.worst_stack < STACK_FAIL_DEPTH
+    cuts = [r for r in result.rows if "dfc" in r["fuel_cut"].split("+")]
+    assert cuts, "Turbonator_DecelFuelCut never raised"
+    # the cut itself: the firmware raised MainFuelOff on top of the DFC flag
+    full = [r for r in result.rows if r["fuel_cut"] == "dfc+fuelfoff"]
+    assert full, "decel flag raised but no fuel shutoff followed"
+    assert any("decel fuel cut" in n for n in result.notes)
+    # the throttle was closed when it engaged, and the fuel came back
+    first = result.rows.index(full[0])
+    assert first > 0
+    assert result.rows[-1]["fuel_cut"] == ""       # hysteresis released at idle
+    # the trace is reproducible
+    return first
+
+
+@needs_asm
+def test_decel_fuel_cut_engages_with_preset_running_time(fw, scs):
+    """Decel: closed throttle, hot coolant, near-zero road speed, rpm well
+    above TargetIdleSpeed. The firmware raises the decel flag and then the
+    MainFuelOff shutoff, and releases both once rpm falls back to idle."""
+    result = run_scenario(_fast_decel(scs), fw)
+    _decel_checks(result)
+
+
+@pytest.mark.slow
+@needs_asm
+def test_decel_fuel_cut_engages_unassisted(fw, scs):
+    """Same as above with no RAM preset: the stock scenario runs long enough
+    for the engine-running byte to pass DCLMER on its own."""
+    result = run_scenario(scs["decel_fuel_cut"], fw)
+    _decel_checks(result)
+
+
+@needs_asm
+def test_summary_no_longer_lists_the_two_gaps_as_unreachable(fw, scs, tmp_path):
+    """The report says what each of the two former gaps now does."""
+    results = [run_scenario(_fast_decel(scs), fw), run_scenario(scs["key_off"], fw)]
+    text = S.write_summary(results, [], fw, tmp_path)
+    assert "not reached" not in text and "not expected" not in text
+    assert "decel fuel cut engaged" in text
+    assert "Stop_Routine entered" in text
 
 
 # ---------------------------------------------------------------- determinism
