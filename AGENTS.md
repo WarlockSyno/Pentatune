@@ -1,8 +1,10 @@
 # AGENTS.md — working on Pentatune
 
 Pentatune is a Python/PySide6 tuning suite for T-SMEC (Dodge SMEC). The package
-is still named `tsmec`. Read `README.md` for what works, `NOTICE` for licensing
-and what is not ours to publish.
+is still named `tsmec`. Read `README.md` for what this is and how to run it,
+`docs/features.md` for what every feature actually does and how it has been
+verified, `CHANGELOG.md` for what changed, and `NOTICE` for licensing and what is
+not ours to publish.
 
 ## Non-negotiable
 
@@ -17,6 +19,18 @@ and what is not ours to publish.
 3. **Do not edit the owner's real tune files** (`*.mpt`, `*.tpl`, `*.bin` outside
    `tests/fixtures/`) or anything under `_reference/`. Copy them first.
 4. **No commit, push, or remote without explicit approval.**
+
+## Branches
+
+- `main` is the pre-NGC3 T-SMEC baseline (`2627d7f`): this is what `README.md`
+  and `docs/features.md` describe, and where test-harness and bench-validation
+  work in `.scratch/` lands.
+- NGC3 ECU work lives only on `dev-pentatune` (the read-only NGC3 import,
+  `6528326`) and `ngc3-round2-merge` (ahead of it with the V2x definition
+  rounds). Do not add NGC3 work to `main`; it is a later, separate
+  implementation layered on top, not a refactor of it.
+- No branch merges to `main` without Warlock's approval, same as non-negotiable
+  item 4 above.
 
 ## The calibration files are the definition
 
@@ -53,9 +67,16 @@ this suite; it shows up as exit code 134 with no failure line.
 ## Layout of the reasoning
 
 - `docs/` is about this project: how to change the firmware safely
-  (`firmware-refactor-playbook.md`) and how the module system is designed.
+  (`firmware-refactor-playbook.md`), how the module system is designed
+  (`tsmec-module-system.md`), how to run the first hardware sessions
+  (`bench-runbook.md`, `bench-fixtures.md`), and the full feature-by-feature
+  reference (`features.md` - the old README table moved here). `docs/README.md`
+  indexes all of it.
 - `notes/` is about the ECU: research findings, the generated footprint report,
   enhancement costs, ideas from other tuners.
+- `CHANGELOG.md` at the repo root records what changed, newest first. Add an
+  entry under `## [Unreleased]` for anything a user or another agent would want
+  to know about; don't wait for a release to exist first.
 
 Some code comments cite `notes/firmware-enhancements.md` and
 `notes/feature-footprint.md` by path. Keep those paths real.

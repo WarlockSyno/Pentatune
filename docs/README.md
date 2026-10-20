@@ -1,0 +1,34 @@
+# Docs index
+
+Process and research documentation for Pentatune. If you're looking for what
+the suite does feature-by-feature, that's [`features.md`](features.md), not
+this page; this page is about how the project itself is built and run.
+
+## How the work is done
+
+| Doc | What it's for |
+|---|---|
+| [`firmware-refactor-playbook.md`](firmware-refactor-playbook.md) | Ground rules and phase plan for changing T-SMEC v19 without ever changing engine behaviour by accident: the golden set, proof levels, the 68HC11 rules. |
+| [`tsmec-module-system.md`](tsmec-module-system.md) | The four-layer design for a modular firmware build: build-time modules, the OUTMAP output router, user-defined outputs, module segment / segment swap. |
+| [`bench-runbook.md`](bench-runbook.md) | The script for the first hardware sessions with the car: step order, what each step proves, what to capture. Warlock runs the car side; nothing here authorises a flash. |
+| [`bench-fixtures.md`](bench-fixtures.md) | Schema for turning a bench session into a replayable fixture, for whoever imports a new capture. |
+
+## How agents (and humans) work in this repo
+
+| Doc | What it's for |
+|---|---|
+| [`agents/issue-tracker.md`](agents/issue-tracker.md) | The local markdown issue tracker format: one directory per feature, `spec.md`, numbered ticket files, `Status:` lines, wayfinding map/child conventions. |
+| [`agents/triage-labels.md`](agents/triage-labels.md) | The five triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) and how they're written as `Status:` lines since this tracker has no real labels. |
+| [`agents/domain.md`](agents/domain.md) | Where `GLOSSARY.md` and `docs/adr/` would live if this repo had them yet (it doesn't), and how to use that vocabulary once it does. |
+
+See the repo root for `README.md` (what Pentatune is, how to run it),
+`CHANGELOG.md` (what changed), and `AGENTS.md` (the non-negotiable rules:
+never flash, never commit firmware/tunes, no push without approval, plus the
+branch layout).
+
+## Elsewhere in the repo
+
+`notes/` is a separate tree from `docs/`: it's research about the ECU itself
+(what the firmware really does with each table, enhancement ideas, One ROM
+findings), not about how this codebase is built. See the "docs/ and notes/"
+table in the root `README.md` for the full file list.

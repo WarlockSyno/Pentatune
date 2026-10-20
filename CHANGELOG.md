@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to Pentatune are recorded here, newest first. Loosely
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
+will follow SemVer once the suite starts tagging releases. Dates are when the
+work landed on `main`.
+
+## [Unreleased]
+
+### Added
+- Local markdown issue tracker (`.scratch/<feature>/spec.md` + numbered
+  ticket files) and the agent-skills config that reads it: issue-tracker
+  format, triage label strings, and domain-doc layout (`docs/agents/`).
+- Bench runbook and capture importer: turns a hardware session into
+  replayable fixtures, with a strict importer, redaction, 6 synthetic
+  fixtures, and 32 tests (`docs/bench-runbook.md`, `docs/bench-fixtures.md`).
+- Coverage ratchet and baseline (`scripts/check_coverage.py`): per-module
+  floors with a tolerance, provenance (date, package versions), and a gate
+  that fails the build on a real drop rather than noise.
+- 68HC11 hardware model: timer, OC1-5, IC1-3, A/D, SCI, PIA, switch, COP, and
+  interrupt stacking, running 10,000 real main loops clean over 110 simulated
+  seconds.
+- Scenario runner: ten named driving scenarios from reset, with CSV traces,
+  summaries, and loop-time / stack budget gates.
+- Reference-model grids: ~14,584 firmware-vs-model comparisons across spark,
+  fuel pulsewidth, pump shot, boost target, and wastegate duty, zero
+  mismatches.
+- Shared-state lint for interrupt races: a 238-finding static baseline and
+  the I-mask rule (including OC1 self-re-enable) it's checked against.
+- Golden byte-identity check: five calibrations rebuild byte-for-byte from
+  source, gated on the two known checksum-fixup bytes only.
+- 68HC11 interpreter completed: H/I flags, full cycle table, hooks, and an
+  opcode-by-opcode test suite (51 opcodes verified against the Motorola
+  manuals).
+- Tests for the CLI, dialogs, log sources, and the `ui15` module (closing the
+  thinnest-coverage gaps found by the baseline).
+
+### Fixed
+- Snapshot filename collision and ordering in tune history: two saves in the
+  same millisecond could duplicate or lose a snapshot. Fixed with a collision
+  suffix, an explicit sequence tie-break, and index/file reconciliation.
+- S-record length and checksum validation.
+- pytest's temp directory now lives under `~/.cache/pentatune/pytest/`
+  instead of `/tmp` (a root-owned, mid-run-deleted `/tmp` broke 341 tests);
+  added a `--full` switch (and `TSMEC_FULL`) for the one slow hardware-model
+  test so a normal run skips it.
+- One `QApplication` held for the whole test session instead of one per GUI
+  test file, fixing the PySide6/shiboken exit-hook double-destroy abort
+  (previously exit 134/135 after the test summary, with no failing test).
+- Decel fuel cut and the key-off `Stop_Routine` made reachable in the
+  scenario runner; fixed the interrupt-race lint's interpreter guard.
+
+## [0.1.0] - 2026-10-09
+
+### Added
+- Initial import of Pentatune: the Python/PySide6 tuning suite for T-SMEC
+  (Dodge SMEC). Calibration parser and editor with lossless save-back,
+  MAP-sensor and injector conversion, fuel/boost/knock auto-tune, the Ostrich
+  2.0 and One ROM drivers, the SCI hi-speed logger, a routine-level 68HC11
+  firmware emulator, safety checks with one-click fixes, a build pipeline
+  with a built-in 68HC11 assembler, the desktop app, and the `tsmec`/
+  `pentatune` CLI.
