@@ -43,6 +43,9 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Fixed
+- Inverted S-record checksum check in `src/tsmec/build/s19.py`: it required
+  the checksum-inclusive sum to be `0x00` instead of the correct one's-
+  complement `0xFF`, rejecting every genuinely correct ASxxxx-built S-record.
 - Snapshot filename collision and ordering in tune history: two saves in the
   same millisecond could duplicate or lose a snapshot. Fixed with a collision
   suffix, an explicit sequence tie-break, and index/file reconciliation.
