@@ -1,0 +1,95 @@
+{
+ "note": "verdicts sidecar for lint_baseline.json, written by the interrupt-races ticket; the baseline itself is untouched. Keyed by routine|addr|var|kind. See tests/race_candidates_report.md",
+ "candidates": {
+  "candidate-1-keyon-engine-running-time": "CONFIRMED",
+  "candidate-2-pattern-sparkcut": "CONFIRMED",
+  "candidate-3-word-two-writer": "CONFIRMED",
+  "candidate-4-oc1-flag-rmws": "CLEARED"
+ },
+ "verdicts": {
+  "IncrementLoopCounters_MM|0xCB8A|KeyOnOrEngineRunningTime|read-modify-write": {
+   "candidate": "candidate-1-keyon-engine-running-time",
+   "verdict": "CONFIRMED",
+   "test": "test_candidate1_keyon_reset_is_clobbered_by_the_inflight_inc",
+   "evidence": "demonstrated: edge in the $CB86..$CB8A guard window; the ISR's reset-to-zero is undone by main's inc (after=1, control=0)"
+  },
+  "LaunchControl_MM|0xD337|Pattern_SparkCut|read-modify-write": {
+   "candidate": "candidate-2-pattern-sparkcut",
+   "verdict": "CONFIRMED",
+   "test": "test_candidate2_off_pass_erases_the_isr_reloaded_cut_pattern",
+   "evidence": "demonstrated: edge in the $D334..$D337 clr/bset window erases the ISR's reloaded pattern; poisoned {counter=base, pattern=$FF}"
+  },
+  "CALCULATE_RPM_SPEED_AND|0xCBC0|EngineRpm_HB|16-bit write": {
+   "candidate": "candidate-3-word-two-writer",
+   "verdict": "CLEARED",
+   "test": "test_candidate3_stale_cranking_store_erases_the_isr_running_pulsewidth",
+   "evidence": "cleared: sole writer is main (instruction-exact writer census); no interrupt-context write, no split access, word stores atomic"
+  },
+  "CALCULATE_RPM_SPEED_AND|0xCBD2|EngineRpm_HB|16-bit write": {
+   "candidate": "candidate-3-word-two-writer",
+   "verdict": "CLEARED",
+   "test": "test_candidate3_stale_cranking_store_erases_the_isr_running_pulsewidth",
+   "evidence": "cleared: as 0xCBC0; the second std is the same main-side routine"
+  },
+  "CalculateInjectorPulsewidthForStarting_MM|0xAB53|InjectorPulsewidth_HB|16-bit write": {
+   "candidate": "candidate-3-word-two-writer",
+   "verdict": "CONFIRMED",
+   "test": "test_candidate3_stale_cranking_store_erases_the_isr_running_pulsewidth",
+   "evidence": "demonstrated: rising edge inside the cranking calc; the ISR's running pulsewidth ($BBDB std) is erased by main's stale store"
+  },
+  "CalculateSparkAdvance_MM|0xC3DD|DwellTime_HB|16-bit write": {
+   "candidate": "candidate-3-word-two-writer",
+   "verdict": "CLEARED",
+   "test": "test_candidate3_stale_cranking_store_erases_the_isr_running_pulsewidth",
+   "evidence": "cleared: sole writer is main; the ISR only reads it (word-atomic)"
+  },
+  "Interrupt_TimerOutputCapture1|0x9062|BitFlags_56|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x9069|BitFlags_56|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x9087|BitFlags_56|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x90C1|BitFlags_56|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x90C4|BitFlags_47|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x90C9|BitFlags_56|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x90F2|BitFlags_AIS|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "Interrupt_TimerOutputCapture1|0x9155|BitFlags_47|read-modify-write": {
+   "candidate": "candidate-4-oc1-flag-rmws",
+   "verdict": "CLEARED",
+   "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
+   "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  }
+ }
+}
