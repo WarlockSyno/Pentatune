@@ -18,6 +18,142 @@ def load_symbols(lst):
 
 
 class CPU:
+    # Cycles per (index-page, opcode), keyed as step() decodes them: a
+    # 0x18-prefixed op lands under ('y', op), everything else under ('x', op).
+    # HC11 branch cost is fixed -- the third cycle (the PC+2+Rel add and the
+    # $FFFF dummy read the cycle-by-cycle tables show) runs whether or not
+    # the branch is taken: Motorola's Table 3-2 lists one number per mode,
+    # Appendix A lists the same three-cycle sequence for every branch, and
+    # BRN, which never branches, is documented as a 3-cycle instruction.
+    # Values are from the M68HC11E Family Technical Data instruction-set
+    # table (Motorola document M68HC11E/D, section 3.7) and the
+    # cycle-by-cycle tables in Appendix A of the NXP M68HC11RM (Rev. 6.1),
+    # cross-checked against the anchor counts NOP 2, LDAA imm 2, JSR ext 6,
+    # BSR 6, MUL 10, RTS 5. Opcodes not listed add 0 cycles: only what
+    # tests/test_hc11mini_opcodes.py verifies is here. CPD is the one
+    # prefixed 16-bit op v19 runs: it lives on the 0x1A page (1A 83/93/A3/B3).
+    CYCLES = {
+        # inherent / single byte
+        ('x', 0x02): 41,  # idiv
+        ('x', 0x03): 41,  # fdiv
+        ('x', 0x04): 3,  # lsrd (the asld twin just below)
+        ('x', 0x05): 3,  # asld
+        ('x', 0x06): 2,  # tap
+        ('x', 0x08): 3,  # inx
+        ('x', 0x09): 3,  # dex
+        ('x', 0x0A): 2, ('x', 0x0B): 2,          # clv, sev
+        ('x', 0x10): 2,  # sba
+        ('x', 0x11): 2,  # cba
+        ('x', 0x1B): 2,  # aba
+        ('x', 0x16): 2,  # tab
+        ('x', 0x17): 2,  # tba
+        ('x', 0x19): 2,  # daa
+        ('x', 0x30): 3,  # tsx
+        ('x', 0x31): 3,  # ins
+        ('x', 0x34): 3,  # des
+        ('x', 0x35): 3,  # txs
+        ('x', 0x32): 4, ('x', 0x33): 4,          # pula, pulb
+        ('x', 0x36): 3, ('x', 0x37): 3,          # psha, pshb
+        ('x', 0x38): 5, ('x', 0x3C): 4,          # pulx, pshx
+        ('x', 0x39): 5,  # rts
+        ('x', 0x3A): 3,  # abx
+        ('x', 0x3D): 10,  # mul
+        ('x', 0x40): 2, ('x', 0x50): 2,          # nega, negb
+        ('x', 0x43): 2, ('x', 0x53): 2,          # coma, comb
+        ('x', 0x44): 2, ('x', 0x54): 2,          # lsra, lsrb
+        ('x', 0x46): 2, ('x', 0x56): 2,          # rora, rorb
+        ('x', 0x47): 2, ('x', 0x57): 2,          # asra, asrb
+        ('x', 0x48): 2, ('x', 0x58): 2,          # asla / lsla, aslb / lslb
+        ('x', 0x49): 2, ('x', 0x59): 2,          # rola, rolb
+        ('x', 0x4C): 2, ('x', 0x5C): 2,          # inca, incb
+        ('x', 0x4A): 2, ('x', 0x5A): 2,          # deca, decb
+        ('x', 0x4D): 2, ('x', 0x5D): 2,          # tsta, tstb
+        ('x', 0x4F): 2, ('x', 0x5F): 2,          # clra, clrb
+        ('y', 0x09): 4,  # dey
+        ('y', 0x30): 4,  # tsy
+        ('y', 0x35): 4,  # tys
+        ('y', 0x38): 6,  # puly
+        ('y', 0x3C): 5,  # pshy
+        ('y', 0x3A): 4,  # aby
+        ('y', 0x8F): 4,  # xgdy
+        # relative (bra/bsr are unconditional but cost the same fixed 3/6).
+        ('x', 0x20): 3, ('x', 0x22): 3, ('x', 0x23): 3, ('x', 0x24): 3,
+        ('x', 0x25): 3, ('x', 0x26): 3, ('x', 0x27): 3, ('x', 0x28): 3,
+        ('x', 0x29): 3, ('x', 0x2A): 3, ('x', 0x2B): 3, ('x', 0x2C): 3,
+        ('x', 0x2D): 3, ('x', 0x2E): 3, ('x', 0x2F): 3,
+        ('x', 0x12): 6, ('x', 0x13): 6,          # brset/brclr dir
+        ('x', 0x1E): 7, ('x', 0x1F): 7,          # brset/brclr ix
+        ('x', 0x14): 6, ('x', 0x15): 6,          # bset/bclr dir
+        ('x', 0x1C): 7, ('x', 0x1D): 7,          # bset/bclr ix
+        # immediate (8-bit groups: 2; dir 3, ix 4, ext 4 -- M68HC11E/D table 3-2)
+        ('x', 0x80): 2, ('x', 0x81): 2, ('x', 0x82): 2, ('x', 0x84): 2,
+        ('x', 0x85): 2, ('x', 0x86): 2, ('x', 0x88): 2, ('x', 0x89): 2,
+        ('x', 0x8A): 2, ('x', 0x8B): 2,
+        ('x', 0xC0): 2, ('x', 0xC1): 2, ('x', 0xC2): 2, ('x', 0xC4): 2,
+        ('x', 0xC5): 2, ('x', 0xC6): 2, ('x', 0xC8): 2, ('x', 0xC9): 2,
+        ('x', 0xCA): 2, ('x', 0xCB): 2,
+        ('y', 0x80): 3, ('y', 0x81): 3, ('y', 0x82): 3, ('y', 0x84): 3,
+        ('y', 0x85): 3, ('y', 0x86): 3, ('y', 0x88): 3, ('y', 0x89): 3,
+        ('y', 0x8A): 3, ('y', 0x8B): 3,
+        ('y', 0xC0): 3, ('y', 0xC1): 3, ('y', 0xC2): 3, ('y', 0xC4): 3,
+        ('y', 0xC5): 3, ('y', 0xC6): 3, ('y', 0xC8): 3, ('y', 0xC9): 3,
+        ('y', 0xCA): 3, ('y', 0xCB): 3,
+        # direct page (8-bit groups)
+        ('x', 0x90): 3, ('x', 0x91): 3, ('x', 0x92): 3, ('x', 0x94): 3,
+        ('x', 0x95): 3, ('x', 0x96): 3, ('x', 0x97): 3, ('x', 0x98): 3,
+        ('x', 0x99): 3, ('x', 0x9A): 3, ('x', 0x9B): 3,
+        ('x', 0xD0): 3, ('x', 0xD1): 3, ('x', 0xD2): 3, ('x', 0xD4): 3,
+        ('x', 0xD5): 3, ('x', 0xD6): 3, ('x', 0xD7): 3, ('x', 0xD8): 3,
+        ('x', 0xD9): 3, ('x', 0xDA): 3, ('x', 0xDB): 3,
+        # indexed (8-bit groups)
+        ('x', 0xA0): 4, ('x', 0xA1): 4, ('x', 0xA2): 4, ('x', 0xA4): 4,
+        ('x', 0xA5): 4, ('x', 0xA6): 4, ('x', 0xA7): 4, ('x', 0xA8): 4,
+        ('x', 0xA9): 4, ('x', 0xAA): 4, ('x', 0xAB): 4,
+        ('x', 0xE0): 4, ('x', 0xE1): 4, ('x', 0xE2): 4, ('x', 0xE4): 4,
+        ('x', 0xE5): 4, ('x', 0xE6): 4, ('x', 0xE7): 4, ('x', 0xE8): 4,
+        ('x', 0xE9): 4, ('x', 0xEA): 4, ('x', 0xEB): 4,
+        # extended (8-bit groups)
+        ('x', 0xB0): 4, ('x', 0xB1): 4, ('x', 0xB2): 4, ('x', 0xB4): 4,
+        ('x', 0xB5): 4, ('x', 0xB6): 4, ('x', 0xB7): 4, ('x', 0xB8): 4,
+        ('x', 0xB9): 4, ('x', 0xBA): 4,
+        ('x', 0xF0): 4, ('x', 0xF1): 4, ('x', 0xF2): 4, ('x', 0xF4): 4,
+        ('x', 0xF5): 4, ('x', 0xF6): 4, ('x', 0xF7): 4, ('x', 0xF8): 4,
+        ('x', 0xF9): 4, ('x', 0xFA): 4,
+        ('y', 0xA0): 5, ('y', 0xA6): 5, ('y', 0xA7): 5, ('y', 0xE0): 5,
+        ('y', 0xE6): 5, ('y', 0xE7): 5,          # the 18-page 8-bit indexed pair
+        # 16-bit loads/stores: ldd imm 3 dir 4 ix 5 ext 5; std dir 4 ix 5 ext 5
+        ('x', 0xCC): 3, ('x', 0xDC): 4, ('x', 0xEC): 5, ('x', 0xFC): 5,
+        ('x', 0xDD): 4, ('x', 0xED): 5, ('x', 0xFD): 5,
+        ('x', 0x8E): 3,                          # lds imm
+        ('x', 0xCE): 3, ('x', 0xDE): 4, ('x', 0xEE): 5, ('x', 0xFE): 5,
+        ('x', 0xDF): 4, ('x', 0xEF): 5, ('x', 0xFF): 5,
+        ('y', 0xCE): 4, ('y', 0xDE): 5, ('y', 0xEE): 6, ('y', 0xFE): 6,
+        ('y', 0xDF): 5, ('y', 0xEF): 6, ('y', 0xFF): 6,
+        # subd imm 4 dir 5 ix 6 ext 6; addd imm 4 dir 5 ix 6 ext 6
+        ('x', 0x83): 4, ('x', 0x93): 5, ('x', 0xA3): 6, ('x', 0xB3): 6,
+        ('x', 0xC3): 4, ('x', 0xD3): 5, ('x', 0xE3): 6, ('x', 0xF3): 6,
+        ('y', 0xA3): 7, ('y', 0xE3): 7,          # 18-page subd/addd ind,Y
+        # cpx imm 4 dir 5 ix 6 ext 6; cpy imm 5 dir 6 ix 7 ext 7
+        ('x', 0x8C): 4, ('x', 0x9C): 5, ('x', 0xAC): 6, ('x', 0xBC): 6,
+        ('y', 0x8C): 5, ('y', 0x9C): 6, ('y', 0xAC): 7, ('y', 0xBC): 7,
+        # jumps and calls: jmp 3 (4 on the 18 page), jsr dir 5 ix 6, bsr 6
+        ('x', 0x7E): 3, ('x', 0x6E): 3, ('y', 0x6E): 4,
+        ('x', 0x9D): 5, ('x', 0xAD): 6, ('y', 0xAD): 7,
+        ('x', 0xBD): 6, ('x', 0x8D): 6,          # jsr ext, bsr
+        ('x', 0x3B): 12,                          # rti
+        # cpd: the 0x1A page, same costs as the subd family it mirrors
+        ('1a', 0x83): 5, ('1a', 0x93): 6, ('1a', 0xA3): 7, ('1a', 0xB3): 7,
+        # dialect prefix pages the firmware's reachable stream runs
+        ('1a', 0xEE): 6, ('cd', 0xEE): 6,        # ldy off,X / ldx off,Y
+        # memory read-modify-write / store (ext 6, ix 6; the y-page pair 7)
+        ('x', 0x78): 6, ('x', 0x68): 6, ('x', 0x79): 6, ('x', 0x69): 6,
+        ('x', 0x7A): 6, ('x', 0x6A): 6, ('x', 0x7C): 6, ('x', 0x6C): 6,
+        ('x', 0x7D): 6, ('x', 0x6D): 6, ('x', 0x7F): 6, ('x', 0x6F): 6,
+        ('y', 0x78): 7, ('y', 0x68): 7, ('y', 0x79): 7, ('y', 0x69): 7,
+        ('y', 0x7A): 7, ('y', 0x6A): 7, ('y', 0x7C): 7, ('y', 0x6C): 7,
+        ('y', 0x7D): 7, ('y', 0x6D): 7, ('y', 0x7F): 7, ('y', 0x6F): 7,
+    }
+
     def __init__(self, rom):
         self.m = bytearray(0x10000)
         for i in range(0x8000, 0x10000):
@@ -29,10 +165,18 @@ class CPU:
         self.sp = 0xFF
         self.pc = 0
         self.n = self.z = self.v = self.c = 0
+        # H: carry from bit 3, set by the add family only (add8/adc), never by
+        # subtract/compare on the HC11. I: interrupt mask, set by SEI, cleared
+        # by CLI. Neither is read by any firmware routine this interpreter
+        # runs, but both modelled so flag tests can check them.
+        self.h = self.i = 0
         self.cycles = 0
         self.stops = {}
         self.writes = []
         self.io_read = {}
+        # io_write: addr -> callable(v), consulted before the shadow RAM store.
+        # Peripheral models register these so the CPU sees registers, not memory.
+        self.io_write = {}
 
     # memory
     def rd(self, a):
@@ -44,6 +188,8 @@ class CPU:
     def wr(self, a, v):
         a &= 0xFFFF
         self.writes.append((a, v & 0xFF))
+        if a in self.io_write:
+            self.io_write[a](v & 0xFF)
         if a < 0x8000:
             self.m[a] = v & 0xFF
 
@@ -85,6 +231,9 @@ class CPU:
     def add8(self, a, b):
         r = a + b
         self.c = int(r > 0xFF)
+        # H is the carry from bit 3; only the add family (ADD, ADC, ABA)
+        # touches it on the HC11 -- subtract and compare leave H alone.
+        self.h = int((a & 0x0F) + (b & 0x0F) > 0x0F)
         rr = r & 0xFF
         self.v = int((~(a ^ b) & (a ^ rr) & 0x80) != 0)
         self.nz8(rr)
@@ -107,13 +256,35 @@ class CPU:
     def d(self):
         return (self.a << 8) | self.b
 
+    def ccr(self):
+        """The CCR byte as the interrupt machinery stacks it: S (bit 7) and X
+        (bit 6) always read back 1 per the M68HC11RM, then H I N Z V C."""
+        return 0xC0 | self.h << 5 | self.i << 4 | self.n << 3 | self.z << 2 | self.v << 1 | self.c
+
+    def set_ccr(self, b):
+        """Inverse of ccr(); the S and X bits of the stacked byte are dropped,
+        this interpreter has no stack-limit or XIRQ model."""
+        self.h = (b >> 5) & 1
+        self.i = (b >> 4) & 1
+        self.n = (b >> 3) & 1
+        self.z = (b >> 2) & 1
+        self.v = (b >> 1) & 1
+        self.c = b & 1
+
     def step(self):
         op = self.f8()
         idx = 'x'
         if op == 0x18:
             idx = 'y'
             op = self.f8()
-        ireg = self.x if idx == 'x' else self.y
+        elif op == 0x1A:               # cpd page, and the X-indexed Y ops
+            idx = '1a'
+            op = self.f8()
+        elif op == 0xCD:               # assembler's CD page: the Y-indexed X ops
+            idx = 'cd'
+            op = self.f8()
+        self.cycles += self.CYCLES.get((idx, op), 0)
+        ireg = self.y if idx in ('y', 'cd') else self.x
 
         def dir_():
             return self.f8()
@@ -171,6 +342,7 @@ class CPU:
                     cin = self.c
                     r = acc + val + cin
                     rr = r & 0xFF
+                    self.h = int((acc & 0x0F) + (val & 0x0F) + cin > 0x0F)
                     self.v = int((~(acc ^ val) & (acc ^ rr) & 0x80) != 0)
                     self.c = int(r > 0xFF)
                     self.nz8(rr)
@@ -189,18 +361,21 @@ class CPU:
                 if hi in (0x80, 0xC0):
                     return self.f16()
                 return self.rd16(modes[hi]())
-            if not isb and lo == 3:      # subd
+            if not isb and lo == 3:      # subd (bare 83 page) / cpd (1A page)
                 v = val16(); dd = self.d(); r = (dd - v) & 0xFFFF
                 self.c = int(v > dd); self.v = int(((dd ^ v) & (dd ^ r) & 0x8000) != 0); self.nz16(r)
-                self.a, self.b = r >> 8, r & 0xFF; return
+                if idx != '1a':          # cpd compares without storing
+                    self.a, self.b = r >> 8, r & 0xFF
+                return
             if isb and lo == 3:          # addd
                 v = val16(); dd = self.d(); r = dd + v
                 self.c = int(r > 0xFFFF); rr = r & 0xFFFF
                 self.v = int((~(dd ^ v) & (dd ^ rr) & 0x8000) != 0); self.nz16(rr)
                 self.a, self.b = rr >> 8, rr & 0xFF; return
             if not isb and lo == 0xC:    # cpx / cpy
-                v = val16(); r = (ireg - v) & 0xFFFF
-                self.c = int(v > ireg); self.v = int(((ireg ^ v) & (ireg ^ r) & 0x8000) != 0); self.nz16(r); return
+                v = val16(); r = ((ireg if idx != 'cd' else self.x) - v) & 0xFFFF
+                self.c = int(v > ireg); self.v = int(((ireg ^ v) & (ireg ^ r) & 0x8000) != 0)
+                self.nz16(r); return
             if isb and lo == 0xC:        # ldd
                 v = val16(); self.nz16(v); self.v = 0
                 self.a, self.b = v >> 8, v & 0xFF; return
@@ -210,7 +385,7 @@ class CPU:
             if lo == 0xE:                # ldx/ldy (isb) , lds (not isb)
                 v = val16(); self.nz16(v); self.v = 0
                 if isb:
-                    if idx == 'x': self.x = v
+                    if idx in ('x', 'cd'): self.x = v
                     else: self.y = v
                 else:
                     self.sp = v
@@ -222,8 +397,9 @@ class CPU:
                     tgt = modes[hi]()
                 self.push8(self.pc & 0xFF); self.push8(self.pc >> 8); self.pc = tgt; return
             if isb and lo == 0xF and hi != 0xC0:   # stx / sty
-                a = modes[hi](); self.nz16(ireg); self.v = 0
-                self.wr(a, ireg >> 8); self.wr(a + 1, ireg & 0xFF); return
+                a = modes[hi](); v = self.y if idx in ('y', '1a') else self.x
+                self.nz16(v); self.v = 0
+                self.wr(a, v >> 8); self.wr(a + 1, v & 0xFF); return
             raise NotImplementedError(hex(op))
 
         # ---- branches
@@ -254,6 +430,38 @@ class CPU:
         # ---- inherent / memory single-operand
         if op == 0x39:
             self.pc = (self.pull8() << 8) | self.pull8(); return
+        if op == 0x3B:                                       # rti
+            self.set_ccr(self.pull8())
+            self.b = self.pull8(); self.a = self.pull8()
+            self.x = (self.pull8() << 8) | self.pull8()
+            self.y = (self.pull8() << 8) | self.pull8()
+            self.pc = (self.pull8() << 8) | self.pull8(); return
+        if op in (0x02, 0x03):                               # idiv / fdiv
+            # IDIV: D/X -> X, remainder -> D. FDIV: D*65536/X -> X, remainder
+            # -> D. Flags per M68HC11E/D: Z quotient 0, N MSB of quotient,
+            # C set when the X operand is 0 (quotient forced to $FFFF); IDIV
+            # sets V on a $8000 dividend, FDIV when X <= D.
+            d, x = self.d(), self.x
+            self.v = int(d == 0x8000) if op == 0x02 else int(x <= d)
+            if x == 0 or (op == 0x03 and x <= d):
+                # quotient does not fit: C set on divide by zero, V set on the
+                # overflow; the chip leaves $FFFF in X either way
+                self.c = int(x == 0)
+                q = 0xFFFF
+            elif op == 0x02:                     # idiv: D / X
+                self.c = 0
+                q = d // x
+                self.a, self.b = (d % x) >> 8, (d % x) & 0xFF
+            else:                                # fdiv: D*65536 / X
+                self.c = 0
+                num = d << 16
+                q = num // x
+                self.a, self.b = (num % x) >> 8, (num % x) & 0xFF
+            self.nz16(q)
+            self.x = q
+            return
+        if op == 0x06:                                       # tap
+            self.set_ccr(self.a); return
         if op == 0x7E:
             self.pc = self.f16(); return
         if op == 0x4F: self.a = 0; self.n = 0; self.z = 1; self.v = 0; self.c = 0; return
@@ -378,7 +586,9 @@ class CPU:
             return
         if op == 0x0C: self.c = 0; return
         if op == 0x0D: self.c = 1; return
-        if op in (0x0E, 0x0F, 0x01): return   # cli / sei / nop
+        if op == 0x0E: self.i = 0; return        # cli
+        if op == 0x0F: self.i = 1; return        # sei
+        if op == 0x01: return                    # nop
         raise NotImplementedError('opcode %02X at %04X' % (op, self.pc - 1))
 
     def call(self, addr, limit=200000):
