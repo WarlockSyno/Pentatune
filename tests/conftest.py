@@ -127,3 +127,30 @@ def pytest_make_collect_report(collector):
     if "FileNotFoundError" in text and (name := next((n for n in PRIVATE if n in text), None)):
         rep.outcome = "skipped"
         rep.longrepr = (str(collector.path), 0, f"Skipped: {name} not in {FIX} (see tests/conftest.py)")
+
+
+# --- one QApplication for the whole session, torn down in a defined order ------------------
+# Each GUI test file used to build its own QApplication inside a function-scoped fixture and let
+# Python drop it. Widgets that outlived that wrapper were then destroyed a second time by PySide's
+# atexit hook (PySide::destroyQCoreApplication -> Shiboken visitAllPyObjects -> ~QObject), which
+# died with SIGBUS (exit 135) after the summary, or mid-run with phantom errors (ticket 11).
+# Holding the app here and clearing widgets before it goes keeps the atexit hook with nothing
+# dangling to visit. Test files keep their own qapp fixtures; they find this instance.
+@pytest.fixture(scope="session", autouse=True)
+def _session_qapp():
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        yield None
+        return
+    app = QApplication.instance() or QApplication([])
+    yield app
+    import gc
+    from PySide6.QtCore import QCoreApplication, QEvent
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    app.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    gc.collect()

@@ -178,6 +178,12 @@ them, and without them the fixture-backed modules read near 0% and the gate
 fires. That is why the gate is not in `.github/workflows/ci.yml`: the fixtures
 are not ours to publish, so CI can only run the suite, never this baseline.
 
+Cause of the shutdown aborts (ticket 11): each GUI test file used to build its own
+`QApplication` and let it go, and widgets that outlived it were destroyed twice by
+PySide's exit hook (SIGBUS, exit 135, after the summary or mid-run). `tests/conftest.py` now
+holds one app for the session and clears widgets before it goes; ten consecutive quick runs and
+one `--full` run exit 0. The recipe below stays as a fallback should a different crash appear.
+
 Conditional recipe: if the full run dies with `Fatal Python error:
 none_dealloc` (exit 134, no failure line) after the GUI tests have all passed,
 that is the shiboken refcount bug recorded for Python 3.11 with PySide6 6.12;
