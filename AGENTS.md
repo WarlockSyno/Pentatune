@@ -98,11 +98,40 @@ Some code comments cite `notes/firmware-enhancements.md` and
 
 ### Issue tracker
 
-Issues and specs live as local markdown under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+Agent-driven implementation work (specs, tickets, wayfinding) lives as local markdown
+under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`. This tracker is not
+pushed (`.scratch/` is git-ignored) and never carries firmware/tune/BIN content.
+
+Human-facing work (anything Warlock wants to see without reading files over SSH:
+car-side observations, ideas, bugs noticed while driving) lives as real GitHub Issues
+on `WarlockSyno/Pentatune` instead. The two trackers overlap only where a local ticket
+is also worth a human-visible issue; a local ticket that has one carries a
+`**GitHub issue:** <url>` line near its `Status:` line, added when the issue is filed
+or updated. Not every `.scratch` ticket needs a GitHub issue, and not every GitHub
+issue needs a `.scratch` ticket - only make one when the other side actually benefits.
 
 ### Triage labels
 
-Defaults: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+Defaults: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`,
+plus `parked` (deferred on purpose, e.g. a firmware decision waiting on Warlock). See
+`docs/agents/triage-labels.md`. On GitHub these exist both as repo labels and as the
+options of the project board's `Triage` field (see "Kanban board" below) - keep the two
+in sync if the vocabulary ever changes.
+
+### Kanban board
+
+[`github.com/users/WarlockSyno/projects/1`](https://github.com/users/WarlockSyno/projects/1)
+("Pentatune"), linked to the `WarlockSyno/Pentatune` repo. Two fields matter:
+
+- **Status** - the actual kanban columns: `Todo` -> `In Progress` -> `Done`. A new issue
+  lands in `Todo`; move it as work on it starts and finishes.
+- **Triage** - the same five roles plus `parked`, as a single-select field so the board
+  can be grouped or filtered by triage state instead of only by progress.
+
+When publishing a `.scratch` ticket to the issue tracker (see above) also benefits from a
+GitHub issue: open the issue with the same title and a `**Local ticket:** <path>` line,
+label it with the triage role, add it to the Pentatune project, and set both the Status
+and Triage fields. Add the reverse `**GitHub issue:** <url>` line to the local ticket.
 
 ### Domain docs
 
