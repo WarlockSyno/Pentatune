@@ -9,10 +9,10 @@ from tsmec.build.s19 import s19_addresses, s19_to_image
 
 
 def _s1(addr: int, data: bytes) -> str:
-    """One valid S1 record: count, 16-bit address, data, two's-complement checksum."""
+    """One valid S1 record: count, 16-bit address, data, one's-complement checksum."""
     n = len(data) + 3
     body = bytes([n, addr >> 8, addr & 0xFF, *data])
-    return f"S1{body.hex().upper()}{(-sum(body)) & 0xFF:02X}"
+    return f"S1{body.hex().upper()}{(0xFF - (sum(body) & 0xFF)) & 0xFF:02X}"
 
 
 def _write(tmp_path, lines) -> str:
@@ -117,3 +117,34 @@ def test_empty_file_is_a_blank_image(tmp_path):
     path = _write(tmp_path, [])
     assert s19_to_image(path) == b"\xff" * 0x8000
     assert s19_addresses(path) == set()
+
+
+def test_real_srecord_checksum_from_the_wikipedia_example(tmp_path):
+    """S1130000285F245F2212226A000424290008237C2A: a genuine, independently
+
+    published S-record (Motorola S-record Wikipedia article), not derived from
+    this project's own `_s1()` helper. Verified by hand: count(0x13) + addr-hi(0x00)
+    + addr-lo(0x00) + the 16 data bytes sum to 0x2D5; masked to 0xD5, and
+    0xFF - 0xD5 == 0x2A, the record's own checksum byte -- the one's-complement
+    convention this fix restores.
+    """
+    line = "S1130000285F245F2212226A000424290008237C2A"
+    path = _write(tmp_path, [line])
+    img = s19_to_image(path, base=0x0000, size=0x8000)
+    assert img[:16] == bytes.fromhex("285F245F2212226A000424290008237C")
+    assert s19_addresses(path) == set(range(0x0000, 0x0010))
+
+
+def test_real_srecord_with_one_flipped_data_byte_is_rejected(tmp_path):
+    """Same record as above, but with its first data byte flipped (0x28 -> 0x29)
+
+    and the original checksum byte left untouched: a genuinely corrupted record
+    must still be caught by the fixed (one's-complement) check, proving the fix
+    didn't just invert the check into "accept everything".
+    """
+    good = "S1130000285F245F2212226A000424290008237C2A"
+    corrupted = good.replace("285F", "295F", 1)
+    assert corrupted != good
+    path = _write(tmp_path, [corrupted])
+    with pytest.raises(ValueError, match="checksum"):
+        s19_to_image(path)

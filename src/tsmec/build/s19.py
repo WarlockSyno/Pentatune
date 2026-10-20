@@ -1,6 +1,6 @@
 """Motorola S-record to a 32K ROM image (0x8000-0xFFFF), unused bytes 0xFF.
 
-Records are checked for count/line-length agreement and a correct two's
+Records are checked for count/line-length agreement and a correct one's
 complement checksum before any byte reaches an image: a build that reads a
 corrupted .s19 must fail, not silently produce a short ROM.
 """
@@ -23,7 +23,7 @@ def _records(path: str | Path):
         if n < 3 or len(line) != 2 * (n + 2):
             raise ValueError(f"line {no}: record length {len(line) // 2} disagrees with count {n}")
         data = bytes.fromhex(line[8:8 + 2 * (n - 3)])
-        if (n + (addr >> 8) + (addr & 0xFF) + sum(data) + int(line[-2:], 16)) & 0xFF:
+        if (n + (addr >> 8) + (addr & 0xFF) + sum(data) + int(line[-2:], 16)) & 0xFF != 0xFF:
             raise ValueError(f"line {no}: bad checksum at {addr:#06x}")
         if addr + len(data) > 0x10000:
             raise ValueError(f"line {no}: record at {addr:#06x} runs past 0xFFFF")
