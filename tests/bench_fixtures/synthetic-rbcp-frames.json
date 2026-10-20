@@ -1,0 +1,80 @@
+{
+  "schema": "tsmec.bench.fixture/1",
+  "kind": "rbcp",
+  "label": "SYNTHETIC One ROM RBCP frames",
+  "provenance": "synthetic",
+  "created": "2026-10-19T00:00:00",
+  "device": {
+    "port": "simulated"
+  },
+  "steps": [
+    {
+      "name": "Decode three frames",
+      "ok": true,
+      "detail": "",
+      "hint": "",
+      "ms": 1.0
+    }
+  ],
+  "captures": [
+    {
+      "device": "rbcp",
+      "name": "three_frames",
+      "format": "frames",
+      "encoding": "hex",
+      "provenance": "synthetic",
+      "bytes": "a5 5a 00 07 5d c0 55 88 a5 5a 02 07 6d 60 66 c5 a5 5a 04 07 7d 00 77 02",
+      "layout": {
+        "every": 2,
+        "seq_addr": 128,
+        "lid": 7,
+        "channels": [
+          {
+            "name": "RPM",
+            "symbol": "EngineRpm",
+            "address": 93,
+            "unit": "rpm",
+            "lo": 0.0,
+            "hi": 8192.0,
+            "size": 2,
+            "gauge_lo": 0.0,
+            "gauge_hi": 255.0
+          },
+          {
+            "name": "MAP",
+            "symbol": "MapValue",
+            "address": 64,
+            "unit": "psi",
+            "lo": 0.0,
+            "hi": 30.0,
+            "size": 1,
+            "gauge_lo": 0.0,
+            "gauge_hi": 255.0
+          }
+        ]
+      },
+      "expect": [
+        {
+          "RPM": 3000.045777,
+          "MAP": 10.0
+        },
+        {
+          "RPM": 3500.053407,
+          "MAP": 12.0
+        },
+        {
+          "RPM": 4000.061036,
+          "MAP": 14.0
+        }
+      ],
+      "note": "A5 5A frames on pipe 0, layout id 7, every 2nd main loop"
+    }
+  ],
+  "source": {
+    "report": "make_fixtures.py",
+    "format": "generated",
+    "importer": "tsmec.bench/1",
+    "dropped_fields": []
+  },
+  "notes": "Synthetic. Authored to exercise the parsers without hardware; not a recording from a car."
+}

@@ -1,0 +1,62 @@
+{
+  "schema": "tsmec.bench.fixture/1",
+  "kind": "drb",
+  "label": "SYNTHETIC DRB actuator session, fan relay",
+  "provenance": "synthetic",
+  "created": "2026-10-19T00:00:00",
+  "device": {
+    "port": "simulated"
+  },
+  "steps": [
+    {
+      "name": "Stop the logger",
+      "ok": true,
+      "detail": "link closed, ECU back at 7812 baud",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Key on, engine off",
+      "ok": true,
+      "detail": "ECU accepted the sub-test",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Radiator fan relay",
+      "ok": true,
+      "detail": "0x08 ran, fan relay clicked",
+      "hint": "",
+      "ms": 1.0
+    }
+  ],
+  "captures": [
+    {
+      "device": "drb",
+      "name": "fan_relay",
+      "format": "transcript",
+      "encoding": "transcript",
+      "provenance": "synthetic",
+      "exchanges": [
+        [
+          "13",
+          "13"
+        ],
+        [
+          "08",
+          "0808"
+        ]
+      ],
+      "actuator": 8,
+      "expect_taken": true,
+      "note": "DRB 0x13 sub 0x08 at 7812 baud, engine stopped"
+    }
+  ],
+  "source": {
+    "report": "make_fixtures.py",
+    "format": "generated",
+    "importer": "tsmec.bench/1",
+    "dropped_fields": []
+  },
+  "notes": "Synthetic. Authored to exercise the parsers without hardware; not a recording from a car."
+}

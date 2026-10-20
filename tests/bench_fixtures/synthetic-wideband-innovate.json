@@ -1,0 +1,41 @@
+{
+  "schema": "tsmec.bench.fixture/1",
+  "kind": "wideband",
+  "label": "SYNTHETIC Innovate MTS packets",
+  "provenance": "synthetic",
+  "created": "2026-10-19T00:00:00",
+  "device": {
+    "port": "simulated"
+  },
+  "steps": [
+    {
+      "name": "Decode two MTS packets",
+      "ok": true,
+      "detail": "",
+      "hint": "",
+      "ms": 1.0
+    }
+  ],
+  "captures": [
+    {
+      "device": "wideband",
+      "name": "innovate_packets",
+      "format": "innovate",
+      "encoding": "hex",
+      "provenance": "synthetic",
+      "bytes": "b2 82 01 13 03 74 b2 82 01 16 03 74",
+      "expect": [
+        14.7,
+        15.0
+      ],
+      "note": "two MTS lambda packets, AFR multiplier 147"
+    }
+  ],
+  "source": {
+    "report": "make_fixtures.py",
+    "format": "generated",
+    "importer": "tsmec.bench/1",
+    "dropped_fields": []
+  },
+  "notes": "Synthetic. Authored to exercise the parsers without hardware; not a recording from a car."
+}

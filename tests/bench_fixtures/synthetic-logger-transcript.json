@@ -1,0 +1,174 @@
+{
+  "schema": "tsmec.bench.fixture/1",
+  "kind": "logger",
+  "label": "SYNTHETIC logger session, RAM 0x00-0x0F",
+  "provenance": "synthetic",
+  "created": "2026-10-19T00:00:00",
+  "device": {
+    "port": "simulated"
+  },
+  "steps": [
+    {
+      "name": "Open the port",
+      "ok": true,
+      "detail": "opened at 7812 baud",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "ECU echoes 0x12 at 7812 baud",
+      "ok": true,
+      "detail": "ECU echoed 0x12",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "ECU confirms hi-speed mode (0xF2 at 62500)",
+      "ok": true,
+      "detail": "0xF2 confirmed at 62500 baud",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Read RAM",
+      "ok": true,
+      "detail": "RAM 00-0F: 10 13 16 19 1c 1f 22 25 28 2b 2e 31 34 37 3a 3d",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Key-on values look sane",
+      "ok": true,
+      "detail": "no ASM set, so no channel addresses",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Read speed",
+      "ok": true,
+      "detail": "20 reads in 4 ms",
+      "hint": "",
+      "ms": 4.0
+    },
+    {
+      "name": "Leave hi-speed mode",
+      "ok": true,
+      "detail": "sent 0xFE",
+      "hint": "",
+      "ms": 1.0
+    }
+  ],
+  "captures": [
+    {
+      "device": "logger",
+      "name": "ram_00_0f",
+      "format": "transcript",
+      "encoding": "transcript",
+      "provenance": "synthetic",
+      "exchanges": [
+        [
+          "12",
+          "12"
+        ],
+        [
+          "f2",
+          "f2"
+        ],
+        [
+          "00",
+          "10"
+        ],
+        [
+          "01",
+          "13"
+        ],
+        [
+          "02",
+          "16"
+        ],
+        [
+          "03",
+          "19"
+        ],
+        [
+          "04",
+          "1c"
+        ],
+        [
+          "05",
+          "1f"
+        ],
+        [
+          "06",
+          "22"
+        ],
+        [
+          "07",
+          "25"
+        ],
+        [
+          "08",
+          "28"
+        ],
+        [
+          "09",
+          "2b"
+        ],
+        [
+          "0a",
+          "2e"
+        ],
+        [
+          "0b",
+          "31"
+        ],
+        [
+          "0c",
+          "34"
+        ],
+        [
+          "0d",
+          "37"
+        ],
+        [
+          "0e",
+          "3a"
+        ],
+        [
+          "0f",
+          "3d"
+        ],
+        [
+          "fe",
+          "00"
+        ]
+      ],
+      "reads": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "note": "Request and response bytes for a full hi-speed session over RAM 0x00-0x0F"
+    }
+  ],
+  "source": {
+    "report": "make_fixtures.py",
+    "format": "generated",
+    "importer": "tsmec.bench/1",
+    "dropped_fields": []
+  },
+  "notes": "Synthetic. Authored to exercise the parsers without hardware; not a recording from a car."
+}

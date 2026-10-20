@@ -1,0 +1,50 @@
+{
+  "schema": "tsmec.bench.fixture/1",
+  "kind": "wideband",
+  "label": "SYNTHETIC AEM wideband stream",
+  "provenance": "synthetic",
+  "created": "2026-10-19T00:00:00",
+  "device": {
+    "port": "simulated"
+  },
+  "steps": [
+    {
+      "name": "Open the wideband port",
+      "ok": true,
+      "detail": "opened at 9600 baud",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Bytes arrive and decode",
+      "ok": true,
+      "detail": "14.7, 15.02, 14.55 AFR",
+      "hint": "",
+      "ms": 1.0
+    }
+  ],
+  "captures": [
+    {
+      "device": "wideband",
+      "name": "aem_lines",
+      "format": "aem",
+      "encoding": "ascii",
+      "provenance": "synthetic",
+      "text": "14.7\r\n15.02\r\n14.55\r\n",
+      "expect": [
+        14.7,
+        15.02,
+        14.55
+      ],
+      "chunk_size": 5,
+      "note": "lines split across reads, as the serial port delivers them"
+    }
+  ],
+  "source": {
+    "report": "make_fixtures.py",
+    "format": "generated",
+    "importer": "tsmec.bench/1",
+    "dropped_fields": []
+  },
+  "notes": "Synthetic. Authored to exercise the parsers without hardware; not a recording from a car."
+}
