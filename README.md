@@ -44,7 +44,30 @@ TSMEC_GOLDEN=/path/to/_reference python -m tsmec.build.golden
 TSMEC_GOLDEN=/path/to/_reference pytest -q tests/test_golden.py
 ```
 
-It assembles each pair with the built-in assembler, ignores exactly the two bytes the playbook names (0x800C and 0xFF50, both written after assembly), reports any other difference by address with the nearest label, and exits non-zero on one. `--assembler asxxxx` runs the same comparison over ASxxxx output; that path is written but unverified here, since ASxxxx V5 is not installed.
+It assembles each pair with the built-in assembler, ignores exactly the two bytes the playbook names (0x800C and 0xFF50, both written after assembly), reports any other difference by address with the nearest label, and exits non-zero on one. `--assembler asxxxx` runs the same comparison over ASxxxx output.
+
+### ASxxxx (optional, for the independent cross-check)
+
+`asm6811` is self-contained and the suite works without ASxxxx. Installing it gives a second,
+independently-written assembler to compare against, which two tests use when it's on `PATH`
+(`as6811` and `aslink`; otherwise they skip): `tests/test_asm6811.py::test_matches_asxxxx_own_6811_test_file`
+(rebuilds ASxxxx's own opcode test file and checks every expected byte) and
+`tests/test_golden.py::test_asxxxx_builds_the_same_five_images` (also needs `TSMEC_GOLDEN`).
+
+ASxxxx V5.50 source lives in this machine's old Pentatune archive
+(`cars/_archive/pentatune/_reference/assembler/`, GPL-3, not vendored into this repo) and is kept
+built at `~/.local/src/asxxxx-6811/`. To (re)build just the two binaries this project needs:
+
+```bash
+cd ~/.local/src/asxxxx-6811/asxmak/linux/build
+mkdir -p ../exe
+make as6811 aslink
+cp ../exe/as6811 ../exe/aslink ~/.local/bin/   # anywhere on PATH works
+```
+
+`as6811 t6811.asm` ships with the ASxxxx distribution and is **not vendored** (ASxxxx's licence):
+a copy lives at `tests/fixtures/t6811.asm` (git-ignored, same as the other third-party fixtures),
+or point `TSMEC_T6811` at your own copy.
 
 ### Test temp directory and slow tests
 

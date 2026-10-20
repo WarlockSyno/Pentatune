@@ -162,8 +162,8 @@ def test_matches_asxxxx_own_6811_test_file(tmp_path):
     import os
     import re
     from pathlib import Path
-    src_path = Path(os.environ.get("TSMEC_T6811", "/mnt/project-files/_reference/assembler/compiled/"
-                                                  "asxv5pxx/as6811/t6811.asm"))
+    # Same convention as FIX above: default to tests/fixtures/, override with TSMEC_T6811.
+    src_path = Path(os.environ.get("TSMEC_T6811") or Path(__file__).parent / "fixtures" / "t6811.asm")
     if not src_path.exists():
         pytest.skip("ASxxxx t6811.asm not available")
     out, expect = ["dir == 0x33", "\t.org 0x8000"], {}
