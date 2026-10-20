@@ -2,7 +2,9 @@
 against or roll back to.
 
 Snapshots live next to the tune in `<tune name>.history/`, one `.mpt` per save
-named by time, with an `index.json` holding each one's note. Identical saves
+named by time (a `-2`, `-3` suffix if two saves land in the same millisecond),
+with an `index.json` holding each one's note and a sequence number, so listing
+is newest-first even when two snapshots share a timestamp. Identical saves
 in a row are skipped. Restoring copies the snapshot's values and header tags
 (fuel targets, MAP sensor, injector size) into the open tune as one undo step,
 so a restore can itself be undone.
@@ -24,6 +26,7 @@ class Snapshot:
     path: Path
     when: float
     note: str
+    seq: int = 0         # per-history save counter; breaks when-ties in the sort
 
     @property
     def label(self) -> str:
@@ -44,7 +47,8 @@ def _index(d: Path) -> dict:
 
 
 def snapshots(tune: str | Path) -> list[Snapshot]:
-    """Newest first."""
+    """Newest first. Ties on `when` (same-millisecond saves, or index entries
+    written before seq existed) break on seq then name, never on glob order."""
     d = folder(tune)
     if not d.is_dir():
         return []
@@ -52,8 +56,9 @@ def snapshots(tune: str | Path) -> list[Snapshot]:
     out = []
     for f in d.glob("*.mpt"):
         meta = idx.get(f.name, {})
-        out.append(Snapshot(f, meta.get("when", f.stat().st_mtime), meta.get("note", "")))
-    return sorted(out, key=lambda s: -s.when)
+        out.append(Snapshot(f, meta.get("when", f.stat().st_mtime),
+                            meta.get("note", ""), meta.get("seq", 0)))
+    return sorted(out, key=lambda s: (-s.when, -s.seq, s.path.name))
 
 
 def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapshot | None:
@@ -66,15 +71,33 @@ def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapsh
         return None
     d.mkdir(exist_ok=True)
     now = time.time()
-    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}.mpt"
-    (d / name).write_bytes(data)
+    # Keep the readable timestamp name, but two saves inside one millisecond
+    # used to build the same name and the second silently overwrote the first.
+    # A "-2", "-3" suffix keeps both, and a per-history seq makes equal
+    # timestamps order newest-first deterministically.
     idx = _index(d)
-    idx[name] = {"when": now, "note": note}
-    for old in prev[KEEP - 1:]:
-        old.path.unlink(missing_ok=True)
-        idx.pop(old.path.name, None)
+    stem = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}"
+    name, n = stem + ".mpt", 2
+    while name in idx or (d / name).exists():
+        name = f"{stem}-{n}.mpt"
+        n += 1
+    seq = max((m.get("seq", 0) for m in idx.values()), default=0) + 1
+    (d / name).write_bytes(data)
+    idx[name] = {"when": now, "note": note, "seq": seq}
+    # Keep index and files in step: an entry whose file was deleted by hand is
+    # stale, a file the index missed gets an entry (mtime, seq 0).
+    for gone in [k for k in idx if not (d / k).is_file()]:
+        del idx[gone]
+    for orphan in (f for f in d.glob("*.mpt") if f.name not in idx):
+        idx[orphan.name] = {"when": orphan.stat().st_mtime, "note": "", "seq": 0}
+    # Truncate the KEEP newest over the set that already includes this save, so
+    # the snapshot just taken can never be the one dropped.
+    order = sorted(idx, key=lambda k: (-idx[k]["when"], -idx[k]["seq"], k))
+    for old in order[KEEP:]:
+        (d / old).unlink(missing_ok=True)
+        del idx[old]
     (d / "index.json").write_text(json.dumps(idx, indent=1), encoding="utf-8")
-    return Snapshot(d / name, now, note)
+    return Snapshot(d / name, now, note, seq)
 
 
 def restore(cal: CalFile, snap: Snapshot | str | Path) -> int:
