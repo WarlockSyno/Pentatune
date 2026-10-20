@@ -8,6 +8,9 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- ASxxxx V5.50 (`as6811`, `aslink`) provisioned as an independent assembler
+  cross-check (see README's "ASxxxx" section); the two tests gated on it
+  now run instead of skipping.
 - Differential-execution harness and mutation self-test
   (`src/tsmec/emu/diffharness.py`): lockstep-compares an original vs a
   mutated firmware image per instruction, reports the first divergence by
