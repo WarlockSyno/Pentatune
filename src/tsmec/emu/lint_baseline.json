@@ -1,0 +1,1688 @@
+{
+ "count": 238,
+ "findings": [
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x9062",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x9069",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x9087",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x90C1",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x90C4",
+   "var": "BitFlags_47",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x90C9",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x90F2",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "Interrupt_TimerOutputCapture1",
+   "addr": "0x9155",
+   "var": "BitFlags_47",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x919C",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x91B4",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x91BC",
+   "var": "BitFlags_51",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x91BE",
+   "var": "BitFlags_54",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x91C5",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x91E8",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x91FF",
+   "var": "BitFlags_54",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x920A",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleBaroReadRequirement_MM",
+   "addr": "0x9216",
+   "var": "BitFlags_51",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlAsdRelay_MM",
+   "addr": "0x9260",
+   "var": "DRBPointer2",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlAsdRelay_MM",
+   "addr": "0x929F",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlAsdRelay_MM",
+   "addr": "0x92B1",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlAirConditioning_MM",
+   "addr": "0x92B5",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlAirConditioning_MM",
+   "addr": "0x92D5",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlFan_MM",
+   "addr": "0x937A",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlFan_MM",
+   "addr": "0x937F",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlPurgeSolenoid_MM",
+   "addr": "0x9405",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlPurgeSolenoid_MM",
+   "addr": "0x940A",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlPurgeSolenoid_MM",
+   "addr": "0x942D",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateAisPosition_MM",
+   "addr": "0x9537",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateAisPosition_MM",
+   "addr": "0x9539",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "KickUpAisBy2DuringDecel_MM",
+   "addr": "0x95A7",
+   "var": "DesiredNewAisPosition",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "KickUpAisBy2DuringDecel_MM",
+   "addr": "0x95B3",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x95DC",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x95E9",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x95EB",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x95FF",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9609",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x963E",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9647",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9657",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9688",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x969A",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x96B1",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x96C6",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x96C9",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x96CC",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x96E6",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x96EA",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x970B",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9721",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x97AE",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x97CC",
+   "var": "BitFlags_AIS",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x97E2",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9809",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x981F",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9827",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x982E",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9855",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9863",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9865",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x986C",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x986E",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x988A",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x989B",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x989D",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x994E",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateTargetIdleSpeedAndAisPosition_MM",
+   "addr": "0x9994",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x99F5",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x99FA",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9A2D",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9A3C",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9A67",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9AD1",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9AD6",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9AE4",
+   "var": "BitFlags_4f",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9AED",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9B47",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9B59",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9B5C",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleO2Processing_MM",
+   "addr": "0x9B73",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "AdaptiveMemory_UpdateCellIfRequired_MM",
+   "addr": "0x9C18",
+   "var": "InjectorPulsewidth_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "AdaptiveMemory_UpdateCellIfRequired_MM",
+   "addr": "0x9C1A",
+   "var": "Pulsewidth_PartThrottleEnrichment_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "HandleAmTimer_MM",
+   "addr": "0x9CCE",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DA2",
+   "var": "DRBSerialMode",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DA9",
+   "var": "DRBSerialMode",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DB8",
+   "var": "DRBSerialMode",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DC0",
+   "var": "DRBPointer2",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DD5",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DE0",
+   "var": "DRBSerialMode",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DE7",
+   "var": "DRBPointer2",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DEB",
+   "var": "DRBSerialMode",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIISerialCommunications_MM",
+   "addr": "0x9DF0",
+   "var": "DRBSerialMode",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9E4B",
+   "var": "DRBPointer2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9E71",
+   "var": "DRBPointer2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9E77",
+   "var": "DRBSerialMode",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9E9B",
+   "var": "BitFlags_55",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9EFD",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F29",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F2C",
+   "var": "BitFlags_51",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F2F",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F39",
+   "var": "DRBPointer2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F44",
+   "var": "DRBPointer2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F7B",
+   "var": "BitFlags_4e",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F88",
+   "var": "BitFlags_4e",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9F94",
+   "var": "BitFlags_4e",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRBIIOuput_MM",
+   "addr": "0x9FB9",
+   "var": "DRBSerialMode",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ERASE_ERROR_CODES",
+   "addr": "0x9FCA",
+   "var": "b45_IPL1",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ERASE_ERROR_CODES",
+   "addr": "0x9FCC",
+   "var": "b46_IPL2",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ActuatorTestMode_MM",
+   "addr": "0xA0A5",
+   "var": "BitFlags_2d",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ActuatorTestMode_MM",
+   "addr": "0xA0D2",
+   "var": "BitFlags_2d",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckIfCheckEngineLightShouldBeOn_MM",
+   "addr": "0xA1FA",
+   "var": "DRBPointer2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckIfCheckEngineLightShouldBeOn_MM",
+   "addr": "0xA212",
+   "var": "DRBPointer2",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckIfCheckEngineLightShouldBeOn_MM",
+   "addr": "0xA240",
+   "var": "DRBPointer2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckIfCheckEngineLightShouldBeOn_MM",
+   "addr": "0xA24A",
+   "var": "DRBPointer2",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRB_UpdatePIA1AndCheckOuputs_MM",
+   "addr": "0xA335",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRB_UpdatePIA1AndCheckOuputs_MM",
+   "addr": "0xA39B",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DRB_UpdatePIA1AndCheckOuputs_MM",
+   "addr": "0xA3A9",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfBatteryVoltage_MM",
+   "addr": "0xA4DE",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfBatteryVoltage_MM",
+   "addr": "0xA4F0",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckIfCheckEngineLightShouldBeOn_MM",
+   "addr": "0xA51D",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "UpdateErrorTimersAndPossiblyClearErrors_MM",
+   "addr": "0xA57B",
+   "var": "BitFlags_54",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectAlternatorFault_MM",
+   "addr": "0xA5B0",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectAlternatorFault_MM",
+   "addr": "0xA5D5",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectAlternatorFault_MM",
+   "addr": "0xA5D9",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckForErrorsAndSetCodes_MM",
+   "addr": "0xA5F3",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckForErrorsAndSetCodes_MM",
+   "addr": "0xA618",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckForErrorsAndSetCodes_MM",
+   "addr": "0xA628",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ThrowMajorErrorIfRequired_MM",
+   "addr": "0xA649",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ThrowMajorErrorIfRequired_MM",
+   "addr": "0xA64D",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfFuelInjectorDrivers_MM",
+   "addr": "0xA6C9",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckIfMapSensorHasStartedWorkingAgain",
+   "addr": "0xA701",
+   "var": "BitFlags_54",
+   "kind": "read-modify-write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "CheckIfMapSensorHasStartedWorkingAgain",
+   "addr": "0xA70E",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "CheckIfMapSensorHasStartedWorkingAgain",
+   "addr": "0xA71A",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "CheckIfMapSensorHasStartedWorkingAgain",
+   "addr": "0xA71C",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "VerifyOperationOfMapSensor_MM",
+   "addr": "0xA738",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfMapSensor_MM",
+   "addr": "0xA744",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfMapSensor_MM",
+   "addr": "0xA746",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfMapSensor_MM",
+   "addr": "0xA772",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfMapSensor_MM",
+   "addr": "0xA775",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfMapSensor_MM",
+   "addr": "0xA7A5",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "VerifyOperationOfASDRelayAndO2Sensor_MM",
+   "addr": "0xA8C5",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ExhGasRecirc_MM",
+   "addr": "0xAAA9",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ExhGasRecirc_MM",
+   "addr": "0xAAC2",
+   "var": "b46_IPL2",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ExhGasRecirc_MM",
+   "addr": "0xAADD",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ExhGasRecirc_MM",
+   "addr": "0xAAE1",
+   "var": "BitFlags_2d",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateInjectorPulsewidthForStarting_MM",
+   "addr": "0xAAEC",
+   "var": "Pulsewidth_PartThrottleEnrichment_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateInjectorPulsewidthForStarting_MM",
+   "addr": "0xAB53",
+   "var": "InjectorPulsewidth_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAB69",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAB6D",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAB85",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAB87",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAB91",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xABA4",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xABA7",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAC14",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAC36",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAC41",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAC43",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlEngineCutout_MM",
+   "addr": "0xAC5D",
+   "var": "Turbonator_Flags",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xAD81",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xAD88",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xADCF",
+   "var": "SparkScatterFuelStabilizationValue_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xADD2",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xADD4",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xADDE",
+   "var": "SparkScatterFuelStabilizationValue_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM",
+   "addr": "0xADE7",
+   "var": "SparkScatterFuelStabilizationValue_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateSumOfAllFuelModifiers_MM",
+   "addr": "0xAE12",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateSumOfAllFuelModifiers_MM",
+   "addr": "0xAE2A",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateSumOfAllFuelModifiers_MM",
+   "addr": "0xAF60",
+   "var": "SumOfFuelModifiers_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateSumOfAllFuelModifiers_MM",
+   "addr": "0xAF66",
+   "var": "SumOfFuelModifiers_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleTransientFuel_MM",
+   "addr": "0xB871",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleTransientFuel_MM",
+   "addr": "0xB8F6",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculatePartThrottleTransientFuel_MM",
+   "addr": "0xB950",
+   "var": "Pulsewidth_PartThrottleEnrichment_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckAndFilterCoolantAndChargeTempSensors_MM",
+   "addr": "0xC1CD",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckAndFilterCoolantAndChargeTempSensors_MM",
+   "addr": "0xC1FD",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckAndFilterCoolantAndChargeTempSensors_MM",
+   "addr": "0xC205",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckAndFilterCoolantAndChargeTempSensors_MM",
+   "addr": "0xC217",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckAndFilterCoolantAndChargeTempSensors_MM",
+   "addr": "0xC25B",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckAndFilterCoolantAndChargeTempSensors_MM",
+   "addr": "0xC25E",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetermineIfWindowedBladeInSyncSensorOnDistributor_MM",
+   "addr": "0xC28F",
+   "var": "BitFlags_51",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC2C0",
+   "var": "b45_IPL1",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC2EF",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC2F4",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC339",
+   "var": "MINTHR_LowestSessionTPS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC35F",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC367",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CheckThrottleRoutine_MM",
+   "addr": "0xC3B7",
+   "var": "BitFlags_4f",
+   "kind": "flag store",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalculateSparkAdvance_MM",
+   "addr": "0xC3DD",
+   "var": "DwellTime_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC731",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC733",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC73E",
+   "var": "BitFlags_54",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC745",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC749",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC774",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC779",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC782",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC784",
+   "var": "TargetIdleSpeed_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC786",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC789",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC78D",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo1_MM",
+   "addr": "0xC790",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC7AF",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC7B9",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC7CB",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC7D4",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC8B5",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC942",
+   "var": "BitFlags_56",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC9AB",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xC9AF",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xCA1B",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xCA44",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xCA8B",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlCruiseServo0_MM",
+   "addr": "0xCAEB",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IncrementLoopCounters_MM",
+   "addr": "0xCB7F",
+   "var": "Counter_MainLoop",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IncrementLoopCounters_MM",
+   "addr": "0xCB8A",
+   "var": "KeyOnOrEngineRunningTime",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IncrementLoopCounters_MM",
+   "addr": "0xCB91",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IncrementLoopCounters_MM",
+   "addr": "0xCB9F",
+   "var": "BitFlags_54",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IncrementLoopCounters_MM",
+   "addr": "0xCBA2",
+   "var": "BitFlags_4f",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IncrementLoopCounters_MM",
+   "addr": "0xCBA5",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CALCULATE_RPM_SPEED_AND",
+   "addr": "0xCBC0",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CALCULATE_RPM_SPEED_AND",
+   "addr": "0xCBD2",
+   "var": "EngineRpm_HB",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectParkNeutral_MM",
+   "addr": "0xCBE4",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectParkNeutral_MM",
+   "addr": "0xCBED",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectParkNeutral_MM",
+   "addr": "0xCBF0",
+   "var": "BitFlags_50",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectParkNeutral_MM",
+   "addr": "0xCBF7",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "DetectParkNeutral_MM",
+   "addr": "0xCBFB",
+   "var": "BitFlags_AIS",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CycleACClutch_MM",
+   "addr": "0xCC55",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CycleACClutch_MM",
+   "addr": "0xCC75",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "IgnitionFeedOnOffTracking",
+   "addr": "0xCD29",
+   "var": "L0000",
+   "kind": "16-bit write",
+   "context": "Interrupt_TimerOutputCapture1"
+  },
+  {
+   "routine": "GetControlFeedback_DetermineIfShutdownRequired_MM",
+   "addr": "0xCD82",
+   "var": "BitFlags_2e",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "GetControlFeedback_DetermineIfShutdownRequired_MM",
+   "addr": "0xCDBF",
+   "var": "L0000",
+   "kind": "16-bit write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalcTargetBoost_MM",
+   "addr": "0xCE94",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalcWGDutyCycle_MM",
+   "addr": "0xCFAB",
+   "var": "BitFlags_55",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "CalcWGDutyCycle_MM",
+   "addr": "0xD184",
+   "var": "BitFlags_55",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "LaunchControl_MM",
+   "addr": "0xD326",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "LaunchControl_MM",
+   "addr": "0xD337",
+   "var": "Pattern_SparkCut",
+   "kind": "read-modify-write",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlPTU_MM",
+   "addr": "0xD44E",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "ControlPTU_MM",
+   "addr": "0xD4CB",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  },
+  {
+   "routine": "PTU_LookupPTUParam",
+   "addr": "0xD4DE",
+   "var": "VehicleSpeed_HB",
+   "kind": "16-bit read",
+   "context": "MainProgramLoop"
+  }
+ ],
+ "source": {
+  "asm": "tests/fixtures/T-SMEC_v19.asm",
+  "cal": "tests/fixtures/car_3bar.mpt"
+ },
+ "routines": 152,
+ "contexts": [
+  "InterruptVector_DistributorSignal",
+  "InterruptVector_DwellTimer",
+  "InterruptVector_PIA_Signal",
+  "InterruptVector_SpeedometerSignal",
+  "InterruptVector_TimerOC2_Wastegate",
+  "Interrupt_TimerOutputCapture1",
+  "MainProgramLoop",
+  "reset"
+ ],
+ "unknown_indexed": 343,
+ "note": "re-record only with --record, after reviewing each new finding"
+}
