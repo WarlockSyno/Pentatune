@@ -1,7 +1,56 @@
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
+
+# --- stable temp root ---------------------------------------------------------------------
+# pytest keeps its tmp_path tree under the system temp dir (/tmp/pytest-of-<user>). On the
+# desktop test host /tmp was found root-owned mode 755 (not the sticky 1777) with that tree gone
+# mid-run, which turned 341 tests into FileNotFoundError errors. Runs now use a private per-run
+# base under TSMEC_TEST_TMP (default ~/.cache/pentatune/pytest), unless --basetemp is given.
+_RUN_TMP: Path | None = None
+_SYS_TMP: Path | None = None
+
+
+def pytest_addoption(parser):
+    parser.addoption("--full", action="store_true", default=bool(os.environ.get("TSMEC_FULL")),
+                     help="also run tests marked slow (or set TSMEC_FULL=1)")
+
+
+def pytest_configure(config):
+    global _RUN_TMP
+    config.addinivalue_line("markers", "slow: takes minutes; skipped unless --full / TSMEC_FULL=1")
+    if config.option.basetemp is None:
+        root = Path(os.environ.get("TSMEC_TEST_TMP") or Path.home() / ".cache" / "pentatune" / "pytest")
+        root.mkdir(parents=True, exist_ok=True)
+        _RUN_TMP = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+        config.option.basetemp = _RUN_TMP
+        # code under test (onerom, firmware, golden) calls tempfile.mkdtemp() directly; keep that
+        # and child processes off /tmp too
+        # (a sibling, not inside basetemp: pytest wipes basetemp when it starts using it)
+        global _SYS_TMP
+        scratch = _SYS_TMP = root / (_RUN_TMP.name + "-sys")
+        scratch.mkdir()
+        os.environ["TMPDIR"] = str(scratch)
+        tempfile.tempdir = str(scratch)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    # keep the tree when something failed so the files can be inspected
+    if _RUN_TMP is not None and exitstatus == 0:
+        shutil.rmtree(_RUN_TMP, ignore_errors=True)
+        shutil.rmtree(_SYS_TMP, ignore_errors=True)
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.option.full:
+        return
+    skip = pytest.mark.skip(reason="slow test: run with --full (or TSMEC_FULL=1)")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip)
 
 # The T-SMEC firmware source, stock templates and the car's tune/BIN that many tests run against
 # are not ours to publish, so they are kept out of the repository (.gitignore). Put copies in

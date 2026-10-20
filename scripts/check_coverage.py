@@ -109,7 +109,7 @@ def run_suite(env: dict[str, str], per_file: bool,
             # One data file per test file: a file that crashes at shutdown keeps
             # its own data, and a lost one cannot poison the others.
             env["COVERAGE_FILE"] = f"{env['COVERAGE_FILE']}.{n}"
-        cmd += ["--source=src", "-m", "pytest", "-q", *pytest_args]
+        cmd += ["--source=src", "-m", "pytest", "-q", "--full", *pytest_args]
         if f is not None:
             cmd.append(str(f))
         print("+ " + " ".join(cmd), flush=True)

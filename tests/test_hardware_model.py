@@ -560,6 +560,7 @@ def test_a_vector_outside_the_code_region_is_named():
 
 
 # ---------------------------------------------------------------- the proof
+@pytest.mark.slow   # ~220 s of the ~280 s full suite; --full runs it
 @needs_asm
 def test_main_loop_and_oc1_run_10000_simulated_loops_clean():
     """THE integration proof: the real image, booted the way the car boots,

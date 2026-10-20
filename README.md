@@ -130,7 +130,8 @@ Pentatune is a portable desktop tuning suite for T-SMEC (Dodge SMEC) on Windows 
 ```bash
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-pytest -q
+pytest -q            # quick run, ~1 min: skips tests marked slow
+pytest -q --full     # everything (or TSMEC_FULL=1), ~5 min
 tsmec check "path/to/tune.mpt"
 tsmec gui
 ```
@@ -147,6 +148,12 @@ TSMEC_GOLDEN=/path/to/_reference pytest -q tests/test_golden.py
 ```
 
 It assembles each pair with the built-in assembler, ignores exactly the two bytes the playbook names (0x800C and 0xFF50, both written after assembly), reports any other difference by address with the nearest label, and exits non-zero on one. `--assembler asxxxx` runs the same comparison over ASxxxx output; that path is written but unverified here, since ASxxxx V5 is not installed.
+
+### Test temp directory and slow tests
+
+pytest's temp tree lives under `~/.cache/pentatune/pytest/run-*` (override with `TSMEC_TEST_TMP`, or pass your own `--basetemp`), not `/tmp`: on the desktop test host `/tmp` was found root-owned mode 755 with `/tmp/pytest-of-warlock` gone mid-run, which broke 341 tests with `FileNotFoundError`. The tree is deleted after a green run and kept after a failure.
+
+The one slow test, `test_main_loop_and_oc1_run_10000_simulated_loops_clean` (~220 s of the ~280 s suite), is marked `slow` and shows as a skip unless you pass `--full`. The coverage ratchet always passes `--full`, so the floors still measure it.
 
 ### Coverage and the ratchet
 
