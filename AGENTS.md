@@ -54,6 +54,10 @@ pip install -e ".[dev]"
 QT_QPA_PLATFORM=offscreen pytest -q
 ```
 
+To run every quality gate (tests, lint baseline, scenario budgets, coverage ratchet, golden)
+with one PASS/FAIL/SKIPPED summary: `python scripts/check_all.py` (`--quick` skips the ratchet).
+See `docs/development.md`.
+
 Tests that need the fixtures skip when they are missing; point `TSMEC_FIXTURES`
 at a folder holding them to run the full ~200 that do. Without them about 120
 still run, so a green run is not proof the fixture-backed tests passed — check

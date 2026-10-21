@@ -8,6 +8,9 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- `scripts/check_all.py`: one command runs the test suite, lint baseline, scenario
+  budgets, coverage ratchet and golden rebuild with a PASS/FAIL/SKIPPED line each.
+  CI now runs it; gates that need private files skip visibly there.
 - ASxxxx V5.50 (`as6811`, `aslink`) provisioned as an independent assembler
   cross-check (see the ASxxxx section of docs/development.md); the two tests gated on it
   now run instead of skipping.

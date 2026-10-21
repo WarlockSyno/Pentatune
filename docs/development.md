@@ -63,6 +63,46 @@ pytest's temp tree lives under `~/.cache/pentatune/pytest/run-*` (override with 
 
 The one slow test, `test_main_loop_and_oc1_run_10000_simulated_loops_clean` (~220 s of the ~280 s suite), is marked `slow` and shows as a skip unless you pass `--full`. The coverage ratchet always passes `--full`, so the floors still measure it.
 
+### One command: every gate
+
+```bash
+QT_QPA_PLATFORM=offscreen python scripts/check_all.py           # everything (the ratchet alone took ~28 min on the dev box)
+QT_QPA_PLATFORM=offscreen python scripts/check_all.py --quick   # same, minus the coverage ratchet
+```
+
+`scripts/check_all.py` runs the gates below in order, streams their output, then prints one
+`PASS` / `FAIL` / `SKIPPED` line per gate and exits 1 if any gate failed (0 otherwise). A
+failing gate does not stop the later ones. `QT_QPA_PLATFORM=offscreen` is set for you when unset.
+
+| gate | what it runs | needs |
+|---|---|---|
+| `pytest` | `python -m pytest -q` (quick run; the slow test is left to the ratchet) | nothing; fixture-backed tests skip on their own |
+| `lint` | `python -m tsmec.emu.lint ASM CAL`: shared-state findings vs `src/tsmec/emu/lint_baseline.json` (verdicts in `lint_baseline_verdicts.json`) | `T-SMEC_v19.asm`, `car_3bar.mpt` |
+| `budgets` | `python -m tsmec.emu.scenarios`: ten scenarios from reset, 10.75 ms loop budget, 34-byte stack hard fail, ROM layout | same two fixtures |
+| `ratchet` | `scripts/check_coverage.py` (suite under coverage with `--full`, per-module floors) | all five private fixtures and `TSMEC_GOLDEN` |
+| `golden` | `python -m tsmec.build.golden` | `TSMEC_GOLDEN` pointing at a folder |
+
+`lint` and `budgets` are also enforced inside `pytest` (`tests/test_lint.py`,
+`tests/test_scenarios.py`); the standalone gates run the same code through their own CLIs so a
+breach shows up as its own named line. They are not a second implementation.
+
+**SKIPPED means the gate did not run here**, and the reason is printed (which fixtures are
+missing, or that `TSMEC_GOLDEN` is unset, or `--quick`). It is not a pass and it does not fail
+the run. In particular the ratchet is skipped unless all five private fixtures are present and
+`TSMEC_GOLDEN` points at a folder, because its floors were recorded under those conditions
+(568 passed, 2 skipped) and fire falsely without them (observed: without `TSMEC_GOLDEN`,
+`build/golden.py` and `emu/races.py` read 17-19 points under their floors). Read the
+summary, not just the exit code: a green run with `SKIPPED` lines covered less.
+
+CI (`.github/workflows/ci.yml`) calls this same command. By decision CI never gets the private
+fixtures or the golden set, so there `lint`, `budgets`, `ratchet` and `golden` print `SKIPPED`
+and only `pytest` gates; the full set runs locally. Nothing in the entry point prints fixture
+contents.
+
+`--override NAME=COMMAND` swaps one gate's command (testing hook, used by
+`tests/test_check_all.py` and to demonstrate that a failing gate gives a nonzero exit without
+editing a baseline or a budget).
+
 ### Coverage and the ratchet
 
 ```bash
@@ -83,8 +123,8 @@ baseline; `--update-baseline` is the explicit flag that does.
 
 Run it with the five private fixtures in place: the floors were recorded with
 them, and without them the fixture-backed modules read near 0% and the gate
-fires. That is why the gate is not in `.github/workflows/ci.yml`: the fixtures
-are not ours to publish, so CI can only run the suite, never this baseline.
+fires. That is why `scripts/check_all.py` reports the ratchet as SKIPPED, and why
+CI (which has no fixtures) never runs this baseline: the fixtures are not ours to publish.
 
 Cause of the shutdown aborts (ticket 11): each GUI test file used to build its own
 `QApplication` and let it go, and widgets that outlived it were destroyed twice by
