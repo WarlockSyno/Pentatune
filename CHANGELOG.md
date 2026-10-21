@@ -8,6 +8,9 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Release packaging: pushing a `v*` tag builds a Windows installer and portable zip, a Linux
+  AppImage and a Flatpak bundle in GitHub Actions and attaches them to a draft release
+  (`.github/workflows/release.yml`; see "Cutting a release" in docs/development.md).
 - `scripts/check_all.py`: one command runs the test suite, lint baseline, scenario
   budgets, coverage ratchet and golden rebuild with a PASS/FAIL/SKIPPED line each.
   CI now runs it; gates that need private files skip visibly there.
