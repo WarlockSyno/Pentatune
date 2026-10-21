@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pentatune
+GenericName=ECU tuning suite
+Comment=Tuning suite for T-SMEC (Dodge SMEC) calibrations
+Exec=pentatune %f
+Icon=io.github.WarlockSyno.Pentatune
+Terminal=false
+Categories=Development;
+StartupWMClass=pentatune

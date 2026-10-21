@@ -142,6 +142,45 @@ file, one combined report) or with `--pytest-args="-k not app"` to skip the GUI
 modules, and `--report FILE` re-checks a saved coverage json without re-running.
 
 
+## Cutting a release
+
+Releases are built by `.github/workflows/release.yml`. Pushing a tag builds every package and
+creates a **draft** GitHub release for you to review and publish. The repo is private, so only
+you can see it.
+
+```bash
+# 1. set the version in pyproject.toml ([project] version), update CHANGELOG.md, commit, push
+# 2. tag it; the tag must be "v" plus exactly that version, or the workflow stops before building
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+| File on the release | Built by |
+|---|---|
+| `Pentatune-VERSION-windows-setup.exe` | Inno Setup (`packaging/windows/pentatune.iss`). Per-user install by default, optional desktop shortcut. |
+| `Pentatune-VERSION-windows-portable.zip` | The PyInstaller folder, zipped. Unzip and run `pentatune.exe`. |
+| `Pentatune-VERSION-x86_64.AppImage` | `packaging/linux/build-appimage.sh`. `chmod +x` it and run. |
+| `Pentatune-VERSION-x86_64.flatpak` | `packaging/linux/build-flatpak.sh`. `flatpak install --user Pentatune-VERSION-x86_64.flatpak`. |
+| `SHA256SUMS.txt` | Checksums of the files above. |
+
+Each package is smoke-tested in the workflow before it is uploaded (starts the app headless; the
+Windows installer is installed silently, started and uninstalled). To try the whole thing without
+publishing anything, run **Actions > release > Run workflow**: it builds everything and keeps the
+files as workflow artifacts, with no release.
+
+Notes:
+- **Not signed.** Windows SmartScreen will warn on the installer until it is code-signed.
+- **Windows CLI.** The Windows exe is a windowed app, so `pentatune cli ...` prints nothing there;
+  the smoke test checks its exit code instead.
+- **Flatpak** grants `--device=all` (USB-serial adapters for the Ostrich and logger cable) and
+  access to the home folder. Why, and the runtime choice, are in `packaging/linux/README.md`.
+- **Building locally.** Linux packages need the PyInstaller folder first, ideally built on an old
+  distro (CI uses Ubuntu 22.04) so the bundled libraries run on older systems:
+  `pyinstaller packaging/tsmec.spec --noconfirm`, then
+  `packaging/linux/build-appimage.sh dist/pentatune 0.1.0 out` and
+  `packaging/linux/build-flatpak.sh dist/pentatune 0.1.0 out`, smoke-tested with
+  `packaging/linux/smoke-test.sh appimage|flatpak FILE`.
+
 ## Portable build
 
 ```bash

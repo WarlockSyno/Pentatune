@@ -1,0 +1,172 @@
+name: release
+
+# Builds the downloadable packages and attaches them to a DRAFT GitHub release.
+#   - Push a tag like v0.1.0 (it must match [project] version in pyproject.toml): builds
+#     everything and creates a draft release for you to review and publish.
+#   - Run it by hand (Actions > release > Run workflow): builds everything and uploads the
+#     files as workflow artifacts only. No release is created.
+# CI never sees the private fixtures; nothing here reads tests/fixtures.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: v
+        shell: bash
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match pyproject.toml version ${version}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Building Pentatune ${version}"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pyinstaller packaging/tsmec.spec --noconfirm
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Compress-Archive -Path dist/pentatune -DestinationPath "release/Pentatune-$env:VERSION-windows-portable.zip"
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $p = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $p)) { choco install innosetup -y --no-progress; }
+            $iscc = $p
+          } else { $iscc = $iscc.Source }
+          & $iscc "/DAppVersion=$env:VERSION" "/Orelease" packaging\windows\pentatune.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+      - name: Smoke test the portable build
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          # the windowed exe prints nothing, so the exit code is the check
+          & dist\pentatune\pentatune.exe cli --help
+          if ($LASTEXITCODE -ne 0) { throw "cli --help exited $LASTEXITCODE" }
+          $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+      - name: Smoke test the installer (silent install, start, uninstall)
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $setup = Get-ChildItem release -Filter "Pentatune-*-windows-setup.exe" | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP "pentatune-install"
+          $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
+          if (-not (Test-Path "$dir\pentatune.exe")) { throw "installed exe missing" }
+          & "$dir\pentatune.exe" cli --help
+          if ($LASTEXITCODE -ne 0) { throw "installed cli --help exited $LASTEXITCODE" }
+          $p = Start-Process -FilePath "$dir\pentatune.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { throw "installed GUI exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          $un = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
+          Start-Process -FilePath $un.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release/*
+          if-no-files-found: error
+
+  appimage:
+    needs: version
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: pip install -e ".[dev]"
+      - run: pyinstaller packaging/tsmec.spec --noconfirm
+      - run: bash packaging/linux/build-appimage.sh dist/pentatune "$VERSION" release
+      - name: Smoke test
+        run: bash packaging/linux/smoke-test.sh appimage "release/Pentatune-${VERSION}-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: release/*
+          if-no-files-found: error
+
+  flatpak:
+    needs: version
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Flatpak tooling
+        run: |
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - run: pip install -e ".[dev]"
+      - run: pyinstaller packaging/tsmec.spec --noconfirm
+      - run: bash packaging/linux/build-flatpak.sh dist/pentatune "$VERSION" release
+      - name: Smoke test
+        run: bash packaging/linux/smoke-test.sh flatpak "release/Pentatune-${VERSION}-x86_64.flatpak"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    # Only for tag pushes; manual runs stop at the artifacts.
+    if: github.ref_type == 'tag'
+    needs: [version, windows, appimage, flatpak]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        run: cd assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Pentatune $TAG" \
+            --notes "Draft release. Review, then publish. See CHANGELOG.md for what changed."
