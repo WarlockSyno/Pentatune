@@ -1,8 +1,8 @@
 # AGENTS.md — working on Pentatune
 
 Pentatune is a Python/PySide6 tuning suite for T-SMEC (Dodge SMEC). The package
-is still named `tsmec`. Read `README.md` for what this is and how to run it,
-`docs/features.md` for what every feature actually does and how it has been
+is still named `tsmec`. Read `README.md` for what this is, `docs/development.md` for how to
+build, test and run it from source, `docs/features.md` for what every feature actually does and how it has been
 verified, `CHANGELOG.md` for what changed, and `NOTICE` for licensing and what is
 not ours to publish.
 

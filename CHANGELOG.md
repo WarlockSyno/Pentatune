@@ -9,7 +9,7 @@ work landed on `main`.
 
 ### Added
 - ASxxxx V5.50 (`as6811`, `aslink`) provisioned as an independent assembler
-  cross-check (see README's "ASxxxx" section); the two tests gated on it
+  cross-check (see the ASxxxx section of docs/development.md); the two tests gated on it
   now run instead of skipping.
 - Differential-execution harness and mutation self-test
   (`src/tsmec/emu/diffharness.py`): lockstep-compares an original vs a

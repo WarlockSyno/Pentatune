@@ -21,7 +21,8 @@ this page; this page is about how the project itself is built and run.
 | [`agents/triage-labels.md`](agents/triage-labels.md) | The five triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) and how they're written as `Status:` lines since this tracker has no real labels. |
 | [`agents/domain.md`](agents/domain.md) | Where `GLOSSARY.md` and `docs/adr/` would live if this repo had them yet (it doesn't), and how to use that vocabulary once it does. |
 
-See the repo root for `README.md` (what Pentatune is, how to run it),
+See the repo root for `README.md` (what Pentatune is, in brief),
+`docs/development.md` (how to build, test and run it from source),
 `CHANGELOG.md` (what changed), and `AGENTS.md` (the non-negotiable rules:
 never flash, never commit firmware/tunes, no push without approval, plus the
 branch layout).
@@ -31,4 +32,4 @@ branch layout).
 `notes/` is a separate tree from `docs/`: it's research about the ECU itself
 (what the firmware really does with each table, enhancement ideas, One ROM
 findings), not about how this codebase is built. See the "docs/ and notes/"
-table in the root `README.md` for the full file list.
+table in `development.md` for the full file list.
