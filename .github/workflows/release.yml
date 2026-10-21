@@ -68,9 +68,10 @@ jobs:
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          # the windowed exe prints nothing, so the exit code is the check
-          & dist\pentatune\pentatune.exe cli --help
-          if ($LASTEXITCODE -ne 0) { throw "cli --help exited $LASTEXITCODE" }
+          # a windowed (GUI-subsystem) exe: PowerShell neither waits for it nor sets $LASTEXITCODE,
+          # so run it with Start-Process -Wait and read the exit code from the process object
+          $c = Start-Process -FilePath dist\pentatune\pentatune.exe -ArgumentList "cli","--help" -Wait -PassThru
+          if ($c.ExitCode -ne 0) { throw "cli --help exited $($c.ExitCode)" }
           $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
           Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
@@ -84,8 +85,8 @@ jobs:
           $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
           if (-not (Test-Path "$dir\pentatune.exe")) { throw "installed exe missing" }
-          & "$dir\pentatune.exe" cli --help
-          if ($LASTEXITCODE -ne 0) { throw "installed cli --help exited $LASTEXITCODE" }
+          $c = Start-Process -FilePath "$dir\pentatune.exe" -ArgumentList "cli","--help" -Wait -PassThru
+          if ($c.ExitCode -ne 0) { throw "installed cli --help exited $($c.ExitCode)" }
           $p = Start-Process -FilePath "$dir\pentatune.exe" -PassThru
           Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "installed GUI exited early with code $($p.ExitCode)" }
@@ -134,9 +135,13 @@ jobs:
       - name: Qt runtime libraries
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       - name: Flatpak tooling
+        # Not apt's flatpak-builder: 1.2 on Ubuntu 22.04 runs appstream-compose inside the SDK, which
+        # the KDE 6.10 SDK no longer ships. The Flathub builder is current; build-flatpak.sh falls
+        # back to `flatpak run org.flatpak.Builder` when flatpak-builder is not on PATH.
         run: |
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
       - run: pip install -e ".[dev]"
       - run: pyinstaller packaging/tsmec.spec --noconfirm
       - run: bash packaging/linux/build-flatpak.sh dist/pentatune "$VERSION" release
