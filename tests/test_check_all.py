@@ -144,3 +144,12 @@ def test_end_to_end_failing_override_makes_main_exit_nonzero(tmp_path, monkeypat
     out = capsys.readouterr().out
     assert "FAIL     budgets" in out and "PASS     pytest" in out and "SKIPPED  ratchet" in out
     assert CA.main(["--override", f"pytest={ok}", "--override", f"budgets={ok}"]) == 0
+
+
+def test_split_command_non_posix_keeps_backslashes_and_drops_quotes():
+    """The Windows branch (non-POSIX shlex), exercised on any platform. Without the quote
+    strip, the -c argument stays a string literal and the 'failing' command exits 0."""
+    argv = CA.split_command(r'C:\py\python.exe -c "import sys; sys.exit(1)"', posix=False)
+    assert argv == [r"C:\py\python.exe", "-c", "import sys; sys.exit(1)"]
+    assert CA.split_command("a 'b c' d", posix=False) == ["a", "b c", "d"]
+    assert CA.split_command("a 'b c' d", posix=True) == ["a", "b c", "d"]

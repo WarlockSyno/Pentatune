@@ -205,13 +205,27 @@ def format_summary(results: Sequence[Result]) -> str:
     return "\n".join(lines)
 
 
+def split_command(cmd: str, posix: bool | None = None) -> list[str]:
+    """Split an override command line into argv.
+
+    On Windows shlex runs in non-POSIX mode so backslashes in paths survive, but that mode
+    keeps the quotes around a quoted argument (``"import sys"`` stays a string literal, which
+    Python then evaluates instead of running). Strip one matching pair of surrounding quotes
+    from each token there, so both platforms see the same argv."""
+    posix = (os.name != "nt") if posix is None else posix
+    parts = shlex.split(cmd, posix=posix)
+    if not posix:
+        parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]
+    return parts
+
+
 def parse_overrides(items: Sequence[str]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for item in items:
         name, sep, cmd = item.partition("=")
         if not sep or name not in GATE_ORDER or not cmd.strip():
             raise SystemExit(f"--override expects NAME=COMMAND with NAME in {GATE_ORDER}: {item!r}")
-        out[name] = shlex.split(cmd, posix=(os.name != "nt"))
+        out[name] = split_command(cmd)
     return out
 
 
