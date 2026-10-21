@@ -139,14 +139,15 @@ jobs:
         # the KDE 6.10 SDK no longer ships. The Flathub builder is current; build-flatpak.sh falls
         # back to `flatpak run org.flatpak.Builder` when flatpak-builder is not on PATH.
         run: |
-          sudo apt-get install -y flatpak
+          sudo apt-get install -y flatpak dbus
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder org.kde.Platform//6.10 org.kde.Sdk//6.10
       - run: pip install -e ".[dev]"
       - run: pyinstaller packaging/tsmec.spec --noconfirm
-      - run: bash packaging/linux/build-flatpak.sh dist/pentatune "$VERSION" release
+      # A headless runner has no D-Bus session; the Flathub builder and `flatpak run` both need one.
+      - run: dbus-run-session -- bash packaging/linux/build-flatpak.sh dist/pentatune "$VERSION" release
       - name: Smoke test
-        run: bash packaging/linux/smoke-test.sh flatpak "release/Pentatune-${VERSION}-x86_64.flatpak"
+        run: dbus-run-session -- bash packaging/linux/smoke-test.sh flatpak "release/Pentatune-${VERSION}-x86_64.flatpak"
       - uses: actions/upload-artifact@v4
         with:
           name: flatpak
