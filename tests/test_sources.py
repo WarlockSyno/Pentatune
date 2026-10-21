@@ -11,7 +11,23 @@ def _ch(name, addr, lo=0.0, hi=255.0, size=1):
     return Channel(name, f"Sym_{name}", addr, "u", lo, hi, size=size)
 
 
-def test_simulated_source_yields_requested_names_and_honest_relations():
+class _FakeClock:
+    """Stands in for the `time` module inside sources.py: every sleep advances the clock a fixed
+    step. The real clock is too coarse on Windows (monotonic() ticks ~15 ms), so two samples
+    0.5 ms apart read the same time there and the 'pull sweeps up' check failed in CI."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_simulated_source_yields_requested_names_and_honest_relations(monkeypatch):
+    monkeypatch.setattr("tsmec.logger.sources.time", _FakeClock())
     chans = [_ch("RPM", 0x5D, 0.0, 8000.0, size=2), _ch("MAP", 0x0E, 0.0, 60.0),
              _ch("AFRatio", 0x90, 10.0, 20.0), _ch("NOTHING", 0x10)]
     src = SimulatedSource(chans, rate_hz=2000.0)
