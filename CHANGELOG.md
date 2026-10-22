@@ -8,6 +8,12 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Windows console CLI (#15): the PyInstaller folder now holds a second executable, `pentatune-cli` (console
+  subsystem, same Analysis and libraries), next to the windowed `pentatune.exe`. `pentatune-cli check tune.mpt`
+  and `--help` print in a terminal, from the portable zip and the installed copy; `pentatune.exe` stays the GUI and
+  the only target of shortcuts. The frozen entry (`packaging/launch.py`) tells them apart by executable name.
+  The release smoke tests now assert the usage text (and a `check` report on a synthetic tune), not just an exit
+  code, and `ci.yml` checks the console exe on Linux and Windows. The installer does not edit PATH.
 - Honest skips (#18, P3): `tests/conftest.py` no longer rewrites a `FileNotFoundError` that names a private fixture
   into a skip, which could hide a real failure. Fixture-backed tests now declare it with
   `@pytest.mark.needs_fixtures(...)` (or `skip_without_fixtures()` in a fixture or at module level). The 42

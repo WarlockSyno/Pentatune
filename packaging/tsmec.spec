@@ -1,6 +1,8 @@
 # PyInstaller spec: one-folder build of the desktop app for Windows or Linux.
 # Run on the target OS:  pyinstaller packaging/tsmec.spec --noconfirm
-# Output: dist/pentatune/ (zip it; no install needed, runs from a USB stick).
+# Output: dist/pentatune/ (zip it; no install needed, runs from a USB stick). It holds two executables
+# from one Analysis: pentatune (windowed on Windows: the GUI) and pentatune-cli (a console program, so
+# `pentatune-cli check tune.mpt` prints in a terminal; the windowed exe cannot). Both share the libraries.
 from pathlib import Path
 
 import importlib.util
@@ -27,6 +29,8 @@ a = Analysis(
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtQuick", "PySide6.Qt3DCore"],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="pentatune", console=False,
-          icon=str(root / "packaging" / "pentatune.ico"))
-coll = COLLECT(exe, a.binaries, a.datas, name="pentatune")
+icon = str(root / "packaging" / "pentatune.ico")
+# console=False is the Windows GUI subsystem; on Linux the flag changes nothing (both print to the terminal).
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="pentatune", console=False, icon=icon)
+cli_exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="pentatune-cli", console=True, icon=icon)
+coll = COLLECT(exe, cli_exe, a.binaries, a.datas, name="pentatune")

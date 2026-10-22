@@ -35,6 +35,14 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - run: pyinstaller packaging/tsmec.spec --noconfirm
+      - name: Console exe prints usage and a check report
+        shell: bash
+        run: |
+          python -c "import sys, pathlib; sys.path.insert(0, 'tests'); import synth; synth.write_synth_mpt(pathlib.Path('smoke.mpt'))"
+          out=$(dist/pentatune/pentatune-cli --help) && echo "$out" | head -n 3 && echo "$out" | grep -q "usage:"
+          out=$(dist/pentatune/pentatune-cli check smoke.mpt) || [ $? -eq 1 ]
+          echo "$out" | grep -q "finding(s)"
+          rm -f smoke.mpt
       # ~245 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'

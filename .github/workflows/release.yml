@@ -96,10 +96,15 @@ jobs:
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          # a windowed (GUI-subsystem) exe: PowerShell neither waits for it nor sets $LASTEXITCODE,
-          # so run it with Start-Process -Wait and read the exit code from the process object
-          $c = Start-Process -FilePath dist\pentatune\pentatune.exe -ArgumentList "cli","--help" -Wait -PassThru
-          if ($c.ExitCode -ne 0) { throw "cli --help exited $($c.ExitCode)" }
+          python -c "import sys, pathlib; sys.path.insert(0, 'tests'); import synth; synth.write_synth_mpt(pathlib.Path('smoke.mpt'))"
+          # pentatune-cli.exe is a console exe: the call waits, sets $LASTEXITCODE and its output is captured
+          $out = & dist\pentatune\pentatune-cli.exe --help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "cli --help exited $LASTEXITCODE" }
+          if ($out -notmatch "usage:") { throw "cli --help printed no usage text: $out" }
+          $out = & dist\pentatune\pentatune-cli.exe check smoke.mpt 2>&1 | Out-String
+          if ($LASTEXITCODE -gt 1) { throw "cli check exited $LASTEXITCODE" }
+          if ($out -notmatch "finding\(s\)") { throw "cli check printed no report: $out" }
+          # pentatune.exe is the windowed (GUI-subsystem) exe: only start it, and kill it after 8 s
           $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
           Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
@@ -113,8 +118,14 @@ jobs:
           $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
           if (-not (Test-Path "$dir\pentatune.exe")) { throw "installed exe missing" }
-          $c = Start-Process -FilePath "$dir\pentatune.exe" -ArgumentList "cli","--help" -Wait -PassThru
-          if ($c.ExitCode -ne 0) { throw "installed cli --help exited $($c.ExitCode)" }
+          if (-not (Test-Path "$dir\pentatune-cli.exe")) { throw "installed pentatune-cli.exe missing" }
+          # pentatune-cli.exe is a console exe: the call waits, sets $LASTEXITCODE and its output is captured
+          $out = & "$dir\pentatune-cli.exe" --help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "installed cli --help exited $LASTEXITCODE" }
+          if ($out -notmatch "usage:") { throw "installed cli --help printed no usage text: $out" }
+          $out = & "$dir\pentatune-cli.exe" check smoke.mpt 2>&1 | Out-String
+          if ($LASTEXITCODE -gt 1) { throw "installed cli check exited $LASTEXITCODE" }
+          if ($out -notmatch "finding\(s\)") { throw "installed cli check printed no report: $out" }
           $p = Start-Process -FilePath "$dir\pentatune.exe" -PassThru
           Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "installed GUI exited early with code $($p.ExitCode)" }

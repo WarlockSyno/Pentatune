@@ -204,8 +204,15 @@ Notes:
   points at the upstream licence texts, it does not reproduce them). The installer, AppImage and Flatpak install the
   same three files. How much more to ship (for example the full Qt/LGPL texts) is the owner's decision.
 - **Not signed.** Windows SmartScreen will warn on the installer until it is code-signed.
-- **Windows CLI.** The Windows exe is a windowed app, so `pentatune cli ...` prints nothing there;
-  the smoke test checks its exit code instead.
+- **Windows CLI.** `pentatune.exe` is a windowed (GUI-subsystem) app, so `pentatune.exe cli ...` prints nothing
+  in a terminal. The same folder (portable zip and installed copy) also holds `pentatune-cli.exe`, a console exe
+  from the same build: `pentatune-cli check tune.mpt`, `pentatune-cli --help` (no leading `cli`; a bare launch
+  prints the usage error and never opens the GUI). The installer's shortcuts point at `pentatune.exe` only and it
+  does not edit PATH: run `pentatune-cli.exe` by path or add the install folder to PATH yourself. The release
+  smoke test checks that `pentatune-cli.exe --help` prints the usage text and that `check` on a synthetic tune
+  prints its report, in the portable build and in the silently installed copy. AppImage and Flatpak are
+  unaffected: the Linux binary already prints to the terminal, so they keep launching `pentatune` (the folder
+  also holds an unused `pentatune-cli`, the same program, which `ci.yml` checks on both OSes).
 - **Flatpak** grants `--device=all` (USB-serial adapters for the Ostrich and logger cable) and
   access to the home folder. Why, and the runtime choice, are in `packaging/linux/README.md`.
 - **Building locally.** Linux packages need the PyInstaller folder first, ideally built on an old
@@ -248,7 +255,7 @@ pip install -e ".[build]"        # PyInstaller (not part of the dev extra)
 pyinstaller packaging/tsmec.spec --noconfirm
 ```
 
-This produces `dist/pentatune/`, a folder you can zip and run anywhere with no install. `pentatune` opens the app, and `pentatune cli check tune.mpt` runs the command line. Installed with pip, the commands are `pentatune-gui` and `pentatune` (the old `tsmec-gui` and `tsmec` still work).
+This produces `dist/pentatune/`, a folder you can zip and run anywhere with no install. `pentatune` opens the app, and `pentatune cli check tune.mpt` runs the command line. On Windows the app exe is windowed and prints nothing, so use `pentatune-cli check tune.mpt` there (a console exe in the same folder; on Linux both names print). Installed with pip, the commands are `pentatune-gui` and `pentatune` (the old `tsmec-gui` and `tsmec` still work).
 
 For a Linux menu entry and taskbar icon: copy `packaging/pentatune.desktop` to `~/.local/share/applications/` and `packaging/pentatune.png` to `~/.local/share/icons/hicolor/256x256/apps/`. The Windows build uses `packaging/pentatune.ico`. Build on each OS for that OS. `.github/workflows/ci.yml` builds both on every push once this is in a GitHub repo. The Linux folder is about 170 MB today; trimming unused Qt modules will shrink it.
 
