@@ -21,6 +21,8 @@ Each write is read back and compared.
 """
 from __future__ import annotations
 
+import sys
+import time
 from contextlib import contextmanager
 
 from .build import checksum
@@ -53,8 +55,16 @@ class PushError(OstrichError):
     """A live update stopped partway: the Ostrich may hold half the change and a bad checksum."""
 
 
+_MIXED_NOTE = ("The Ostrich may hold a mix of old and new bytes and its checksum is probably bad: the car would "
+               "set code 53 or run mixed code. Reconnect and write the full BIN again before key-on.")
+_FIRST_BLOCK_NOTE = ("The first block failed, so the ROM may be untouched, but if any byte went out it is mixed. "
+                     "Write the full BIN again before key-on to be sure.")
+WRITE_TIMEOUT_MIN = 3.0       # seconds; a 4K block is ~45 ms at 921600 baud, so this only trips on a stuck port
+RETRY_PAUSE = 0.05            # seconds to let a half-received frame time out before a block is resent
+
+
 class RomWriteError(PushError):
-    """A full ROM write stopped partway: the Ostrich holds a mix of old and new bytes."""
+    """A full ROM write stopped partway: the Ostrich may hold a mix of old and new bytes."""
 
 
 def _cs(data: bytes | bytearray) -> int:
@@ -94,7 +104,7 @@ class Ostrich:
     def __init__(self, port, timeout: float = 1.0):
         if isinstance(port, str):
             import serial
-            port = serial.Serial(port, BAUD, timeout=timeout, write_timeout=timeout)
+            port = serial.Serial(port, BAUD, timeout=timeout, write_timeout=max(timeout, WRITE_TIMEOUT_MIN))
         self.port = port
         self.version = ""
 
@@ -148,8 +158,17 @@ class Ostrich:
             raise OstrichError(f"image size {size} is not a whole number of 4K blocks")
         base = 0x10000 - size
         total = size // BLOCK
-        for i, off in enumerate(range(0, size, BLOCK), 1):
-            self._write_block_once_more(base + off, image[off:off + BLOCK], i, total)
+        started = 0
+        try:
+            for i, off in enumerate(range(0, size, BLOCK), 1):
+                started = i
+                self._write_block_once_more(base + off, image[off:off + BLOCK], i, total)
+        except Exception:
+            raise
+        except BaseException:               # Ctrl-C or a cancelled write: no RomWriteError, but still say it
+            if started:
+                sys.stderr.write((_FIRST_BLOCK_NOTE if started == 1 else _MIXED_NOTE) + "\n")
+            raise
         if not verify:
             return
         bad = self._bad_blocks(image)
@@ -163,24 +182,29 @@ class Ostrich:
             raise VerifyError(still, mism[:16], len(mism))
 
     def _write_block_once_more(self, addr: int, data: bytes, number: int, total: int):
-        """Send one 4K block; if it isn't acknowledged, clear the input buffer and send it once more.
-        A second failure means the Ostrich holds a mix of old and new bytes: say so."""
+        """Send one 4K block; if it isn't acknowledged, clear both serial buffers, pause briefly and send it
+        once more. A second failure may leave the Ostrich holding a mix of old and new bytes: say so.
+        Simulator-tested only. Whether the real Ostrich drops a half-received frame by itself (and so how long
+        RETRY_PAUSE must be) is unknown until the first hardware session."""
         try:
             self._write_block(addr, data)
             return
         except Exception:
-            try:
-                self.port.reset_input_buffer()      # a late reply must not pass for the retry's answer
-            except Exception:
-                pass
+            for name in ("reset_input_buffer", "reset_output_buffer"):
+                try:                            # a late reply or a half-sent frame must not pass for the retry
+                    getattr(self.port, name)()
+                except Exception:
+                    pass
+            time.sleep(RETRY_PAUSE)
         try:
             self._write_block(addr, data)
         except Exception as e:
-            raise RomWriteError(
-                f"{e} (block {number} of {total}, {addr:#06x}, failed after a retry). The ROM write stopped "
-                "partway, so the Ostrich now holds a mix of old and new bytes and its checksum is probably "
-                "bad: the car would set code 53 or run mixed code. Reconnect and write the full BIN again "
-                "before key-on.") from e
+            where = f"block {number} of {total}, {addr:#06x}, failed after a retry"
+            if number == 1:
+                tail = _FIRST_BLOCK_NOTE
+            else:
+                tail = _MIXED_NOTE
+            raise RomWriteError(f"{e} ({where}). The ROM write stopped partway. {tail}") from e
 
     def _write_block(self, addr: int, data: bytes):
         req = bytes([ord("Z"), ord("W"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF]) + bytes(data)

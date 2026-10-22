@@ -55,8 +55,12 @@ def _index(d: Path, repair: bool = False) -> dict:
     except (OSError, ValueError):
         pass
     if repair:
+        target, n = d / "index.json.bad", 1
+        while target.exists():              # never overwrite an earlier set of lost notes
+            n += 1
+            target = d / f"index.json.bad.{n}"
         try:
-            os.replace(f, d / "index.json.bad")
+            os.replace(f, target)
         except OSError:
             pass
     return {}
@@ -80,7 +84,6 @@ def snapshots(tune: str | Path) -> list[Snapshot]:
 def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapshot | None:
     """Snapshot the tune as it is now. Returns None when it matches the last snapshot."""
     tune = Path(tune or cal.path)
-    d = folder(tune)
     return _store(tune, cal.text().encode("latin-1"), note)
 
 

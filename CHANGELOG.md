@@ -50,8 +50,8 @@ work landed on `main`.
 
 ### Fixed
 - Protect the user's tune (issue #16). Open BIN no longer points Save at the template or any existing
-  file (a BIN and tune that share a name now give `<name>-from-bin.mpt`). The first save of a session
-  keeps a History copy of the file it replaces. Save returns whether it worked: a cancelled review or
+  file (a BIN and tune that share a name now give `<name>-from-bin.mpt`). A save keeps a History copy of
+  the file it replaces when that differs from the newest snapshot. Save returns whether it worked: a cancelled review or
   a failed write (full disk, read-only folder) is reported, keeps the edits open, and no longer lets
   close, open or Build carry on as if saved. A file with no `;mp` tables (random bytes, text, empty)
   is refused with a pointer to Open BIN, and is no longer remembered as the last tune. Pasted or typed

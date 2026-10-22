@@ -257,6 +257,31 @@ def test_a_corrupt_history_index_is_kept_not_silently_dropped(tmp_path):
     assert len(history.snapshots(p)) == 2
 
 
+def test_a_second_corrupt_index_does_not_overwrite_the_first_bad_copy(tmp_path):
+    p = make_tune(tmp_path)
+    cal = CalFile.load(p)
+    history.save(cal, "first")
+    idx = history.folder(p) / "index.json"
+    idx.write_text("{ first", encoding="utf-8")
+    cal.set_raw(cal.by_name["FOO"], 0, 5)
+    history.save(cal, "second")
+    idx.write_text("{ second", encoding="utf-8")
+    cal.set_raw(cal.by_name["FOO"], 0, 6)
+    history.save(cal, "third")
+    kept = sorted((history.folder(p)).glob("index.json.bad*"))
+    assert sorted(f.read_text(encoding="utf-8") for f in kept) == ["{ first", "{ second"]
+
+
+def test_text_cells_with_a_comma_are_labels_not_refused_numbers():
+    assert tabletools._num("Load, kPa") is None
+    assert tabletools._num("Idle, warm") is None
+    clip = tabletools.parse_clipboard("Load, kPa\tRPM\nIdle, warm\t5\n")
+    assert clip.col_labels == ["RPM"] and clip.row_labels == ["Idle, warm"] and clip.rows == [[5.0]]
+    for bad in ("1,234", "inf", "nan", "-inf"):
+        with pytest.raises(tabletools.NumberRefused):
+            tabletools._num(bad)
+
+
 # ---------------------------------------------------------------- GUI: S2, S3, S9 through the window
 qt = pytest.importorskip("PySide6")
 

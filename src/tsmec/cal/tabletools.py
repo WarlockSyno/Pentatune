@@ -394,6 +394,11 @@ def _num(s: str) -> float | None:
     try:
         return parse_number(s)
     except NumberRefused:
+        # A cell with words in it ("Load, kPa") is a label, not a refused number. Only number-like
+        # text and the inf/nan spellings are refused.
+        t = s.strip()
+        if re.search(r"[A-Za-z]", t) and not re.fullmatch(r"[+-]?(inf|infinity|nan)", t, re.IGNORECASE):
+            return None
         raise
     except ValueError:
         return None

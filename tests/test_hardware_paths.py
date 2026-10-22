@@ -27,6 +27,7 @@ class FlakyPort:
         self.drop, self.reject = drop or {}, reject or {}
         self.count: dict[bytes, int] = {}
         self.resets = 0
+        self.outresets = 0
         self.log: list[tuple[str, bytes]] = []
 
     def _key(self, data):
@@ -49,6 +50,9 @@ class FlakyPort:
     def reset_input_buffer(self):
         self.resets += 1
         self.sim.reset_input_buffer()
+
+    def reset_output_buffer(self):
+        self.outresets += 1
 
     def close(self):
         self.sim.close()
@@ -79,8 +83,59 @@ def test_block_failing_twice_says_the_ostrich_holds_a_mix():
         Ostrich(port).write_rom(IMG)
     msg = str(ei.value)
     assert isinstance(ei.value, ost.PushError) and isinstance(ei.value, OstrichError)
-    assert "block 3 of 8" in msg and "mix of old and new" in msg
+    assert "block 3 of 8" in msg and "may hold a mix of old and new" in msg
     assert "full BIN" in msg and "before" in msg and "key-on" in msg
+
+
+def test_retry_also_clears_the_output_buffer():
+    port = FlakyPort(drop={b"ZW": {3}})
+    Ostrich(port).write_rom(IMG)
+    assert port.outresets >= 1 and port.resets >= 1    # a half-sent frame must not be completed by the retry
+
+
+def test_first_block_failing_twice_does_not_claim_a_mix():
+    port = FlakyPort(drop={b"ZW": {1, 2}})
+    with pytest.raises(ost.RomWriteError) as ei:
+        Ostrich(port).write_rom(IMG)
+    msg = str(ei.value)
+    assert "block 1 of 8" in msg and "full BIN" in msg and "key-on" in msg
+    assert "may hold a mix" not in msg and "untouched" in msg
+
+
+class _CtrlCPort(FlakyPort):
+    def write(self, data):
+        if data[:2] == b"ZW":
+            self.count[b"ZW"] = self.count.get(b"ZW", 0) + 1
+            if self.count[b"ZW"] == 4:
+                raise KeyboardInterrupt
+        self.sim.write(data)
+
+
+def test_ctrl_c_mid_write_warns_about_the_mixed_rom_and_still_propagates(capsys):
+    port = _CtrlCPort()
+    with pytest.raises(KeyboardInterrupt):
+        Ostrich(port).write_rom(IMG)
+    err = capsys.readouterr().err
+    assert "may hold a mix of old and new" in err and "full BIN" in err
+
+
+def test_ctrl_c_during_the_first_block_uses_the_first_block_wording(capsys):
+    class P(FlakyPort):
+        def write(self, data):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        Ostrich(P()).write_rom(IMG)
+    err = capsys.readouterr().err
+    assert "untouched" in err and "may hold a mix" not in err
+
+
+def test_ctrl_c_before_the_loop_starts_stays_silent(capsys):
+    class P(FlakyPort):
+        def write(self, data):
+            raise KeyboardInterrupt
+    with pytest.raises(OstrichError):
+        Ostrich(P()).write_rom(IMG[:100])          # size check fails before any block is attempted
+    assert capsys.readouterr().err == ""
 
 
 def test_write_bank_and_copy_bank_raise_the_same_error_and_restore_the_bank():
@@ -176,7 +231,7 @@ def test_ostrich_opens_its_port_with_a_write_timeout(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=fake_serial))
     Ostrich("COM_FAKE", timeout=0.5)
-    assert seen.get("write_timeout") and seen["timeout"] == 0.5
+    assert seen["timeout"] == 0.5 and seen["write_timeout"] >= 3.0     # a 4K block at 921600 baud needs ~45 ms; leave slack
 
 
 # ----- S5: ASxxxx build guard (fake tools through subprocess.run, so no ASxxxx and no shell) -----
