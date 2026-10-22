@@ -92,6 +92,21 @@ def car_mpt(tmp_path):
     return p
 
 
+@pytest.fixture(params=["crlf", "lf"])
+def synth_mpt(tmp_path, request):
+    """A writable synthetic .mpt (tests/synth.py): invented data, needs no private fixture.
+    Runs once with CRLF line ends (as MP Tuner writes them) and once with LF."""
+    import synth
+    return synth.write_synth_mpt(tmp_path / "synth.mpt", synth.CRLF if request.param == "crlf" else synth.LF)
+
+
+@pytest.fixture
+def synth_lf(tmp_path):
+    """The synthetic .mpt with LF line ends only, for tests that do not care about the newline."""
+    import synth
+    return synth.write_synth_mpt(tmp_path / "synth.mpt", synth.LF)
+
+
 @pytest.fixture(autouse=True)
 def _private_settings(tmp_path, monkeypatch):
     """Keep the app's QSettings out of the real registry / ~/.config."""
