@@ -123,6 +123,7 @@ def _sim_dev():
     return dev, sim
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_bank_problem():
     from conftest import FIX
     from tsmec.cal import binimage
@@ -142,12 +143,14 @@ def test_bank_problem():
     assert bank_problem(checksum.fix(bytes(tuned), checksum.MP_TUNER_FIX), img, cal_len) is None
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_read_bank_restores_rw():
     dev, sim = _sim_dev()
     dev.copy_bank(0, 3)
     assert dev.read_bank(3) == dev.read_rom() and sim.rw == 0
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_small_writes_stay_in_range():
     dev, _ = _sim_dev()
     with pytest.raises(ValueError):
@@ -228,6 +231,7 @@ def test_panic_refuses_a_blank_safe_bank(window, car_mpt):
     assert sim.emu == safe and w.panicked
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_empty_curve_weights():
     from tsmec.cal import cursor
     from tsmec.cal.parser import CalFile as C

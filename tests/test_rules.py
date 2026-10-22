@@ -1,3 +1,5 @@
+import pytest
+
 from tsmec.cal.parser import CalFile
 from tsmec.checks.rules import ERROR, run_all
 
@@ -27,6 +29,7 @@ def test_fixing_fan_clears_it(car_mpt):
     assert "fan_hysteresis" not in rules_hit(cal)
 
 
+@pytest.mark.needs_fixtures("protect.tpl")
 def test_protect_template_lean_and_arming_rules_are_quiet_on_defaults():
     from conftest import FIX
     cal = CalFile.load(FIX / "protect.tpl")
@@ -41,6 +44,7 @@ def test_changed_baud_is_flagged(car_mpt):
     assert "logger_baud_unchanged" in {f.rule for f in run_all(cal)}
 
 
+@pytest.mark.needs_fixtures("protect.tpl")
 def test_lean_limit_too_rich_is_flagged():
     from conftest import FIX
     cal = CalFile.load(FIX / "protect.tpl")
@@ -131,6 +135,7 @@ def test_baud_fix(car_mpt):
     assert cal.raw("BAUDHI") == 0x01
 
 
+@pytest.mark.needs_fixtures("protect.tpl")
 def test_lean_and_egr_fixes():
     from conftest import FIX
     cal = CalFile.load(FIX / "protect.tpl")

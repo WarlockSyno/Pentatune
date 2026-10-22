@@ -573,6 +573,7 @@ def test_rti_outside_an_interrupt_frame_is_caught():
 
 
 # ---------------------------------------------------------------- vectors
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_a_wrong_vector_is_detected_and_named_at_validate_time():
     # validate_vectors checks every vector against the firmware's own symbol
     # table and names both the vector and what it should point at.
@@ -588,6 +589,7 @@ def test_a_wrong_vector_is_detected_and_named_at_validate_time():
     assert f"{wrong:04X}" in msg
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_a_wrong_vector_is_detected_and_named_at_dispatch_time():
     # Skipping validate must not let a corrupt vector run: the dispatch path
     # makes the same check, so corruption is named whenever it fires.

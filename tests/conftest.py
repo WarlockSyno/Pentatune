@@ -22,6 +22,8 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     global _RUN_TMP
     config.addinivalue_line("markers", "slow: takes minutes; skipped unless --full / TSMEC_FULL=1")
+    config.addinivalue_line("markers", "needs_fixtures(*names): skipped, with the reason, unless the named private "
+                                       "fixtures (all of them when none are named) are present; see tests/conftest.py")
     if config.option.basetemp is None:
         root = Path(os.environ.get("TSMEC_TEST_TMP") or Path.home() / ".cache" / "pentatune" / "pytest")
         root.mkdir(parents=True, exist_ok=True)
@@ -37,7 +39,44 @@ def pytest_configure(config):
         tempfile.tempdir = str(scratch)
 
 
+# --- CI skip budget -------------------------------------------------------------------------
+# CI never has the private fixtures (by decision), so a green CI run skips every fixture-backed test. That
+# is fine as long as the number only goes down: with CI=true the run FAILS when more tests skip than this.
+# 288 is what the full suite skips with no fixtures at the commit that introduced the guard (measured:
+# `TSMEC_FIXTURES=/nonexistent pytest -rs`), so a new fixture-dependent test, or a test that starts
+# skipping for another reason, fails CI until its author either ports it to tests/synth.py or raises
+# the number here on purpose, in the same change. Lower it whenever tests are ported off the fixtures.
+# TSMEC_SKIP_BUDGET overrides it for one run. It is a ceiling, not a target: fewer skips always pass.
+CI_SKIP_BUDGET = 288
+
+
+def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
+    """The failure message when a CI run skipped more tests than the budget; None otherwise."""
+    if str(env.get("CI", "")).lower() not in ("true", "1"):
+        return None
+    try:
+        budget = int(env.get("TSMEC_SKIP_BUDGET", CI_SKIP_BUDGET))
+    except ValueError:
+        budget = CI_SKIP_BUDGET
+    if skipped <= budget:
+        return None
+    return (f"{skipped} tests skipped, more than the CI skip budget of {budget} (CI_SKIP_BUDGET in tests/conftest.py). "
+            f"Port the new skip to tests/synth.py, or raise the budget in the same change if it is deliberate "
+            f"(pytest -rs lists every skip).")
+
+
+def enforce_skip_budget(session) -> None:
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    msg = skip_budget_verdict(len(getattr(reporter, "stats", {}).get("skipped", [])))
+    if msg:
+        print(f"\nERROR: {msg}")
+        if session.exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 def pytest_sessionfinish(session, exitstatus):
+    enforce_skip_budget(session)
+    exitstatus = session.exitstatus
     # keep the tree when something failed so the files can be inspected
     if _RUN_TMP is not None and exitstatus == 0:
         shutil.rmtree(_RUN_TMP, ignore_errors=True)
@@ -45,6 +84,10 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def pytest_collection_modifyitems(config, items):
+    for item in items:
+        m = item.get_closest_marker("needs_fixtures")
+        if m and (missing := missing_fixtures(*m.args)):
+            item.add_marker(pytest.mark.skip(reason=_missing_reason(missing)))
     if config.option.full:
         return
     skip = pytest.mark.skip(reason="slow test: run with --full (or TSMEC_FULL=1)")
@@ -60,33 +103,26 @@ FIX = Path(os.environ.get("TSMEC_FIXTURES") or Path(__file__).parent / "fixtures
 PRIVATE = ("T-SMEC_v19.asm", "car_3bar.mpt", "car_3bar.bin", "protect.tpl", "protect_ram.asm")
 
 
-def _missing_fixture(exc: BaseException) -> str | None:
-    name = getattr(exc, "filename", None)
-    if isinstance(exc, FileNotFoundError) and name and Path(name).name in PRIVATE:
-        return Path(name).name
-    return None
+def missing_fixtures(*names: str) -> list[str]:
+    """The named private fixtures (all of PRIVATE when none are named) that are not in FIX."""
+    return [n for n in (names or PRIVATE) if not (FIX / n).exists()]
 
 
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_setup(item):
-    outcome = yield
-    _skip_if_missing(outcome)
+def _missing_reason(missing: list[str]) -> str:
+    return f"needs private fixture(s) {', '.join(missing)} (not in {FIX}; see tests/conftest.py)"
 
 
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_call(item):
-    outcome = yield
-    _skip_if_missing(outcome)
-
-
-def _skip_if_missing(outcome):
-    if outcome.excinfo and (name := _missing_fixture(outcome.excinfo[1])):
-        outcome.force_exception(pytest.skip.Exception(f"{name} not in {FIX} (see tests/conftest.py)"))
+def skip_without_fixtures(*names: str) -> None:
+    """Explicit skip for a test, fixture or module that needs private fixtures. Call it before reading one;
+    a read that fails after this check is a real failure, never a skip."""
+    if missing := missing_fixtures(*names):
+        pytest.skip(_missing_reason(missing), allow_module_level=True)
 
 
 @pytest.fixture
 def car_mpt(tmp_path):
-    """A writable copy of the car's current 3-bar calibration."""
+    """A writable copy of the car's current 3-bar calibration. Skips up front when it is not there."""
+    skip_without_fixtures("car_3bar.mpt")
     p = tmp_path / "car.mpt"
     p.write_bytes((FIX / "car_3bar.mpt").read_bytes())
     return p
@@ -131,17 +167,6 @@ def _no_modal_boxes(monkeypatch):
         monkeypatch.setattr(QMessageBox, name,
                             staticmethod(lambda *a, _n=name, _r=answer, **k: shown.append((_n, a[2] if len(a) > 2 else "")) or _r))
     yield shown
-
-
-@pytest.hookimpl(hookwrapper=True)
-def pytest_make_collect_report(collector):
-    """A test module that reads a private fixture at import time is skipped, not an error."""
-    outcome = yield
-    rep = outcome.get_result()
-    text = str(rep.longrepr) if rep.failed else ""
-    if "FileNotFoundError" in text and (name := next((n for n in PRIVATE if n in text), None)):
-        rep.outcome = "skipped"
-        rep.longrepr = (str(collector.path), 0, f"Skipped: {name} not in {FIX} (see tests/conftest.py)")
 
 
 # --- one QApplication for the whole session, torn down in a defined order ------------------

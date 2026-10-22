@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 from conftest import FIX
 
 from tsmec.cal import curves
@@ -12,6 +14,7 @@ def test_round_trip_is_byte_exact(car_mpt):
     assert cal.text().encode("latin-1") == car_mpt.read_bytes()
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_every_tagged_table_is_found():
     for name in ("car_3bar.mpt", "protect.tpl"):
         text = (FIX / name).read_text(encoding="latin-1")
@@ -40,6 +43,7 @@ def test_edit_changes_only_that_token(car_mpt):
     assert diff == [t.data[0].line]
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_curve_slopes_match_stored_data():
     cal = CalFile.load(FIX / "car_3bar.mpt")
     total = bad = 0

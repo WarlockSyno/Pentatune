@@ -36,6 +36,15 @@ time pytest -q -rs                   # passed / skipped summary, wall time on th
 With no private fixtures, every test that needs them skips, so a green run with many skips covered less
 (see `CONTRIBUTING.md`). Compare the skip count and the `-rs` reasons, not just the exit code.
 
+A test that needs a private fixture says so with `@pytest.mark.needs_fixtures("car_3bar.mpt")` (name the files;
+none named means all five) or, in a fixture or at module level, `conftest.skip_without_fixtures(...)`. Those are
+the only way a missing fixture becomes a skip: a `FileNotFoundError` that escapes a test is a failure, not a
+skip. New tests should use `tests/synth.py` (the `synth_mpt` fixture) instead, so CI runs them.
+
+With `CI=true` the run also fails when more tests skip than `CI_SKIP_BUDGET` in `tests/conftest.py` (the number
+skipped with no fixtures when the guard was added). Port the new skip to the synthetic tune, or raise the
+budget in the same change if the skip is deliberate; lower it when tests move off the fixtures.
+
 ### Golden set check
 
 The firmware refactor gates on five calibrations rebuilding their BINs byte for byte (playbook task P1-T1). The four archived calibrations are third-party files and are not in the repository, so the check reads them from `TSMEC_GOLDEN`, adds the car's own pair from `tests/fixtures`, and skips (exit 0) when the folder is unset or a file is missing:

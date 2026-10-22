@@ -67,6 +67,7 @@ def test_detect_refuses_bootloader_mode():
 
 
 @pytest.mark.parametrize("file_output", [True, False])
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_read_maps_rom_addresses(file_output):
     img = (FIX / "car_3bar.bin").read_bytes()
     dev, _ = _dev(FakeTool(img, file_output=file_output))
@@ -77,6 +78,7 @@ def test_read_maps_rom_addresses(file_output):
         dev.read(0x7FFF, 2)
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_live_write_marks_uncommitted_and_commit_saves():
     dev, tool = _dev()
     dev.detect()
@@ -86,6 +88,7 @@ def test_live_write_marks_uncommitted_and_commit_saves():
     assert tool.flash == bytes(tool.image) and not dev.uncommitted
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_no_banks():
     dev, _ = _dev()
     with pytest.raises(OneRomError, match="no banks"):

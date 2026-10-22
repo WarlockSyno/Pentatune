@@ -469,6 +469,7 @@ def model_bstt(cal, rpm, coolant, timer, speed, full, tps=0x50, minthr=0x33, bar
     return 0x5A if out is None else out      # the preset sentinel stays
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_boost_target_axis_ends(real_fw, cal):
     """The WSGCHG / WSGCLT / MXSBST lookups at their axis extremes."""
     for charge, coolant, speed in ((0, 0x9D, 0x0180), (0xFF, 0x9D, 0x0180),

@@ -14,8 +14,9 @@ rules are about safety and licensing, not style. The longer version for people a
    git-ignored. Do not attach firmware, tunes or BIN bytes (or excerpts of them) to a commit, a pull request,
    an issue, a comment or a CI artifact. If a report needs them, describe the file and where it came from.
 3. **Do not edit someone's real tune files** (`*.mpt`, `*.tpl`, `*.bin`). Work on a copy.
-4. **New tests use synthetic data**, not the private fixtures. A test that can only run against a fixture must
-   skip cleanly when the fixture is absent.
+4. **New tests use synthetic data**, not the private fixtures: build a tune with `tests/synth.py` (the `synth_mpt`
+   fixture). A test that can only run against a fixture is marked `@pytest.mark.needs_fixtures(...)` so it skips
+   with a reason when the fixture is absent. CI fails if the skip count grows past `CI_SKIP_BUDGET`.
 
 ## Setup
 

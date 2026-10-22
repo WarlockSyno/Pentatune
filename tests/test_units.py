@@ -34,6 +34,7 @@ def _axes(cal):
                 yield t, a
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_every_tune_unit_classified(cal):
     seen = set()
     for t, a in _axes(cal):
@@ -48,6 +49,7 @@ def test_every_tune_unit_classified(cal):
     assert seen <= UNCHANGED | set(EXPECTED)
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_temperatures_and_spark(cal):
     for t, a in _axes(cal):
         q = units.quantity(a.unit, (t, a))
@@ -69,6 +71,7 @@ def test_temperatures_and_spark(cal):
     assert units.quantity("Degrees") is None and units.quantity("degF") == "temperature"
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_pressure_nature(cal):
     by = cal.by_name
     assert units.quantity("psi", (by["MAPTBL"], by["MAPTBL"].xaxis)) == "pressure"
@@ -81,6 +84,7 @@ def test_pressure_nature(cal):
     assert lab == "kPa" and v == pytest.approx(-101.35, abs=0.01)
 
 
+@pytest.mark.needs_fixtures("T-SMEC_v19.asm")
 def test_log_channels():
     ch = {c.name: c for c in load_channels(FIX / "T-SMEC_v19.asm", 3.0)}
     q = {n: units.quantity(c.unit, c) for n, c in ch.items()}
@@ -116,6 +120,7 @@ def test_conversions():
     assert units.label("Volts", METRIC, "TPSV") == "Volts"
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_step_and_snap(cal):
     a = Axis("MAP", -14.7, 29.4, "psi")
     assert units.step(a) == pytest.approx(44.1 / 255)

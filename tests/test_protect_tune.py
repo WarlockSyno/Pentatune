@@ -59,6 +59,7 @@ def test_derived_tune_path_keeps_the_plain_name_when_free(tmp_path):
     assert binimage.derive_tune_path(tmpl, tmp_path / "new.bin").name == "new.mpt"
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_open_bin_with_shared_base_name_does_not_point_at_the_template(tmp_path):
     from conftest import FIX
     tmpl, img = tmp_path / "mycar.mpt", tmp_path / "mycar.bin"

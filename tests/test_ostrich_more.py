@@ -1,8 +1,9 @@
-from conftest import FIX
+from conftest import FIX, skip_without_fixtures
 from tsmec.cal import cursor
 from tsmec.cal.parser import CalFile
 from tsmec.ostrich import Ostrich, SimulatedOstrich, cal_layout
 
+skip_without_fixtures("car_3bar.bin")      # explicit module skip, before the read
 BIN = (FIX / "car_3bar.bin").read_bytes()
 
 

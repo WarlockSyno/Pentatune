@@ -1,3 +1,5 @@
+import pytest
+
 from conftest import FIX
 
 from tsmec.cal.convert import change_map_sensor, resize_injectors
@@ -8,6 +10,7 @@ TUNED = {"WSGRPM", "LOWBST", "STGBST", "WSGTIM", "WSGCLT", "WSGCHG", "MXSBST", "
          "MAPIDL", "MAPTBL", "WOTTBL"}
 
 
+@pytest.mark.needs_fixtures("protect.tpl")
 def test_two_to_three_bar_matches_mp_tuner():
     two = CalFile.load(FIX / "protect.tpl")
     three = CalFile.load(FIX / "car_3bar.mpt")
@@ -29,6 +32,7 @@ def test_two_to_three_bar_matches_mp_tuner():
     assert two.by_name["MPSHFT"].tags["mpyaxis"] == three.by_name["MPSHFT"].tags["mpyaxis"]
 
 
+@pytest.mark.needs_fixtures("protect.tpl")
 def test_map_change_is_one_undo_step():
     cal = CalFile.load(FIX / "protect.tpl")
     before = cal.text()

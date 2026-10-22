@@ -1,11 +1,12 @@
 import pytest
 
-from conftest import FIX
+from conftest import FIX, skip_without_fixtures
 from tsmec.build import checksum
 from tsmec.cal import ramp
 from tsmec.cal.parser import CalFile
 from tsmec.ostrich import LiveSync, Ostrich, OstrichError, SimulatedOstrich
 
+skip_without_fixtures("car_3bar.bin")      # explicit module skip, before the read
 BIN = (FIX / "car_3bar.bin").read_bytes()
 
 

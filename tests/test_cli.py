@@ -150,6 +150,7 @@ def test_channels_lists_every_tagged_channel_and_honours_bar(car_mpt, capsys):
     assert map2 != map3      # a 3-bar sensor changes MAP's scaling
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_bin_verifies_checksum_reset_and_signatures(capsys):
     rc, out, _ = _run(capsys, ["bin", FIX / "car_3bar.bin"])
     assert rc == 0

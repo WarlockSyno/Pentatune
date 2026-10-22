@@ -1,3 +1,5 @@
+import pytest
+
 from conftest import FIX
 
 from tsmec.logger.channels import load_channels, pick
@@ -29,6 +31,7 @@ def test_unreadable_addresses_are_refused():
         raise AssertionError(f"{a:#x} should be refused")
 
 
+@pytest.mark.needs_fixtures("protect_ram.asm")
 def test_channels_come_from_the_asm_tags():
     chans = {c.name: c for c in load_channels(ASM)}
     assert chans["RPM"].address == 0x5D and chans["RPM"].size == 2
@@ -36,6 +39,7 @@ def test_channels_come_from_the_asm_tags():
     assert "PkMAP" in chans  # protect-build peak recorder
 
 
+@pytest.mark.needs_fixtures("protect_ram.asm")
 def test_serial_source_scales_values():
     ram = bytearray(256)
     ram[0x5D], ram[0x5E] = 0x60, 0x00          # RPM word

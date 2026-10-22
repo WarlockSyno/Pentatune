@@ -14,6 +14,7 @@ def _dev():
     return dev, sim
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_bank_switch_and_write_work_while_tracing():
     dev, sim = _dev()
     dev.start_trace(0x8000, 0x9000)
@@ -61,6 +62,7 @@ def test_no_logger_guess_for_adapter_without_serial():
     assert s.roles["log"].port == ""
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_banks_dialog_copy_refuses_blank_source_and_running_bank(monkeypatch):
     from PySide6.QtWidgets import QApplication, QMessageBox
     QApplication.instance() or QApplication([])
@@ -89,6 +91,7 @@ def test_banks_dialog_copy_refuses_blank_source_and_running_bank(monkeypatch):
     assert sim.rw == 0                           # R/W bank put back
 
 
+@pytest.mark.needs_fixtures("car_3bar.bin")
 def test_write_bin_goes_to_the_working_bank(monkeypatch, tmp_path):
     from PySide6.QtWidgets import QApplication, QFileDialog
     QApplication.instance() or QApplication([])

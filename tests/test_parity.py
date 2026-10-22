@@ -12,6 +12,7 @@ def cal():
     return CalFile.load(FIX / "car_3bar.mpt")
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_lookup_hits_every_point(cal):
     for name in ("GOVNER", "HOTMAP", "WOTMAP", "MAPMUL", "RPMLMT"):
         t = cal.by_name[name]
@@ -19,6 +20,7 @@ def test_lookup_hits_every_point(cal):
             assert timing.lookup(t, x) == y, name
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_total_timing_grid(cal):
     g = timing.grid(cal, cal.by_name["FTTIME"])
     assert (len(g.map_psi), len(g.rpm)) == (0x2D, 0x11)
@@ -34,6 +36,7 @@ def test_total_timing_grid(cal):
     assert hi > gov
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_part_throttle_never_above_full(cal):
     pt, ft = timing.grid(cal, cal.by_name["PTTIME"]), timing.grid(cal, cal.by_name["FTTIME"])
     for r in range(len(pt.map_psi)):
@@ -41,6 +44,7 @@ def test_part_throttle_never_above_full(cal):
             assert pt.deg[r][c] <= ft.deg[r][c]
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_ramp_grid_read_edit_undo(cal):
     t = cal.by_name["PRIRMP"]
     assert ramp.is_ramp(t)
@@ -57,6 +61,7 @@ def test_ramp_grid_read_edit_undo(cal):
     assert cal.text() == before
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_model_code(cal):
     assert meta.model_code(cal) == (0x99, 0x01)
     assert meta.describe_model(cal) == "1989, 2.5 T1"
@@ -65,6 +70,7 @@ def test_model_code(cal):
     assert meta.describe_model(cal) == "1991, 2.5 Turbo"
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_revision_notes_edit_keeps_data_lines(cal):
     before = cal.text()
     notes = meta.revision_notes(cal)
@@ -80,6 +86,7 @@ def test_revision_notes_edit_keeps_data_lines(cal):
     assert cal.text() == before
 
 
+@pytest.mark.needs_fixtures("car_3bar.mpt")
 def test_group_descriptions(cal):
     g = meta.group_descriptions(cal)
     assert g["1_-_Fuel\\E_-_O2_Controller\\"].startswith("O2 Controller")
@@ -109,6 +116,7 @@ def test_bin_values_land_in_the_right_tables(car_mpt, tmp_path):
     assert cal.path.name == "edited.mpt"
 
 
+@pytest.mark.needs_fixtures("protect.tpl")
 def test_bin_with_wrong_template_is_refused():
     with pytest.raises(ValueError, match="layout"):
         binimage.load(FIX / "protect.tpl", FIX / "car_3bar.bin")

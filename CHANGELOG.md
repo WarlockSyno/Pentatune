@@ -8,6 +8,11 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Honest skips (#18, P3): `tests/conftest.py` no longer rewrites a `FileNotFoundError` that names a private fixture
+  into a skip, which could hide a real failure. Fixture-backed tests now declare it with
+  `@pytest.mark.needs_fixtures(...)` (or `skip_without_fixtures()` in a fixture or at module level). The 42
+  tests (and two whole modules) that depended on the rewrite are marked. With `CI=true` the run fails when more than `CI_SKIP_BUDGET`
+  (288, the no-fixtures skip count when added) tests skip; `TSMEC_SKIP_BUDGET` overrides it for one run.
 - Tests (#18, P2): `tests/synth.py` builds a small valid `.mpt` in code (invented numbers; only the `;mp` tag
   grammar of `cal/parser.py` is mirrored) and a `synth_mpt` fixture (CRLF and LF variants). The parser
   round-trip, edit/undo, curve slope and safety rule/fix tests in `tests/test_synth_cal.py` and

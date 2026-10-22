@@ -224,6 +224,7 @@ def _ram_only_programs(fw) -> tuple:
     return original, candidate
 
 
+@pytest.mark.needs_fixtures("T-SMEC_v19.asm", "car_3bar.mpt")
 def test_ram_only_change_is_reported_even_with_no_output_difference(fw):
     original, candidate = _ram_only_programs(fw)
     ram = {VISIBLE_RAM: 0, SCRATCH_RAM: 0}
@@ -263,6 +264,7 @@ def test_seed_reproduces_the_same_failure_on_rerun(fw, spark_branch):
 
 
 # ---------------------------------------------------------------- 5: tolerances
+@pytest.mark.needs_fixtures("T-SMEC_v19.asm", "car_3bar.mpt")
 def test_tolerating_a_difference_then_removing_it_flips_the_verdict(fw):
     original, candidate = _ram_only_programs(fw)
     ram = {VISIBLE_RAM: 0, SCRATCH_RAM: 0}
