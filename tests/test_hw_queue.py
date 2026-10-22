@@ -169,6 +169,7 @@ def test_bind_drops_queued_pushes_but_not_writes_and_replaces_an_older_bind():
     q.submit("p", push(1), 1, bind_gen=1)
     q.submit("w", C.WriteRom(b"1", 0), 1)
     q.submit("b1", C.Bind(0), 1, bind_gen=1)
+    assert rec.reasons() == {"p": Q.SUPERSEDED}                         # same generation: the Bind itself drops it
     q.submit("b2", C.Bind(0), 1, bind_gen=2)
     q.submit("b3", C.Bind(0), 1, bind_gen=2)
     assert rec.reasons() == {"p": Q.SUPERSEDED, "b1": Q.SUPERSEDED}     # an older tune's bind is not answered
@@ -257,6 +258,15 @@ def test_an_entry_that_went_stale_while_queued_is_dropped_by_take_not_run():
     q.submit("w", C.WriteRom(b"1", 0), 1)
     q.session = 2                                       # the session moved on without going through set_session
     assert q.take(0) is None and rec.calls == [("w", Q.SUPERSEDED)]
+
+
+def test_a_push_that_went_stale_by_bind_generation_while_queued_is_dropped_by_take_not_run():
+    q, rec = make()
+    q.submit("p", push(1), 1, bind_gen=1)
+    q.submit("w", C.WriteRom(b"1", 0), 1)
+    q.bind_gen = 2                                      # the generation moved on without going through submit
+    e = q.take(0)
+    assert rec.calls == [("p", Q.SUPERSEDED)] and e.tickets == ["w"]
 
 
 # ----- the cap -----
