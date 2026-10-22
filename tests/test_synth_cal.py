@@ -42,7 +42,7 @@ def test_known_values_and_kinds(synth_mpt):
     kinds = {t.cname: t.kind for t in cal.tables}
     assert kinds["MPSHFT"] == kinds["LOWBST"] == Kind.SCALAR
     assert kinds["WSGRPM"] == Kind.CURVE and kinds["MAPTBL"] == Kind.WCURVE
-    assert kinds["OPTN1"] == Kind.BITFIELD and kinds["SPKFRC"] == Kind.CHOICE and kinds["MAPIDL"] == Kind.ARRAY
+    assert kinds["OPTN1"] == Kind.BITFIELD and kinds["SPKFRC"] == Kind.CHOICE and kinds["MAPGRD"] == Kind.ARRAY and kinds["MDLCDE"] == Kind.WORD
     assert cal.by_name["SPKFRC"].choice_options() == [("Off", 0), ("On", 1), ("Auto", 2)]
 
 

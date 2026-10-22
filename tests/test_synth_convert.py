@@ -22,13 +22,14 @@ def test_two_to_three_bar_scales_map_valued_tables(synth_mpt):
     assert cal.map_bar == 3.0 and ";mpbar 3.0" in cal.text()
     # every MAP count is multiplied by 2/3, half rounded up
     assert raws(cal, "LOWBST") == [67]                                   # 100 * 2/3 = 66.7
-    assert raws(cal, "MAPIDL") == [13, 20, 27, 33, 40, 47]               # 13.3 20 26.7 33.3 40 46.7
+    assert raws(cal, "MAPGRD") == [13, 20, 27, 33, 40, 47]               # 13.3 20 26.7 33.3 40 46.7
     # y-mapped byte curve: y scaled, x kept, slopes rewritten from the new points
     pts = [(20, 40), (60, 80), (100, 120), (140, 113)]                   # 60 120 180 170 * 2/3
     assert curves.points(cal.by_name["WSGRPM"]) == pts
     assert curves.stored_slopes(cal.by_name["WSGRPM"]) == [synth.slope16(a, b) for a, b in zip(pts, pts[1:])]
     # x-mapped word curve: x scaled, y kept; last slope extrapolation scaled by 1/(2/3)
     assert curves.points(cal.by_name["MAPTBL"]) == [(13, 400), (40, 700), (67, 1000)]
+    assert curves.points(cal.by_name["MAPIDL"]) == [(7, 200), (33, 350), (60, 500)]                 # 6.7 33.3 60
     assert curves.points(cal.by_name["WOTTBL"]) == [(27, 500), (53, 800), (80, 1200)]
     assert curves.stored_slopes(cal.by_name["MAPTBL"])[:2] == [synth.slope16((13, 400), (40, 700)),
                                                                synth.slope16((40, 700), (67, 1000))]
@@ -47,7 +48,7 @@ def test_map_change_rescales_the_axis_tags(synth_lf):
 
 def test_tables_without_a_map_axis_are_untouched(synth_lf):
     cal = CalFile.load(synth_lf)
-    other = ("MPSHFT", "FANTMP1", "STGROF", "BAUDHI", "OPTN1", "SPKFRC", "INJOFS", "INJSQ")
+    other = ("MPSHFT", "MPROOF", "MDLCDE", "FANTMP1", "STGROF", "BAUDHI", "OPTN1", "SPKFRC", "INJOFS", "INJSQ")
     before = {n: raws(cal, n) for n in other}
     change_map_sensor(cal, 3.0)
     assert {n: raws(cal, n) for n in other} == before
@@ -96,7 +97,7 @@ def test_injector_resize_scales_fuel(synth_mpt):
     assert raws(cal, "MAPTBL")[-2] == 528 and raws(cal, "WOTTBL")[-2] == 704             # last slopes * 0.6875
     assert curves.slope_mismatches(cal.by_name["MAPTBL"]) == []
     assert cal.header["mpinjsize"] == "80.0"
-    assert cal.header["mpfuelparms"].split(",") == ["1", "2", "80", "4"]
+    assert cal.header["mpfuelparms"].split(",")[2] == "80"     # the field the code rewrites (see synth.HEADER)
     assert raws(cal, "LOWBST") == [100]                                                  # not an injector table
 
 

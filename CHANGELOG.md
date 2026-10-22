@@ -13,7 +13,9 @@ work landed on `main`.
   round-trip, edit/undo, curve slope and safety rule/fix tests in `tests/test_synth_cal.py` and
   `tests/test_synth_rules.py` run without the private fixtures, so CI now covers them. The fixture-backed
   versions stay as the extra check. The MAP sensor and injector conversions are covered the same way in
-  `tests/test_synth_convert.py`. Further areas move over in later entries.
+  `tests/test_synth_convert.py`, and the calibration subcommands of the CLI (`check`, `show`, `set`, `info`,
+  `diff`, `history`, `mapsensor`, `injectors`, `fuel`, `tuningmode`) in `tests/test_synth_cli.py`. Further areas
+  move over in later entries.
 - Contributor files (#22): `CONTRIBUTING.md` (setup, the three commands, what a green run with skips
   does and does not mean, the no-private-fixtures rule), a pull request checklist, one issue template
   that starts at `needs-triage`, and an advisory `.editorconfig`. Docs only.

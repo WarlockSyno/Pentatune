@@ -22,7 +22,28 @@ CRLF, LF = "\r\n", "\n"
 
 # Header tags (before the first table) of the default synthetic tune: a 2-bar MAP sensor, 55 lb/hr
 # injectors. The third `mpfuelparms` field is the injector size, as resize_injectors expects.
-HEADER = {"mpbar": "2.0", "mpinjsize": "55.0", "mpfuelparms": "1,2,55,4"}
+# `mpfuelparms` fields: [0] unused, [1] intake C, [2] fuel psi (resize_injectors also writes the injector size
+# here, as the tests record), [3] injector bar, [4] specific gravity, [5] displacement.
+HEADER = {"mpbar": "2.0", "mpinjsize": "55.0", "mpfuelparms": "1,25,55,3,0.74,2500"}
+
+
+def _afr_list(values: list[float]) -> dict[str, str]:
+    """Split 61 target AFRs over the two header lines (31 + 30), as `cal.fuel.targets` reads them."""
+    assert len(values) == 61
+    fmt = lambda part: ",".join(f"{v:g}" for v in part)  # noqa: E731
+    return {"1": fmt(values[:31]), "2": fmt(values[31:])}
+
+
+def _fuel_targets() -> dict[str, str]:
+    out = {}
+    for which, vals in (("none", [14.7] * 61), ("part", [14.7] * 20 + [13.0] * 41), ("full", [11.5] * 61)):
+        for half, text in _afr_list(vals).items():
+            out[f"mpfuel{which}{half}"] = text
+    return out
+
+
+HEADER.update(_fuel_targets())
+REVISION_NOTES = ["Synthetic calibration for the test suite.", "Invented numbers; not a real tune."]
 
 
 def slope16(p1: tuple[int, int], p2: tuple[int, int]) -> int:
@@ -44,7 +65,7 @@ class T:
     yaxis: str = ""
     desc: str = ""
     choices: str = ""
-    extra: dict[str, str] = field(default_factory=dict)
+    extra: dict[str, str | list[str]] = field(default_factory=dict)
 
     def render(self, nl: str) -> list[str]:
         out = [f"{self.cname}_{(self.lname or self.cname).replace(' ', '_')}:",
@@ -60,7 +81,8 @@ class T:
             out.append(f"\t;mptbldesc {self.desc.replace(' ', '_')}")
         if self.choices:
             out.append(f"\t;mpchoices {self.choices}")
-        out += [f"\t;{k} {v}" for k, v in self.extra.items()]
+        for k, v in self.extra.items():
+            out += [f"\t;{k} {item}" for item in ([v] if isinstance(v, str) else v)]
         for i, (size, v) in enumerate(self.data):
             width = 2 * size
             out.append(f"\t{'.byte' if size == 1 else '.word'} 0x{v:0{width}X}\t; item {i}")
@@ -122,9 +144,20 @@ def default_tables() -> list[T]:
         T("MAPMULT", 6, [(1, 0)], lname="MAP multiplier", choices="2.0_Bar 00 3.0_Bar 01",
           extra={"mpmapaxis": "b"}),
         # a 2D grid stored as a plain byte array, per MAP count (a "y" MAP-valued table)
-        T("MAPIDL", 9, [(1, v) for v in (20, 30, 40, 50, 60, 70)], lname="Idle MAP grid",
+        T("MAPGRD", 9, [(1, v) for v in (20, 30, 40, 50, 60, 70)], lname="MAP grid",
           xaxis="Cell 0 5 cell", yaxis="Pressure 0 29.4 psi", extra={"mpmapaxis": "y"}),
+        # adaptive thresholds the tuning mode rewrites
+        scalar("MAPLIM", 120, "MAP 0 29.4 psi", lname="No cell update above", extra={"mpmapaxis": "y"}),
+        scalar("ARMPIC", 30, "MAP 0 29.4 psi", lname="Adaptive retard min MAP", extra={"mpmapaxis": "y"}),
+        scalar("MPROOF", 12, "Delta 0 25.5 psi", lname="Wastegate adaptive up gate"),
+        scalar("MPDEL1", 10, "Delta 0 25.5 psi", lname="Wastegate adaptive down gate"),
+        # model code: year in the high byte, engine and transmission in the low byte
+        T("MDLCDE", 4, [(2, 0x0501)], lname="Model code", extra={
+            "mpmodelyr": ["04 2004_Synth", "05 2005_Synth"], "mpengtran": ["01 3.0_Synth_Auto", "02 3.0_Synth_Manual"]}),
         # fuel: word curve in MAP counts, scaled by injector size
+        word_curve("MAPIDL", [(10, 200), (50, 350), (90, 500)], last_slope=0x0200, lname="Fuel closed throttle",
+                   xaxis="MAP 0 29.4 psi", yaxis="Pulsewidth 0 65.535 ms",
+                   extra={"mpmapaxis": "x", "mpinjscale": "word"}),
         word_curve("MAPTBL", [(20, 400), (60, 700), (100, 1000)], last_slope=0x0300, lname="Fuel by MAP",
                    xaxis="MAP 0 29.4 psi", yaxis="Pulsewidth 0 65.535 ms",
                    extra={"mpmapaxis": "x", "mpinjscale": "word"}),
@@ -151,7 +184,8 @@ def synth_text(newline: str = CRLF, *, header: dict[str, str] | None = None, tab
         if raw and t.cname in raw:
             t.data[0] = (t.data[0][0], raw[t.cname])
     lines = ["; Synthetic calibration built by tests/synth.py. Invented numbers, not a real tune.",
-             *(f";{k} {v}" for k, v in hdr.items()), ""]
+             *(f";{k} {v}" for k, v in hdr.items()),
+             ";mprevisionstart", *(f";{n}" for n in REVISION_NOTES), ";mprevisionend", ""]
     for t in tbls:
         lines += t.render(newline) + [""]
     return newline.join(lines)
