@@ -5,7 +5,7 @@ Everything for people building, testing or changing Pentatune. If you only want 
 ## Project status
 
 - **Tests:** counts change with every commit, so none is written down here; see "Measuring the suite" below. Line coverage is held by a coverage ratchet (`scripts/check_coverage.py`, floors in `scripts/coverage_baseline.json`) that fails the build on a real drop.
-- **CI:** GitHub Actions runs the suite and a PyInstaller build on Ubuntu and Windows for every push and pull request (`.github/workflows/ci.yml`).
+- **CI:** GitHub Actions runs the suite and a PyInstaller build on Ubuntu and Windows for every push and pull request (`.github/workflows/ci.yml`). A newer push to the same branch or pull request cancels the older run; only main uploads the build artifact (3 days).
 - **Hardware:** nothing in this repo has run on the actual ECU yet. The calibration editor, build pipeline and checksum are proven against the car's own tune and BIN; everything serial or flash (hi-speed logger, Ostrich, One ROM, DRB, wideband) is tested only against simulators. See `AGENTS.md` for the rule this protects.
 - **Branches:** `main` is the pre-NGC3 T-SMEC baseline (the README describes it). NGC3 ECU work lives only on `dev-pentatune` and `ngc3-round2-merge` and is not merged here. See "Branches" in `AGENTS.md`.
 

@@ -80,6 +80,12 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Changed
+- CI speed, cost and safety (#18, P7): `ci.yml` and `release.yml` use the current action majors (checkout 7,
+  setup-python 7, upload-artifact 7, download-artifact 8, cache 6; the old ones ran on the deprecated Node 20),
+  cache pip through `setup-python`, and the Flatpak job caches `~/.local/share/flatpak` (the Flathub builder and
+  KDE 6.10 runtime and SDK). `ci.yml` has `permissions: contents: read`, a concurrency group that cancels a
+  superseded run on branches and pull requests (never on main), and uploads the ~245 MB `dist/pentatune` artifact
+  only from main, with `retention-days: 3`. Not run on a runner yet; see the pull request for the first-run result.
 - Pinned, bounded dependencies (#18, P6): runtime dependencies and extras now have upper bounds (`PySide6>=6.6,<7`,
   `pyserial<4`, `PyYAML<7`, `pytest<10`, `coverage<8`); PyInstaller moved from the `dev` extra to a new `build`
   extra. `packaging/requirements-release.txt` pins every package for release builds (generated with

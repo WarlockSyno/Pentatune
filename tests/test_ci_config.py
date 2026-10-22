@@ -6,6 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,3 +118,59 @@ def test_inno_setup_is_pinned_in_the_choco_call():
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     calls = re.findall(r"choco (?:install|upgrade)[^\n]*", text)
     assert calls and all(re.search(r"--version[= ]\d+\.\d+(\.\d+)?", c) for c in calls), calls
+
+# ---------- P7: current actions, caches, concurrency, permissions, short-lived artifacts ----------
+# Minimum majors (Node 24 builds; the Node 20 ones are deprecated). Dependabot raises them; this only stops a
+# revert to an old major.
+ACTION_MIN_MAJOR = {"checkout": 7, "setup-python": 7, "upload-artifact": 7, "download-artifact": 8, "cache": 6}
+
+
+def all_steps(wf: dict):
+    for name, job in wf["jobs"].items():
+        for step in job.get("steps", []):
+            yield name, step
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
+def test_actions_are_current_majors(name):
+    seen = set()
+    for _job, step in all_steps(workflow(name)):
+        m = re.fullmatch(r"actions/([\w-]+)@v(\d+)", str(step.get("uses", "")))
+        if m:
+            seen.add(m.group(1))
+            assert int(m.group(2)) >= ACTION_MIN_MAJOR[m.group(1)], step["uses"]
+    assert {"checkout", "setup-python"} <= seen
+
+
+def test_ci_is_read_only_and_cancels_superseded_runs():
+    wf = workflow("ci.yml")
+    assert wf["permissions"] == {"contents": "read"}
+    c = wf["concurrency"]
+    assert "github.ref" in c["group"] and "github.workflow" in c["group"]
+    assert "refs/heads/main" in str(c["cancel-in-progress"])         # main always finishes; others are superseded
+
+
+def test_ci_uploads_the_build_only_from_main_and_keeps_it_three_days():
+    ups = [s for _j, s in all_steps(workflow("ci.yml")) if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert len(ups) == 1
+    assert ups[0]["if"] == "github.ref == 'refs/heads/main'"
+    assert ups[0]["with"]["retention-days"] == 3
+
+
+@pytest.mark.parametrize("name,jobs", [("ci.yml", ["test-and-package"]),
+                                       ("release.yml", ["check", "windows", "appimage", "flatpak"])])
+def test_jobs_that_install_packages_cache_pip(name, jobs):
+    wf = workflow(name)
+    for job in jobs:
+        sp = [s for s in wf["jobs"][job]["steps"] if str(s.get("uses", "")).startswith("actions/setup-python@")]
+        assert len(sp) == 1 and sp[0]["with"]["cache"] == "pip", job
+        assert sp[0]["with"]["cache-dependency-path"], job
+
+
+def test_flatpak_job_caches_the_user_flatpak_directory_before_installing_runtimes():
+    steps = workflow("release.yml")["jobs"]["flatpak"]["steps"]
+    cache = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache@")]
+    install = [i for i, s in enumerate(steps) if "flatpak install" in str(s.get("run", ""))]
+    assert len(cache) == 1 and install and cache[0] < install[0]
+    assert steps[cache[0]]["with"]["path"] == "~/.local/share/flatpak"
+    assert "kde6.10" in steps[cache[0]]["with"]["key"]

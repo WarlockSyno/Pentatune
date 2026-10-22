@@ -27,8 +27,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - id: v
@@ -46,10 +46,12 @@ jobs:
     # The same gates CI runs. A tag push does not wait for the ci workflow, so run them here.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Qt runtime libraries
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       - run: pip install -e ".[dev]"
@@ -63,10 +65,12 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-release.txt
       # the exact versions the release is built from (see docs/development.md, "Pinned release builds")
       - run: pip install -r packaging/requirements-release.txt
       - run: pip install --no-deps -e .
@@ -117,7 +121,7 @@ jobs:
           Stop-Process -Id $p.Id -Force
           $un = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
           Start-Process -FilePath $un.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: release/*
@@ -129,10 +133,12 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-release.txt
       - name: Qt runtime libraries
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       # the exact versions the release is built from (see docs/development.md, "Pinned release builds")
@@ -142,7 +148,7 @@ jobs:
       - run: bash packaging/linux/build-appimage.sh dist/pentatune "$VERSION" release
       - name: Smoke test
         run: bash packaging/linux/smoke-test.sh appimage "release/Pentatune-${VERSION}-x86_64.AppImage"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: appimage
           path: release/*
@@ -154,12 +160,21 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-release.txt
       - name: Qt runtime libraries
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Cache Flatpak runtimes
+        # The Flathub builder and the KDE runtime and SDK are about 2 GB to download. The key names what is in
+        # the directory; change its version suffix to take newer runtimes (they are branches, not pinned versions).
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-${{ runner.os }}-builder-kde6.10-v1
       - name: Flatpak tooling
         # Not apt's flatpak-builder: 1.2 on Ubuntu 22.04 runs appstream-compose inside the SDK, which
         # the KDE 6.10 SDK no longer ships. The Flathub builder is current; build-flatpak.sh falls
@@ -176,7 +191,7 @@ jobs:
       - run: dbus-run-session -- bash packaging/linux/build-flatpak.sh dist/pentatune "$VERSION" release
       - name: Smoke test
         run: dbus-run-session -- bash packaging/linux/smoke-test.sh flatpak "release/Pentatune-${VERSION}-x86_64.flatpak"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: flatpak
           path: release/*
@@ -192,8 +207,8 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: assets
           merge-multiple: true
