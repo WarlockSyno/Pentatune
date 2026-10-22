@@ -76,7 +76,7 @@ def _scenario(name: str) -> None:
 def run(name: str, timeout: float = 120.0) -> subprocess.CompletedProcess:
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     return subprocess.run([sys.executable, os.path.abspath(__file__), name], env=env, capture_output=True,
-                          text=True, timeout=timeout)
+                          text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 if __name__ == "__main__":
