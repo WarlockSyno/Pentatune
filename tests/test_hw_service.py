@@ -271,11 +271,16 @@ def test_for_device_wraps_an_open_device():
     assert svc.device is dev and svc.run_blocking(C.GetBanks()) == C.BankState(0, 0)
 
 
-# ----- slice 1 is inline: no threads in the package -----
-def test_the_hw_package_starts_no_threads():
+# ----- slice 1 is inline: no threads in the service, and nothing starts one by default -----
+_SLICE2_FILES = {"queue.py", "worker.py", "threaded.py"}      # the threaded machinery (S7 slice 2), not wired in
+
+
+def test_the_inline_hw_modules_start_no_threads():
     import tsmec.hw
     from pathlib import Path
     for f in Path(tsmec.hw.__file__).parent.glob("*.py"):
+        if f.name in _SLICE2_FILES:
+            continue
         text = f.read_text(encoding="utf-8")
         assert "threading" not in text and "QThread" not in text and "QTimer" not in text, f.name
     before = threading.active_count()
