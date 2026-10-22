@@ -308,6 +308,15 @@ def test_clear_drops_one_session_with_the_reason_and_counts_tickets():
     assert rec.reasons() == {"a": Q.CANCELLED, "b": Q.CANCELLED, "c": Q.CANCELLED} and len(q) == 1
 
 
+def test_remove_takes_entries_out_without_reporting_them():
+    q, rec = make()
+    q.submit("a", C.WriteRom(b"1", 0), 1)
+    q.submit("b", push(1), 1)
+    q.submit("conn", C.Connect(), 2)
+    gone = q.remove(session=1)
+    assert [e.tickets for e in gone] == [["a"], ["b"]] and rec.calls == [] and len(q) == 1
+
+
 def test_close_cancels_everything_refuses_new_work_and_wakes_take():
     q, rec = make()
     q.submit("w", C.WriteRom(b"1", 0), 1)

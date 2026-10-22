@@ -193,16 +193,19 @@ class HardwareWorker(QThread):
             elif ok and isinstance(cmd, C.Disconnect):
                 self.session_id = None
             ends = aborted or (not ok and failure.fatal)
-            lost = None
+            lost, cancelled = None, []
             if ends:
                 had_session = self.session_id is not None
-                lost = self._close_device()     # close before anyone is told
-                self.session_id = None
+                lost = self._close_device()     # close, and empty the queue, before anyone is told: a handler
+                self.session_id = None          # that reacts to the failure must not race the clearing
+                cancelled = self.queue.remove(session=sid)
             for t in entry.tickets:
                 if _settle(t, result, failure):
                     (self.result if ok else self.failed).emit(t)
+            for e in cancelled:
+                for t in e.tickets:
+                    self._dropped(t, Q.CANCELLED)
             if ends:
-                self.queue.clear(session=sid)
                 if had_session:
                     gone = failure or HwFailure("The operation was abandoned.", "OperationCancelled", fatal=True)
                     self.link_lost.emit(sid, gone, lost)

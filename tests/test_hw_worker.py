@@ -9,6 +9,7 @@ import threading
 import pytest
 
 pytest.importorskip("PySide6")
+from PySide6.QtCore import Qt  # noqa: E402
 
 from hwfakes import FakePort, FakeRunner  # noqa: E402
 from hwqt import Collector, run_zero_timers  # noqa: E402
@@ -192,6 +193,9 @@ def test_a_failed_push_is_never_healed_by_later_work(rig, cal, monkeypatch):
                     continue
                 if t.data[i].size == 1 and t.data[i].value < 0xF0:
                     cal.set_raw(t, i, t.data[i].value + 5)
+    queue_len_when_reported = {}
+    rig.worker.failed.connect(lambda t: queue_len_when_reported.setdefault(t.id, len(rig.worker.queue)),
+                              Qt.ConnectionType.DirectConnection)     # runs on the worker thread, at emit time
     port.hold()
     gate = rig.submit(C.GetBanks(rw=False))
     assert port.reached.wait(WAIT)
@@ -211,6 +215,7 @@ def test_a_failed_push_is_never_healed_by_later_work(rig, cal, monkeypatch):
     rig.col.wait_until(lambda ev: ev[-1] == ("idle",))
     assert len(port.frames) == writes_at_failure                # nothing ran after the failure
     assert [t.id for t in rig.col.resolved()][-3:] == [bad.id, later_read.id, later_push.id]
+    assert queue_len_when_reported[bad.id] == 0         # emptied before the failure was announced
 
 
 def test_an_argument_error_fails_that_command_only_and_the_session_goes_on(rig):
@@ -432,7 +437,15 @@ def test_shutdown_lets_the_op_in_flight_finish_cancels_the_rest_and_closes_the_d
     assert port.reached.wait(WAIT)
     queued = rig.submit(C.WriteRom(rig.image, 0))
     writes_before = len(port.frames)
-    threading.Thread(target=port.release, daemon=True).start()      # lets the read end, whenever shutdown looks
+    closed = threading.Event()
+    real_close = rig.worker.queue.close
+
+    def close_then_signal():
+        real_close()
+        closed.set()
+    rig.worker.queue.close = close_then_signal
+    # the read may only end after shutdown has closed the queue, or the queued write could start first
+    threading.Thread(target=lambda: (closed.wait(WAIT), port.release()), daemon=True).start()
     assert rig.worker.shutdown(30_000) is True
     assert not rig.worker.isRunning() and port.closed and W._ORPHANS == []
     assert running.failure is None and queued.failure.kind == "Cancelled"

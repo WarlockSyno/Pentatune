@@ -289,6 +289,15 @@ class CommandQueue:
         self._report(drops)
         return sum(len(e.tickets) for e, _ in drops)
 
+    def remove(self, session: int | None = None) -> list[Entry]:
+        """Take every queued entry (of one session, or all) out WITHOUT reporting it; the caller reports the
+        tickets (`on_dropped` is not called). For a failure path that must empty the queue before it tells anyone."""
+        drops: list[tuple[Entry, str]] = []
+        with self._cv:
+            for lst in self._lists.values():
+                self._drop(lst, lambda e: session is None or e.session == session, CANCELLED, drops)
+        return [e for e, _ in drops]
+
     def close(self) -> None:
         """Refuse new submits, drop everything queued (`cancelled`) and wake a blocked `take` (it returns None)."""
         drops: list[tuple[Entry, str]] = []
