@@ -15,6 +15,7 @@ Hand-computed expectations in the tests are written from these values, not from 
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def slope16(p1: tuple[int, int], p2: tuple[int, int]) -> int:
     """16-bit slope between two curve points, (dy * 256 / dx) rounded, written out independently of
     tsmec.cal.curves so a test that compares the two is not circular."""
     dx = p2[0] - p1[0]
-    return (round((p2[1] - p1[1]) * 256 / dx) if dx else 0) & 0xFFFF
+    return (math.floor((p2[1] - p1[1]) * 256 / dx + 0.5) if dx else 0) & 0xFFFF
 
 
 @dataclass

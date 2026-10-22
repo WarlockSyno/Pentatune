@@ -24,7 +24,7 @@ Python 3.12 or newer (the version CI tests; see `requires-python` in `pyproject.
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"      # add ,build to also install PyInstaller for local packaging
 ```
 
 On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1`. Set `QT_QPA_PLATFORM=offscreen` to run the
