@@ -1,4 +1,4 @@
-"""Command line: `tsmec <command>`. Everything the app does is reachable here."""
+"""Command line: `pentatune <command>`. Everything the app does is reachable here."""
 from __future__ import annotations
 
 import argparse
@@ -58,7 +58,7 @@ def _rbcp(a) -> int:
     from .logger.channels import DEFAULT_NAMES, load_channels, pick
     if a.action == "patch":
         if len(a.args) != 2:
-            print("usage: tsmec rbcp patch ASM OUT.asm", file=sys.stderr)
+            print("usage: pentatune rbcp patch ASM OUT.asm", file=sys.stderr)
             return 2
         src, out = Path(a.args[0]), Path(a.args[1])
         names = [n.strip() for n in a.channels.split(",") if n.strip()] or DEFAULT_NAMES
@@ -75,10 +75,10 @@ def _rbcp(a) -> int:
         lay.write_text(layout.to_json())
         print(f"wrote {out} and {lay}: {len(chans)} channels, {layout.frame_len}-byte frame every "
               f"{layout.every} loop(s)" + (f"; skipped (not in internal RAM): {', '.join(far)}" if far else ""))
-        print("Build it with `tsmec build`. Untested on a car: bench test with the One ROM first.")
+        print("Build it with `pentatune build`. Untested on a car: bench test with the One ROM first.")
         return 0
     if len(a.args) not in (2, 3):
-        print("usage: tsmec rbcp log LAYOUT.json OUT.csv [PORT]", file=sys.stderr)
+        print("usage: pentatune rbcp log LAYOUT.json OUT.csv [PORT]", file=sys.stderr)
         return 2
     import time
     from .logger.logfile import LogWriter
@@ -106,7 +106,7 @@ def _rbcp(a) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="tsmec", description="T-SMEC tuning suite")
+    p = argparse.ArgumentParser(prog="pentatune", description="T-SMEC tuning suite")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("check", help="run safety rules on a calibration")

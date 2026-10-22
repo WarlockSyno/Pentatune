@@ -49,6 +49,8 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Changed
+- The command line now calls itself `pentatune` (argparse `prog`, usage lines, docs/features.md examples). `tsmec`
+  still works as a second entry point; the Python package, file-format ids and `TSMEC_*` variables keep their names. (#23)
 - Settings now live under `Pentatune`/`Pentatune` (Windows registry `HKCU\Software\Pentatune\Pentatune`,
   Linux `~/.config/Pentatune/Pentatune.conf`) instead of `tsmec`/`suite`. Settings move on first run of the
   new version: if the new store is empty, the old keys are copied once. The old store is never modified or

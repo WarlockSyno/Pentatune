@@ -16,7 +16,7 @@ This module has three parts:
   wait, it sends one frame of RAM values. With an Ostrich or a plain EPROM the back-channel byte
   never reads 0xBB, so the loop hook does nothing.
 * `FrameParser`: finds frames in the serial stream, which also carries One ROM's own log text.
-* `RbcpSource`: a log source like `SerialSource`, for the app and `tsmec rbcp log`.
+* `RbcpSource`: a log source like `SerialSource`, for the app and `pentatune rbcp log`.
 
 Frame: A5 5A, sequence (Counter_MainLoop), layout id, the channel bytes (words high byte first),
 then a checksum byte that makes the whole frame sum to 0.

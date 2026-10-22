@@ -4,7 +4,7 @@ Stored per tune in `<tune>.locks.json` as {table: [cell index, ...]}, with the
 cell indexes `tabletools` uses (a curve's point number, an array's byte).
 Auto tune, the table tools, cell maths, dragging and computed-view edits all
 go through `curves._set_point_y` or `tabletools._write`, which skip locked
-cells. Copying tables from another tune and `tsmec set` skip a locked table.
+cells. Copying tables from another tune and `pentatune set` skip a locked table.
 Undo and redo still restore a locked cell: they replay raw history, and so do
 Revert to saved / known good. A MAP-sensor conversion (cal/convert.py) and taking
 the Ostrich's values move locked cells too: they keep the tune the same physically
