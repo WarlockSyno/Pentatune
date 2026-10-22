@@ -49,6 +49,10 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Fixed
+- ASxxxx build (#29): `aslink` exits 2 on a run that only printed `?ASlink-Warning-` lines (measured, V5.50)
+  while still writing the S19; that no longer fails the build. Failure is judged by `?AS...-Error` lines,
+  and a nonzero exit only counts with no warning to explain it. An undeletable stale output is a clear
+  BuildError, and stale `smec.map`, `smec.sym` and `link.log` are cleared too.
 - Review leftovers (#31): a live push that fails before any chunk is ACKed no longer says "stopped partway",
   and an ACKed chunk that fails its read-back now does; `atomic_write` fsyncs the folder and sweeps stale
   temp files; typed and pasted numbers reject underscores (`1_0`); a history index with non-dict entries is
