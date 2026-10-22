@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#38): `tests/test_ci_skip_guard.py` now runs the repo conftest over a test that reads a missing private fixture (pytester) and asserts it is reported failed, not skipped; it replaces a test that only checked old helper names were gone. Fails against a conftest that turns `FileNotFoundError` into a skip.
 - Packaging (#38): `packaging/tsmec.spec` writes `THIRD_PARTY_LICENSES.txt` into a `licenses` folder beside PyInstaller's work folder instead of the repo's `build/`; with the default workpath that is still `build/licenses`, so the installer and the AppImage/Flatpak scripts are unchanged, and a `--workpath` build no longer leaves an untracked `build/` in the repo.
 - CI (#38): `ci.yml` runs on `push` to main and on `pull_request` only, so a pull request branch is no longer built and tested twice. A branch pushed without a pull request is not tested by CI. Not run on GitHub here (checked with actionlint and the YAML tests).
 - Windows CLI (#38): `packaging/launch.py` runs the CLI for any exe name that starts with `pentatune-cli`, so a renamed download such as `pentatune-cli (1).exe` no longer opens the GUI. `pentatune.exe` is unchanged. Not run on Windows.

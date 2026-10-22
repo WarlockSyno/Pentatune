@@ -3,10 +3,14 @@ fixture-dependent test cannot quietly become a skip, and skips cannot grow unnot
 
 Also checks that a missing private fixture is only ever a *declared* skip: a FileNotFoundError that
 escapes a test is a failure (it used to be rewritten into a skip)."""
+from pathlib import Path
+
 import pytest
 
 import conftest
 from conftest import CI_SKIP_BUDGET, skip_budget_verdict
+
+pytest_plugins = ["pytester"]
 
 
 def test_the_budget_is_a_positive_number():
@@ -57,11 +61,20 @@ def test_session_finish_turns_a_green_run_red_over_budget(monkeypatch):
     assert s.exitstatus == pytest.ExitCode.TESTS_FAILED
 
 
-def test_a_missing_fixture_error_is_not_turned_into_a_skip(tmp_path):
-    """The old behaviour: any FileNotFoundError naming a private fixture became a skip."""
-    with pytest.raises(FileNotFoundError):
-        (tmp_path / "car_3bar.mpt").read_bytes()
-    assert not hasattr(conftest, "_skip_if_missing") and not hasattr(conftest, "_missing_fixture")
+def test_a_missing_fixture_error_is_not_turned_into_a_skip(pytester, tmp_path):
+    """The old behaviour: any FileNotFoundError naming a private fixture became a skip. Runs this repo's own
+    conftest over a test that reads a missing private fixture and expects it to be reported as failed."""
+    pytester.makeconftest(Path(conftest.__file__).read_text(encoding="utf-8"))
+    pytester.makepyfile(f"""
+        from pathlib import Path
+
+        def test_reads_a_fixture_that_is_not_there():
+            Path({str(tmp_path / "car_3bar.mpt")!r}).read_bytes()
+    """)
+    # --basetemp keeps the repo conftest from re-pointing tempfile.tempdir inside this process
+    result = pytester.runpytest("--basetemp", str(tmp_path / "inner"), "-p", "no:cacheprovider")
+    result.assert_outcomes(failed=1, skipped=0)
+    result.stdout.fnmatch_lines(["*FileNotFoundError*car_3bar.mpt*"])
 
 
 def test_skip_without_fixtures_names_what_is_missing(monkeypatch, tmp_path):
