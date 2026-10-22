@@ -48,6 +48,12 @@ work landed on `main`.
 - Tests for the CLI, dialogs, log sources, and the `ui15` module (closing the
   thinnest-coverage gaps found by the baseline).
 
+### Changed
+- Settings now live under `Pentatune`/`Pentatune` (Windows registry `HKCU\Software\Pentatune\Pentatune`,
+  Linux `~/.config/Pentatune/Pentatune.conf`) instead of `tsmec`/`suite`. Settings move on first run of the
+  new version: if the new store is empty, the old keys are copied once. The old store is never modified or
+  deleted. `TSMEC_SETTINGS` still points the app at an .ini file and skips the copy. (#24)
+
 ### Fixed
 - A failed automatic restore point (File > History snapshot) is no longer silent: the status bar and event
   log say none was taken and why, and "Before auto tune" and "Before taking tables from the Ostrich" ask

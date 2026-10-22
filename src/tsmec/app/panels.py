@@ -3,8 +3,6 @@ knock tuning from logs, the virtual dyno, tune history, Ostrich banks and the
 serial wideband."""
 from __future__ import annotations
 
-import os
-
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QSettings, Qt, Signal
@@ -21,8 +19,8 @@ from ..logger.watchdog import Limits, Watchdog
 
 
 def _settings() -> QSettings:
-    path = os.environ.get("TSMEC_SETTINGS")   # an .ini file instead of the registry / ~/.config (tests)
-    return QSettings(path, QSettings.IniFormat) if path else QSettings("tsmec", "suite")
+    from .settings import open_settings     # TSMEC_SETTINGS (.ini, tests) or Pentatune/Pentatune
+    return open_settings()
 
 
 def _fill(table: QTableWidget, rows: list[tuple], dim: list[bool] | None = None, hot: list[int] | None = None):

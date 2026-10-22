@@ -38,8 +38,8 @@ from .widgets import GridView, StripChart, TableEditor
 
 
 def _settings() -> QSettings:
-    path = os.environ.get("TSMEC_SETTINGS")   # an .ini file instead of the registry / ~/.config (tests)
-    return QSettings(path, QSettings.IniFormat) if path else QSettings("tsmec", "suite")
+    from .settings import open_settings     # TSMEC_SETTINGS (.ini, tests) or Pentatune/Pentatune
+    return open_settings()
 
 
 def str_list(v) -> list[str]:
