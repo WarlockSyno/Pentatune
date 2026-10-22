@@ -878,3 +878,18 @@ Driver cancel seams (slice 3). Connect, bind, push, trace and bank switches from
 of the device, `Progress` signals from the block loops, the busy UI, `closeEvent` policy, the "not answering"
 light and the flag that selects the executor (slices 4 to 6). The `ScanPorts` placement (worker command or the
 existing pump) is still open.
+
+### 8.6 Review of slice 2 and the recommendation for Q9
+
+An independent review reproduced section 8.4 on py3.13 and py3.12 (exit codes as in the table above) and added: an
+`atexit` hook that stops and joins the worker (`worker.shutdown(5000)`) exits 0 for an idle worker and for a blocked
+worker whose read is released first, and still gives -6 for a blocked worker nobody releases; with nothing at exit
+even an idle worker gives -6. PySide's own atexit hook destroys the QThread (INFERRED), and atexit order is last in
+first out, so a hook the app registers later runs first.
+
+Recommendation (not yet decided by the owner): keep QThread; the window close handler stops and joins the worker
+unconditionally; the app registers an `atexit` hook that stops the worker with a 2 s bound and then calls
+`terminate()` and `wait()` on any worker still running (acceptable only because the process is exiting);
+`_ORPHANS` is kept for the log line but is not relied on. If `terminate()` mid driver call is judged unsafe on
+Windows, switch the carrier to a daemon `threading.Thread` running the same `run_loop`, which exited 0 while
+blocked. Windows behaviour is UNKNOWN for all of these.

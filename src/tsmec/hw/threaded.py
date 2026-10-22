@@ -77,7 +77,7 @@ class ThreadedExecutor(QObject):
         excluded, and the loop ends if the worker thread is gone, failing the ticket instead of hanging."""
         while not ticket.done:
             worker = self._worker
-            if worker is None or not worker.isRunning():
+            if self._closed or worker is None or not worker.isRunning():     # closed: a stop timed out under us
                 self._settle_closed(ticket)
                 return
             loop = QEventLoop()
@@ -120,7 +120,9 @@ class ThreadedExecutor(QObject):
 
     @Slot(object)
     def _resolved(self, ticket) -> None:
-        if not self._closed and self._service is not None:
-            self._service._finish(ticket)
-        for loop in list(self._loops):
-            loop.quit()
+        try:
+            if not self._closed and self._service is not None:
+                self._service._finish(ticket)
+        finally:                      # a callback that raises must not leave run_blocking spinning
+            for loop in list(self._loops):
+                loop.quit()

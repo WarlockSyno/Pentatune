@@ -205,3 +205,39 @@ def test_shutdown_does_not_deliver_results_still_in_flight_to_the_service(rig):
     run_zero_timers(200)                            # let any queued signal arrive
     assert t.done and t.failure is None             # the worker finished the op
     assert delivered == [] and t not in rig.col.resolved()   # but the service was told nothing
+
+
+def test_wait_gives_up_as_closed_once_a_stop_timed_out_under_it(rig):
+    """A nested run_blocking that outlives a timed-out stop must fail as Closed, not spin until the op ends."""
+    from tsmec.hw.service import Ticket
+    port = rig.connect()
+    port.hold()
+    rig.svc.submit(C.ReadRom())
+    assert port.reached.wait(WAIT)
+    backstop = threading.Timer(5.0, port.release)   # only if the fix regresses: lets the read end, the assert fails
+    backstop.daemon = True
+    backstop.start()
+    rig.ex._closed = True                           # what the stop sets before it joins
+    t = Ticket(999, C.GetBanks())
+    rig.ex.wait(t)                                  # the worker is still blocked in the read
+    assert t.done and t.failure is not None and t.failure.kind == "Closed"
+    backstop.cancel()
+    port.release()
+
+
+def test_a_callback_that_raises_does_not_leave_a_nested_loop_spinning(rig):
+    rig.connect()
+    seen = []
+    real = rig.svc._finish
+
+    def boom(ticket):
+        seen.append(len(rig.ex._loops))
+        raise RuntimeError("callback bug")
+
+    rig.svc._finish = boom
+    try:
+        t = rig.svc.submit(C.GetBanks())
+        rig.ex.wait(t)                              # returns once _resolved quit the loop, though _finish raised
+    finally:
+        rig.svc._finish = real
+    assert seen

@@ -10,7 +10,7 @@ What the queue decides, so the worker does not have to:
   it). The surviving entry keeps its queue position, takes the newer snapshot, becomes manual if either was, and
   keeps every merged ticket as a waiter: all of them receive the survivor's one result. An in-flight push is never
   touched (it is no longer in the queue), a new push queues behind it.
-- **Never merged:** full writes, bank ops, reads, `OneRomCommit`, `Connect`, `Disconnect`, and anything not named
+- **Never merged:** full writes, bank ops, reads other than `GetBanks`, `OneRomCommit`, `Connect`, `Disconnect`, and anything not named
   in this module. Two `WriteRom` are two entries.
 - **Supersession.** `Bind` drops queued pushes and replaces an older queued `Bind` of the same bind generation
   (those tickets become waiters of the new one; a `Bind` of an older generation is a different tune and is
