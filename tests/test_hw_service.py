@@ -276,7 +276,7 @@ def test_the_hw_package_starts_no_threads():
     import tsmec.hw
     from pathlib import Path
     for f in Path(tsmec.hw.__file__).parent.glob("*.py"):
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         assert "threading" not in text and "QThread" not in text and "QTimer" not in text, f.name
     before = threading.active_count()
     s = HardwareService()
@@ -295,7 +295,7 @@ def test_gui_code_does_not_call_the_device_directly():
                        r"set_emulation_bank|start_trace|stop_trace|trace_hits|detect|commit)\(")
     app = Path(tsmec.app.__file__).parent
     for name in ("main.py", "panels.py", "ui12.py"):
-        hits = [ln for ln in (app / name).read_text().splitlines() if calls.search(ln)]
+        hits = [ln for ln in (app / name).read_text(encoding="utf-8").splitlines() if calls.search(ln)]
         assert not hits, (name, hits)
 
 

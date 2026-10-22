@@ -33,7 +33,7 @@ def python_versions(wf: dict) -> list[str]:
 
 def test_requires_python_floor_is_the_oldest_python_ci_tests():
     """Do not promise a Python the suite is not run on (and 3.10 does not pass: no tomllib, #18 P15)."""
-    floor = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["requires-python"]
+    floor = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["requires-python"]
     m = re.fullmatch(r">=\s*(\d+\.\d+)", floor)
     assert m, floor
     tested = [_minor(v) for v in python_versions(workflow("ci.yml"))]
