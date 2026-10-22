@@ -91,3 +91,12 @@ def test_ci_checks_the_console_exe_prints_usage_and_a_check_report():
     runs = [str(s.get("run", "")) for job in wf["jobs"].values() for s in job.get("steps", [])]
     joined = "\n".join(runs)
     assert "dist/pentatune/pentatune-cli" in joined and "usage:" in joined
+
+
+def test_release_pwsh_smoke_steps_reset_lastexitcode_after_the_expected_exit_1():
+    """`check` on the synthetic tune exits 1 (findings). The pwsh step wrapper ends with `exit $LASTEXITCODE`,
+    so without the reset the step fails even though the script tolerated the 1 (reasoned, not run on a runner)."""
+    text = _text(".github/workflows/release.yml")
+    for needle in ('throw "cli check exited', 'throw "installed cli check exited'):
+        i = text.index(needle)
+        assert "$global:LASTEXITCODE = 0" in text[i:i + 400], needle

@@ -103,6 +103,7 @@ jobs:
           if ($out -notmatch "usage:") { throw "cli --help printed no usage text: $out" }
           $out = & dist\pentatune\pentatune-cli.exe check smoke.mpt 2>&1 | Out-String
           if ($LASTEXITCODE -gt 1) { throw "cli check exited $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0   # exit 1 (findings) is expected; the pwsh wrapper would otherwise fail the step
           if ($out -notmatch "finding\(s\)") { throw "cli check printed no report: $out" }
           # pentatune.exe is the windowed (GUI-subsystem) exe: only start it, and kill it after 8 s
           $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
@@ -125,6 +126,7 @@ jobs:
           if ($out -notmatch "usage:") { throw "installed cli --help printed no usage text: $out" }
           $out = & "$dir\pentatune-cli.exe" check smoke.mpt 2>&1 | Out-String
           if ($LASTEXITCODE -gt 1) { throw "installed cli check exited $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0   # exit 1 (findings) is expected; the pwsh wrapper would otherwise fail the step
           if ($out -notmatch "finding\(s\)") { throw "installed cli check printed no report: $out" }
           $p = Start-Process -FilePath "$dir\pentatune.exe" -PassThru
           Start-Sleep -Seconds 8

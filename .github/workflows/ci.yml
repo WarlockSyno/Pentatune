@@ -43,7 +43,7 @@ jobs:
           out=$(dist/pentatune/pentatune-cli check smoke.mpt) || [ $? -eq 1 ]
           echo "$out" | grep -q "finding(s)"
           rm -f smoke.mpt
-      # ~245 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
+      # ~215 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
         with:

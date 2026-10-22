@@ -26,7 +26,7 @@ DROPPED = [
     # Linux (PySide6 wheel layout: PySide6/Qt/lib, PySide6/Qt/plugins, PySide6/Qt/translations)
     "PySide6/Qt/lib/libQt6Quick.so.6", "PySide6/Qt/lib/libQt6Qml.so.6", "PySide6/Qt/lib/libQt6QmlModels.so.6",
     "PySide6/Qt/lib/libQt6QmlMeta.so.6", "PySide6/Qt/lib/libQt6QmlWorkerScript.so.6",
-    "PySide6/Qt/lib/libQt6Pdf.so.6", "PySide6/Qt/lib/libQt6VirtualKeyboard.so.6",
+    "PySide6/Qt/lib/libQt6Pdf.so.6", "PySide6/Qt/lib/libQt6Quick.dylib", "PySide6/Qt/lib/libQt6VirtualKeyboard.so.6",
     "PySide6/Qt/lib/libQt6VirtualKeyboardQml.so.6", "PySide6/Qt/lib/libQt6Network.so.6",
     "PySide6/Qt/lib/libQt6EglFSDeviceIntegration.so.6", "PySide6/Qt/lib/libQt6EglFsKmsSupport.so.6",
     "PySide6/QtNetwork.abi3.so",
@@ -80,7 +80,7 @@ KEPT = [
     "tsmec/app/assets/pentatune.svg", "licenses/LICENSE", "libpython3.13.so.1.0", "libcrypto.so.3",
     "yaml/_yaml.cpython-313-x86_64-linux-gnu.so", "base_library.zip",
     # names that merely resemble an excluded one
-    "PySide6/Qt/plugins/platforms/libqxcb.so.1", "PySide6/Qt/lib/libQt6NetworkAuth.so.6.not-ours",
+    "PySide6/Qt/plugins/platforms/libqxcb.so.1", "PySide6/Qt/lib/libQt6Core.so.6",
     "tsmec/app/assets/network.svg", "tsmec/translations/de.qm", "some/other/translations/qt_de.qm",
 ]
 
