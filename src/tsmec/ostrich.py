@@ -49,6 +49,14 @@ class VerifyError(OstrichError):
                          f"{', '.join(f'{b:#06x}' for b in blocks)} after a retry ({first})")
 
 
+class PushError(OstrichError):
+    """A live update stopped partway: the Ostrich may hold half the change and a bad checksum."""
+
+
+class RomWriteError(PushError):
+    """A full ROM write stopped partway: the Ostrich holds a mix of old and new bytes."""
+
+
 def _cs(data: bytes | bytearray) -> int:
     return sum(data) & 0xFF
 
@@ -86,7 +94,7 @@ class Ostrich:
     def __init__(self, port, timeout: float = 1.0):
         if isinstance(port, str):
             import serial
-            port = serial.Serial(port, BAUD, timeout=timeout)
+            port = serial.Serial(port, BAUD, timeout=timeout, write_timeout=timeout)
         self.port = port
         self.version = ""
 
@@ -139,19 +147,40 @@ class Ostrich:
         if size % BLOCK or size > 0x10000:
             raise OstrichError(f"image size {size} is not a whole number of 4K blocks")
         base = 0x10000 - size
-        for off in range(0, size, BLOCK):
-            self._write_block(base + off, image[off:off + BLOCK])
+        total = size // BLOCK
+        for i, off in enumerate(range(0, size, BLOCK), 1):
+            self._write_block_once_more(base + off, image[off:off + BLOCK], i, total)
         if not verify:
             return
         bad = self._bad_blocks(image)
         for addr in bad:                    # one retry of just the blocks that came back wrong
             off = addr - base
-            self._write_block(addr, image[off:off + BLOCK])
+            self._write_block_once_more(addr, image[off:off + BLOCK], off // BLOCK + 1, total)
         if bad and (still := self._bad_blocks(image, only=bad)):
             got = {a: self._read_block(a) for a in still}
             mism = [(a + i, image[a - base + i], got[a][i]) for a in still for i in range(BLOCK)
                     if got[a][i] != image[a - base + i]]
             raise VerifyError(still, mism[:16], len(mism))
+
+    def _write_block_once_more(self, addr: int, data: bytes, number: int, total: int):
+        """Send one 4K block; if it isn't acknowledged, clear the input buffer and send it once more.
+        A second failure means the Ostrich holds a mix of old and new bytes: say so."""
+        try:
+            self._write_block(addr, data)
+            return
+        except Exception:
+            try:
+                self.port.reset_input_buffer()      # a late reply must not pass for the retry's answer
+            except Exception:
+                pass
+        try:
+            self._write_block(addr, data)
+        except Exception as e:
+            raise RomWriteError(
+                f"{e} (block {number} of {total}, {addr:#06x}, failed after a retry). The ROM write stopped "
+                "partway, so the Ostrich now holds a mix of old and new bytes and its checksum is probably "
+                "bad: the car would set code 53 or run mixed code. Reconnect and write the full BIN again "
+                "before key-on.") from e
 
     def _write_block(self, addr: int, data: bytes):
         req = bytes([ord("Z"), ord("W"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF]) + bytes(data)
@@ -569,10 +598,6 @@ def bank_problem(img: bytes, ref: bytes | None = None, cal_len: int = 0) -> str 
     return None
 
 
-class PushError(OstrichError):
-    """A live update stopped partway: the Ostrich may hold half the change and a bad checksum."""
-
-
 class LiveSync:
     """Keeps an Ostrich's ROM in step with a CalFile being edited."""
 
@@ -630,13 +655,15 @@ class LiveSync:
                                + "): nothing sent. Write a BIN built from this tune first.")
         want = self._wanted()
         sent = 0
+        partial = False     # a run longer than one 'W' command may have gone out in part
         try:
             for s, e in _runs(bytes(self.image), want):
+                partial = e - s > SMALL_MAX
                 self.dev.write(checksum.ROM_BASE + s, want[s:e])
                 self.image[s:e] = want[s:e]
                 sent += e - s
         except Exception as e:
-            if not sent:
+            if not sent and not partial:
                 raise
             raise PushError(f"{e}. The update stopped partway, so the Ostrich's checksum is probably bad: "
                             "the car will set code 53 at the next key-on. Reconnect and send the changes "

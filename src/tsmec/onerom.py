@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import proc
 from .ostrich import ROM_BASE, ROM_SIZE, OstrichError
 
 CHIP = "27256"
@@ -76,7 +77,7 @@ class OneRom:
     # ----- the CLI -----
     @staticmethod
     def _subprocess(args: list[str], timeout: float) -> tuple[int, str]:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        p = proc.run_tool(args, timeout=timeout)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
 
     def _cli(self, *args: str, timeout: float = 20.0, yes: bool = False) -> str:

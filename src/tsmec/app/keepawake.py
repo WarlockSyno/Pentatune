@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 
+from .. import proc
+
 ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
 
 
@@ -42,10 +44,10 @@ class KeepAwake:
                     ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
                 self.active, self.how = bool(ok), "Windows execution state"
             elif sys.platform == "darwin" and shutil.which("caffeinate"):
-                self.proc = subprocess.Popen(["caffeinate", "-dis", "-w", str(os.getpid())])
+                self.proc = proc.popen_tool(["caffeinate", "-dis", "-w", str(os.getpid())])
                 self.active, self.how = True, "caffeinate"
             elif shutil.which("systemd-inhibit"):
-                self.proc = subprocess.Popen(
+                self.proc = proc.popen_tool(
                     ["systemd-inhibit", "--what=idle:sleep", "--who=Pentatune", "--why=Logging the car",
                      "sleep", "infinity"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.active, self.how = True, "systemd-inhibit"

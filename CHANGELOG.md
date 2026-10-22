@@ -59,6 +59,14 @@ work landed on `main`.
   Tunes, History snapshots and index, known-good, locks, notes and the other side files are written
   through one `atomic_write` helper (temp file, fsync, replace), so a crash leaves the old file whole;
   a corrupt History index is moved to `index.json.bad` instead of being dropped.
+- Hardware paths (ticket 04, simulator-tested only): a failed full ROM write (write, bank write or
+  bank copy) now retries the bad 4K block once, then says the Ostrich holds a mix of old and new bytes
+  and the full BIN must be rewritten before key-on; an unplugged cable no longer leaves the serial
+  port open or hides the original error, and the Ostrich port has a write timeout; the ASxxxx build
+  deletes stale `smec.rel/.s19/.lst` first and fails on a tool error or a missing or older S19, so a
+  failed link cannot ship the previous image; external tools run through one helper (no console
+  flash on Windows, UTF-8 output with replacement); a live push that dies partway through a long run
+  reports the bad-checksum warning.
 - Inverted S-record checksum check in `src/tsmec/build/s19.py`: it required
   the checksum-inclusive sum to be `0x00` instead of the correct one's-
   complement `0xFF`, rejecting every genuinely correct ASxxxx-built S-record.

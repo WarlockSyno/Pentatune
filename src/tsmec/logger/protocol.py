@@ -113,9 +113,10 @@ class SmecLink:
         if self.fast:
             try:
                 self._xfer(CMD_EXIT, tries=2)
-            except LinkError:
+            except Exception:       # LinkError, or pyserial's SerialException when the cable is gone
                 pass
-            self.fast = False
+            finally:
+                self.fast = False
 
 
 _ATM_USED = {0x01, 0x04, 0x05, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x14}

@@ -91,10 +91,17 @@ class SerialSource:
                 n += 1
                 yield time.monotonic() - t0, vals
         finally:  # the reading thread owns the port, so it shuts the link
-            self.link.close()
-            close = getattr(self.link.port, "close", None)
-            if close:
-                close()
+            try:
+                self.link.close()
+            except Exception:       # never let a dead cable replace the original error or keep the port open
+                pass
+            finally:
+                close = getattr(self.link.port, "close", None)
+                if close:
+                    try:
+                        close()
+                    except Exception:
+                        pass
 
     def close(self):
         """Ask the reading loop to stop after the current sample."""

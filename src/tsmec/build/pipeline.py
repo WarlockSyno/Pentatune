@@ -11,11 +11,11 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import proc
 from ..cal.parser import CalFile
 from ..checks.rules import ERROR, run_all
 from . import asm6811, checksum
@@ -68,15 +68,28 @@ def asxxxx_available(asx_dir: Path | None = None) -> bool:
 
 
 def _assemble_asxxxx(out_dir: Path, asx_dir: Path | None) -> bytes:
-    run = lambda *a: subprocess.run(a, cwd=out_dir, capture_output=True, text=True)
-    r = run(_tool("as6811", asx_dir), "-z", "-l", "-o", "-s", "smec.asm")
-    errs = [l for l in (r.stdout + r.stderr).splitlines() if "error" in l.lower() or l.lstrip().startswith("<")]
-    if errs:
-        raise BuildError("Assembler errors:\n" + "\n".join(errs[:20]))
-    r = run(_tool("aslink", asx_dir), "-n", "-s", "-m", "-u", "smec.rel")
-    (out_dir / "link.log").write_text(r.stdout + r.stderr)
-    image = s19_to_image(out_dir / "smec.s19")
-    used = s19_addresses(out_dir / "smec.s19")
+    """Assemble and link with ASxxxx. A stale smec.rel/s19/lst from an earlier build is deleted first,
+    and either tool failing, or an S19 that is missing or older than the source, is an error: a
+    failed link must never hand back the previous image."""
+    for stale in ("smec.rel", "smec.s19", "smec.lst"):
+        (out_dir / stale).unlink(missing_ok=True)
+    r = proc.run_tool([_tool("as6811", asx_dir), "-z", "-l", "-o", "-s", "smec.asm"], cwd=out_dir)
+    text = (r.stdout or "") + (r.stderr or "")
+    errs = [l for l in text.splitlines() if "error" in l.lower() or l.lstrip().startswith("<")]
+    if errs or r.returncode != 0:
+        raise BuildError(f"Assembler errors (as6811 exit code {r.returncode}):\n" + "\n".join(errs[:20] or text.splitlines()[-20:]))
+    r = proc.run_tool([_tool("aslink", asx_dir), "-n", "-s", "-m", "-u", "smec.rel"], cwd=out_dir)
+    text = (r.stdout or "") + (r.stderr or "")
+    (out_dir / "link.log").write_text(text, encoding="utf-8")
+    if r.returncode != 0:
+        raise BuildError(f"Linker failed (aslink exit code {r.returncode}):\n" + "\n".join(text.splitlines()[-20:]))
+    s19, asm = out_dir / "smec.s19", out_dir / "smec.asm"
+    if not s19.exists():
+        raise BuildError("The linker produced no smec.s19 (see link.log); nothing was built.")
+    if s19.stat().st_mtime < asm.stat().st_mtime:
+        raise BuildError("smec.s19 is older than smec.asm, so it is not from this build; nothing was built.")
+    image = s19_to_image(s19)
+    used = s19_addresses(s19)
     return image, (checksum.MP_TUNER_FIX if checksum.MP_TUNER_FIX not in used
                    else chkfix_address(out_dir / "smec.lst"))
 
