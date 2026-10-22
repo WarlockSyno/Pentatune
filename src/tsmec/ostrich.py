@@ -629,7 +629,11 @@ def bank_problem(img: bytes, ref: bytes | None = None, cal_len: int = 0) -> str 
 
 
 class LiveSync:
-    """Keeps an Ostrich's ROM in step with a CalFile being edited."""
+    """Keeps an Ostrich's ROM in step with a CalFile being edited.
+
+    A compatibility wrapper (the CLI and many tests use it with a plain CalFile, synchronously). The work is
+    done by `hw.imagesync`: pure functions of `(image, cal_bytes)` for what the Ostrich should hold, and
+    `push_runs` for the I/O. The GUI uses `ImageView` and `ImageSync` from there directly."""
 
     def __init__(self, dev: Ostrich, cal: CalFile):
         self.dev, self.cal = dev, cal
@@ -639,18 +643,14 @@ class LiveSync:
         self.bytes_sent = 0
 
     def _wanted(self) -> bytes:
-        img = bytearray(self.image)
-        for addr, d in self.layout:
-            off = addr - checksum.ROM_BASE
-            img[off:off + d.size] = d.value.to_bytes(d.size, "big")
-        if self.chkfix is not None:
-            img = bytearray(checksum.fix(bytes(img), self.chkfix))
-        return bytes(img)
+        from .cal.binimage import cal_bytes
+        from .hw import imagesync
+        return imagesync.wanted_image(self.image, cal_bytes(self.cal), self.chkfix)
 
     def firmware_ok(self) -> bool:
         """False when the Ostrich holds no usable program (blank, or checksum bad)."""
-        reset = self.image[-2:]
-        return reset != b"\xFF\xFF" and checksum.is_valid(bytes(self.image))
+        from .hw import imagesync
+        return imagesync.firmware_ok(self.image)
 
     def pending(self) -> list[tuple[int, int]]:
         return _runs(bytes(self.image), self._wanted())
@@ -662,46 +662,20 @@ class LiveSync:
         """Tables whose layout bytes on the Ostrich (a curve's point count, a word curve's 0xFF end) differ
         from the tune: a tune for another build. Sending it would put every byte after the first
         such table at the wrong address, and the checksum fix-up would hide that from the ECU."""
-        at = {id(d): addr - checksum.ROM_BASE for addr, d in self.layout}
-        bad = []
-        for t in self.cal.tables:
-            if t.kind.value == "curve" and t.data:
-                d = t.data[0]
-            elif t.kind.value == "wcurve" and t.data:
-                d = t.data[-1]
-            else:
-                continue
-            off = at[id(d)]
-            if int.from_bytes(self.image[off:off + d.size], "big") != d.value:
-                bad.append(t.cname)
-        return bad
+        from .cal.binimage import cal_bytes
+        from .hw import imagesync
+        return imagesync.layout_mismatches(self.image, cal_bytes(self.cal), imagesync.layout_probes(self.cal))
+
+    def _count(self, n: int):
+        self.bytes_sent += n
 
     def push(self) -> int:
         """Send every changed byte. Returns how many bytes went over. The tune's layout has to match
         what the Ostrich holds (`layout_mismatches`); a write that fails after any chunk was ACKed (including
         a single chunk that was ACKed and then failed its read-back) raises PushError, one that failed before
         anything was ACKed raises the plain error."""
+        from .hw import imagesync
         bad = self.layout_mismatches()
         if bad:
-            raise OstrichError("the open tune's layout doesn't match the Ostrich's (" + ", ".join(bad[:5])
-                               + "): nothing sent. Write a BIN built from this tune first.")
-        want = self._wanted()
-        sent = 0
-        try:
-            for s, e in _runs(bytes(self.image), want):
-                for cs in range(s, e, SMALL_MAX):       # one 'W' command at a time, so `sent` is exact
-                    ce = min(cs + SMALL_MAX, e)
-                    self.dev.chunk_acked = False
-                    self.dev.write(checksum.ROM_BASE + cs, want[cs:ce])
-                    self.image[cs:ce] = want[cs:ce]
-                    sent += ce - cs
-        except Exception as e:
-            # Partway means some chunk was ACKed: an earlier one, or this one (ACKed, then failed verify).
-            if not sent and not getattr(self.dev, "chunk_acked", False):
-                raise
-            raise PushError(f"{e}. The update stopped partway, so the Ostrich's checksum is probably bad: "
-                            "the car will set code 53 at the next key-on. Reconnect and send the changes "
-                            "again (or write a BIN) before you turn the key off.") from e
-        finally:
-            self.bytes_sent += sent
-        return sent
+            raise imagesync.mismatch_error(bad)
+        return imagesync.push_runs(self.dev, self.image, self._wanted(), self._count)
