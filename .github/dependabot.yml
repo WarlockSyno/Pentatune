@@ -1,0 +1,29 @@
+# Dependabot opens pull requests for new action majors and new Python package versions. Nothing merges
+# by itself; the CI workflow runs on each PR. See docs/development.md, "Pinned release builds".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # pyproject.toml: the version ranges (runtime dependencies and the dev / build extras)
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+
+  # packaging/requirements-release.txt: the exact versions release builds use. The Qt pieces must be
+  # the same release, so they move in one pull request.
+  - package-ecosystem: pip
+    directory: /packaging
+    schedule:
+      interval: weekly
+    groups:
+      qt:
+        patterns: ["pyside6*", "shiboken6"]
+      pyinstaller:
+        patterns: ["pyinstaller*", "altgraph", "pefile", "pywin32-ctypes", "macholib", "setuptools", "packaging"]

@@ -215,9 +215,36 @@ Notes:
   `packaging/linux/build-flatpak.sh dist/pentatune 0.1.0 out`, smoke-tested with
   `packaging/linux/smoke-test.sh appimage|flatpak FILE`.
 
+## Pinned release builds
+
+`pyproject.toml` gives version ranges with upper bounds (`PySide6>=6.6,<7`, `pyinstaller>=6.3,<7`, ...), so a plain
+`pip install` takes the newest release inside them. The release workflow does not: its Windows, AppImage and
+Flatpak jobs run `pip install -r packaging/requirements-release.txt`, which holds the exact version of every package,
+including the Qt pieces and PyInstaller's helpers (Windows-only and macOS-only ones carry environment markers).
+`ci.yml` keeps installing the ranges (`.[dev,build]`), so a new upstream release breaks a pull request before it
+can break a release.
+
+Regenerate the file after changing a dependency range or taking a Dependabot update (uv, universal resolution so
+one file serves Linux and Windows on the CI Python):
+
+```bash
+uv pip compile pyproject.toml --extra build --universal --python-version 3.12 -o packaging/requirements-release.txt
+```
+
+It is generated from `pyproject.toml`, not frozen from a development venv, so it holds exactly what the project
+asks for and nothing a developer happened to install. `tests/test_ci_config.py` checks that every pin satisfies the
+ranges and that the Qt pieces share one version. Dependabot (`.github/dependabot.yml`) proposes updates to the
+actions, to `pyproject.toml` and to this file, with the Qt packages in one pull request.
+
+Not pinned: the Inno Setup on the Windows runner image is used when it is already there; `choco install` is
+pinned (`--version=6.7.1`) and only runs when it is not. The Flathub builder and the `org.kde.Platform//6.10` /
+`org.kde.Sdk//6.10` runtimes are branches, not versions; they are cached between runs (see `release.yml`) but not
+pinned. Actions are `actions/*` (GitHub's own) pinned to a major tag, bumped by Dependabot, not to commit SHAs.
+
 ## Portable build
 
 ```bash
+pip install -e ".[build]"        # PyInstaller (not part of the dev extra)
 pyinstaller packaging/tsmec.spec --noconfirm
 ```
 

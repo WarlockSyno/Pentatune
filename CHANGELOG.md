@@ -80,6 +80,12 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Changed
+- Pinned, bounded dependencies (#18, P6): runtime dependencies and extras now have upper bounds (`PySide6>=6.6,<7`,
+  `pyserial<4`, `PyYAML<7`, `pytest<10`, `coverage<8`); PyInstaller moved from the `dev` extra to a new `build`
+  extra. `packaging/requirements-release.txt` pins every package for release builds (generated with
+  `uv pip compile pyproject.toml --extra build --universal --python-version 3.12`); the Windows, AppImage and
+  Flatpak jobs install it. `.github/dependabot.yml` watches the actions and both pip files (Qt pieces grouped).
+  The Inno Setup `choco install` is pinned to 6.7.1. The Flathub builder and KDE 6.10 runtime are not pinned.
 - Python floor (#18, P15): `requires-python` is now `>=3.12` (was `>=3.10`). CI and the release builds only ever ran
   3.12, and the suite does not pass on 3.10 (checked with a 3.10.19 venv, PySide6 6.12.0: `tests/test_cli_prog.py`
   fails and two tests skip because `tomllib` is 3.11+), while AGENTS.md records a shutdown abort on 3.11. A test
