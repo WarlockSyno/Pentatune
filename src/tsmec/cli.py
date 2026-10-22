@@ -105,8 +105,27 @@ def _rbcp(a) -> int:
     return 0
 
 
+EXIT_EPILOG = """exit status:
+  0  done (for `check`: no error-level finding)
+  1  findings or a failed operation (`check` found an error, a build or device step failed)
+  2  usage error, or a file that cannot be read or written (missing, a directory, no permission)"""
+
+EXIT_IO = 2
+
+
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="pentatune", description="T-SMEC tuning suite")
+    """Run one command and return its exit status (see EXIT_EPILOG). A file the command cannot read or write is
+    one line on stderr and status 2, not a traceback."""
+    try:
+        return _main(argv)
+    except OSError as e:
+        print(f"pentatune: error: {e.filename or 'I/O'}: {e.strerror or e}", file=sys.stderr)
+        return EXIT_IO
+
+
+def _main(argv: list[str] | None) -> int:
+    p = argparse.ArgumentParser(prog="pentatune", description="T-SMEC tuning suite", epilog=EXIT_EPILOG,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("check", help="run safety rules on a calibration")
@@ -231,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("asm")
     s.add_argument("cal")
     s.add_argument("--part", action="store_true", help="part throttle instead of full")
-    s = sub.add_parser("gui", help="open the desktop app")
+    s = sub.add_parser("gui", help="open the desktop app (from pentatune-cli it stays attached to the console)")
     s.add_argument("--reset-layout", action="store_true",
                    help="forget the saved window size and dock arrangement (if the window is stuck or slow)")
 

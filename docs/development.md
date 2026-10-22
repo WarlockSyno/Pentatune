@@ -207,12 +207,20 @@ Notes:
 - **Windows CLI.** `pentatune.exe` is a windowed (GUI-subsystem) app, so `pentatune.exe cli ...` prints nothing
   in a terminal. The same folder (portable zip and installed copy) also holds `pentatune-cli.exe`, a console exe
   from the same build: `pentatune-cli check tune.mpt`, `pentatune-cli --help` (no leading `cli`; a bare launch
-  prints the usage error and never opens the GUI). The installer's shortcuts point at `pentatune.exe` only and it
+  prints the usage error and never opens the GUI). The launcher picks the CLI by the exe name: it must start with
+  `pentatune-cli`, so a browser's `pentatune-cli (1).exe` still works; any other name opens the GUI. A "no tty and
+  no arguments" fallback was rejected: the windowed exe also has no console when started from Explorer.
+  `pentatune-cli gui` (the `gui` subcommand) opens the GUI attached to that console, which stays open until the
+  window closes; use `pentatune.exe` to start the app. The installer's shortcuts point at `pentatune.exe` only and it
   does not edit PATH: run `pentatune-cli.exe` by path or add the install folder to PATH yourself. The release
   smoke test checks that `pentatune-cli.exe --help` prints the usage text and that `check` on a synthetic tune
   prints its report, in the portable build and in the silently installed copy. AppImage and Flatpak are
   unaffected: the Linux binary already prints to the terminal, so they keep launching `pentatune` (the folder
   also holds an unused `pentatune-cli`, the same program, which `ci.yml` checks on both OSes).
+- **CLI exit codes (#38).** `pentatune-cli` (and `pentatune cli`, `python -m tsmec.cli`) exits 0 when done, 1 for
+  findings or a failed operation (`check` found an error-level finding, a build or device step failed) and 2 for a
+  usage error or a file it cannot read or write (missing, a directory, no permission): that case is one line on
+  stderr, `pentatune: error: <path>: <reason>`, not a traceback. `--help` ends with the same list.
 - **Flatpak** grants `--device=all` (USB-serial adapters for the Ostrich and logger cable) and
   access to the home folder. Why, and the runtime choice, are in `packaging/linux/README.md`.
 - **Building locally.** Linux packages need the PyInstaller folder first, ideally built on an old
