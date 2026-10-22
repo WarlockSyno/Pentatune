@@ -37,7 +37,7 @@ from tsmec.emu.firmware import Firmware
 from tsmec.emu.hc11mini import CPU
 from tsmec.emu.scenarios import default_scenarios
 from tsmec.emu.diffharness import (
-    DiffReport, MutatedFirmware, Tolerated, capture_scenario_states,
+    MutatedFirmware, Tolerated, capture_scenario_states,
     diff_routine, mutate, seeded_ram_state,
 )
 

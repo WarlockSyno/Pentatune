@@ -4,7 +4,7 @@ Everything for people building, testing or changing Pentatune. If you only want 
 
 ## Project status
 
-- **Tests:** 570 collected, 568 passing, 2 skipped (need private fixtures) - 83.5% line coverage, held by a coverage ratchet (`scripts/check_coverage.py`) that fails the build on a real drop.
+- **Tests:** counts change with every commit, so none is written down here; see "Measuring the suite" below. Line coverage is held by a coverage ratchet (`scripts/check_coverage.py`, floors in `scripts/coverage_baseline.json`) that fails the build on a real drop.
 - **CI:** GitHub Actions runs the suite and a PyInstaller build on Ubuntu and Windows for every push and pull request (`.github/workflows/ci.yml`).
 - **Hardware:** nothing in this repo has run on the actual ECU yet. The calibration editor, build pipeline and checksum are proven against the car's own tune and BIN; everything serial or flash (hi-speed logger, Ostrich, One ROM, DRB, wideband) is tested only against simulators. See `AGENTS.md` for the rule this protects.
 - **Branches:** `main` is the pre-NGC3 T-SMEC baseline (the README describes it). NGC3 ECU work lives only on `dev-pentatune` and `ngc3-round2-merge` and is not merged here. See "Branches" in `AGENTS.md`.
@@ -15,13 +15,26 @@ Everything for people building, testing or changing Pentatune. If you only want 
 ```bash
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-pytest -q            # quick run, ~1 min: skips tests marked slow
-pytest -q --full     # everything (or TSMEC_FULL=1), ~5 min
+pytest -q            # quick run: skips tests marked slow
+pytest -q --full     # everything (or TSMEC_FULL=1)
+ruff check .         # lint (minimal rules: F, E9, B006, B008; the code is not auto-formatted)
 pentatune check "path/to/tune.mpt"
 pentatune gui
 ```
 
 On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1` if they aren't already installed.
+
+### Measuring the suite
+
+Do not trust a number in a document; measure it:
+
+```bash
+pytest -q --collect-only | tail -1   # how many tests exist
+time pytest -q -rs                   # passed / skipped summary, wall time on this machine, and why each skip skipped
+```
+
+With no private fixtures, every test that needs them skips, so a green run with many skips covered less
+(see `CONTRIBUTING.md`). Compare the skip count and the `-rs` reasons, not just the exit code.
 
 ### Golden set check
 
@@ -76,6 +89,7 @@ failing gate does not stop the later ones. `QT_QPA_PLATFORM=offscreen` is set fo
 
 | gate | what it runs | needs |
 |---|---|---|
+| `ruff` | `ruff check .` with the rules in `pyproject.toml` (F, E9, B006, B008) | `ruff` (in the `[dev]` extra); `SKIPPED` if it is not installed |
 | `pytest` | `python -m pytest -q` (quick run; the slow test is left to the ratchet) | nothing; fixture-backed tests skip on their own |
 | `lint` | `python -m tsmec.emu.lint ASM CAL`: shared-state findings vs `src/tsmec/emu/lint_baseline.json` (verdicts in `lint_baseline_verdicts.json`) | `T-SMEC_v19.asm`, `car_3bar.mpt` |
 | `budgets` | `python -m tsmec.emu.scenarios`: ten scenarios from reset, 10.75 ms loop budget, 34-byte stack hard fail, ROM layout | same two fixtures |
@@ -90,7 +104,7 @@ breach shows up as its own named line. They are not a second implementation.
 missing, or that `TSMEC_GOLDEN` is unset, or `--quick`). It is not a pass and it does not fail
 the run. In particular the ratchet is skipped unless all five private fixtures are present and
 `TSMEC_GOLDEN` points at a folder, because its floors were recorded under those conditions
-(568 passed, 2 skipped) and fire falsely without them (observed: without `TSMEC_GOLDEN`,
+and fire falsely without them (observed: without `TSMEC_GOLDEN`,
 `build/golden.py` and `emu/races.py` read 17-19 points under their floors). Read the
 summary, not just the exit code: a green run with `SKIPPED` lines covered less.
 
@@ -149,7 +163,10 @@ creates a **draft** GitHub release for you to review and publish. The repo is pr
 you can see it.
 
 ```bash
-# 1. set the version in pyproject.toml ([project] version), update CHANGELOG.md, commit, push
+# 1. set __version__ in src/tsmec/__init__.py (the only place; pyproject.toml reads it), set the newest
+#    <release version="..."> in packaging/linux/io.github.WarlockSyno.Pentatune.metainfo.xml to match,
+#    rename the CHANGELOG.md [Unreleased] section to "## [VERSION] - DATE" (its text becomes the release
+#    notes), then commit and push. `python scripts/release_check.py version` checks all of it offline.
 # 2. tag it; the tag must be "v" plus exactly that version, or the workflow stops before building
 git tag v0.1.0
 git push origin v0.1.0
@@ -163,12 +180,19 @@ git push origin v0.1.0
 | `Pentatune-VERSION-x86_64.flatpak` | `packaging/linux/build-flatpak.sh`. `flatpak install --user Pentatune-VERSION-x86_64.flatpak`. |
 | `SHA256SUMS.txt` | Checksums of the files above. |
 
+Before the draft release is created the workflow also runs `scripts/check_all.py` and fails if any of the five files
+above is missing or empty. The release notes are the CHANGELOG section for the version.
+
 Each package is smoke-tested in the workflow before it is uploaded (starts the app headless; the
 Windows installer is installed silently, started and uninstalled). To try the whole thing without
 publishing anything, run **Actions > release > Run workflow**: it builds everything and keeps the
 files as workflow artifacts, with no release.
 
 Notes:
+- **Licences.** The PyInstaller spec bundles `LICENSE`, `NOTICE` and a generated `THIRD_PARTY_LICENSES.txt`
+  (`scripts/gen_third_party_licenses.py`, built from the installed package metadata; it names each component and
+  points at the upstream licence texts, it does not reproduce them). The installer, AppImage and Flatpak install the
+  same three files. How much more to ship (for example the full Qt/LGPL texts) is the owner's decision.
 - **Not signed.** Windows SmartScreen will warn on the installer until it is code-signed.
 - **Windows CLI.** The Windows exe is a windowed app, so `pentatune cli ...` prints nothing there;
   the smoke test checks its exit code instead.

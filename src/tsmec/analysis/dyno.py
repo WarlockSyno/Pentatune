@@ -62,8 +62,9 @@ def _smooth(v: list[float], n: int) -> list[float]:
     return out
 
 
-def run(rows: list[dict], times: list[float], car: Car = Car(), smooth: int = 7) -> list[DynoPoint]:
+def run(rows: list[dict], times: list[float], car: Car | None = None, smooth: int = 7) -> list[DynoPoint]:
     """Power and torque along one pull (rows and their times in seconds)."""
+    car = car or Car()
     if len(rows) < max(3, smooth + 1):
         return []
     m = car.weight_lb * LB

@@ -89,7 +89,7 @@ def _asx_failed(returncode: int, text: str) -> bool:
 _STALE_OUTPUTS = ("smec.rel", "smec.s19", "smec.lst", "smec.map", "smec.sym", "link.log")
 
 
-def _assemble_asxxxx(out_dir: Path, asx_dir: Path | None) -> bytes:
+def _assemble_asxxxx(out_dir: Path, asx_dir: Path | None) -> tuple[bytes, int]:
     """Assemble and link with ASxxxx. Stale outputs from an earlier build are deleted first (an
     undeletable one is a BuildError), and either tool failing, or an S19 that is missing or older than the
     source, is an error: a failed link must never hand back the previous image. A run that only printed
@@ -122,7 +122,7 @@ def _assemble_asxxxx(out_dir: Path, asx_dir: Path | None) -> bytes:
                    else chkfix_address(out_dir / "smec.lst"))
 
 
-def _assemble_python(out_dir: Path) -> bytes:
+def _assemble_python(out_dir: Path) -> tuple[bytes, int]:
     try:
         res = asm6811.assemble(out_dir / "smec.asm", out_dir / "cal.mpt")
         chk = res.chkfix_address()

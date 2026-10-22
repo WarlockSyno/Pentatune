@@ -59,9 +59,10 @@ with one PASS/FAIL/SKIPPED summary: `python scripts/check_all.py` (`--quick` ski
 See `docs/development.md`.
 
 Tests that need the fixtures skip when they are missing; point `TSMEC_FIXTURES`
-at a folder holding them to run the full ~200 that do. Without them about 120
-still run, so a green run is not proof the fixture-backed tests passed — check
-the skip count.
+at a folder holding them to run the ones that need them. Without them those skip and
+the rest still run, so a green run is not proof the fixture-backed tests passed - check
+the skip count (`pytest -q -rs` names each skip; see "Measuring the suite" in
+`docs/development.md`). Do not write test counts into docs.
 
 Known environment quirk: on Python 3.11 with PySide6 6.12, a full-suite run
 aborts with `Fatal Python error: none_dealloc` during interpreter shutdown, after

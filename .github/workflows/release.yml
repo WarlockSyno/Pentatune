@@ -5,6 +5,10 @@ name: release
 #     everything and creates a draft release for you to review and publish.
 #   - Run it by hand (Actions > release > Run workflow): builds everything and uploads the
 #     files as workflow artifacts only. No release is created.
+# Before anything is published the `version` job checks that __version__, the AppStream metainfo
+# <release>, a CHANGELOG heading and the tag agree (scripts/release_check.py), the `check` job runs
+# scripts/check_all.py, and the release job refuses to continue if any of the five assets is missing.
+# The release notes are the CHANGELOG section for the version.
 # CI never sees the private fixtures; nothing here reads tests/fixtures.
 
 on:
@@ -28,13 +32,28 @@ jobs:
       - id: v
         shell: bash
         run: |
-          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match pyproject.toml version ${version}"
-            exit 1
-          fi
+          tag_args=()
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then tag_args=(--tag "${GITHUB_REF_NAME}"); fi
+          # exits 1 (listing every disagreement) unless __version__, the metainfo <release>, a
+          # CHANGELOG "## [version]" heading and the tag all agree
+          version=$(python scripts/release_check.py version "${tag_args[@]}")
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Building Pentatune ${version}"
+
+  check:
+    # The same gates CI runs. A tag push does not wait for the ci workflow, so run them here.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: pip install -e ".[dev]"
+      - run: python scripts/check_all.py
+        env:
+          QT_QPA_PLATFORM: offscreen
 
   windows:
     needs: version
@@ -157,17 +176,25 @@ jobs:
   release:
     # Only for tag pushes; manual runs stop at the artifacts.
     if: github.ref_type == 'tag'
-    needs: [version, windows, appimage, flatpak]
+    needs: [version, check, windows, appimage, flatpak]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: assets
           merge-multiple: true
       - name: Checksums
         run: cd assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: All five assets are present
+        # setup.exe, portable.zip, AppImage, flatpak and SHA256SUMS.txt; fails listing what is missing
+        run: python3 scripts/release_check.py assets assets "$VERSION"
+      - name: Release notes from CHANGELOG.md
+        run: python3 scripts/release_check.py notes "$VERSION" > release-notes.md
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -175,4 +202,4 @@ jobs:
         run: |
           gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --draft \
             --title "Pentatune $TAG" \
-            --notes "Draft release. Review, then publish. See CHANGELOG.md for what changed."
+            --notes-file release-notes.md

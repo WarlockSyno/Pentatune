@@ -30,7 +30,9 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 PNG="$REPO_ROOT/packaging/pentatune.png"
 SVG="$REPO_ROOT/src/tsmec/app/assets/pentatune.svg"
 METAINFO="$SCRIPT_DIR/io.github.WarlockSyno.Pentatune.metainfo.xml"
-for f in "$PNG" "$SVG" "$METAINFO"; do
+# THIRD_PARTY_LICENSES.txt is written by the PyInstaller spec (scripts/gen_third_party_licenses.py)
+THIRD_PARTY="${PENTATUNE_LICENSES_DIR:-$REPO_ROOT/build/licenses}/THIRD_PARTY_LICENSES.txt"
+for f in "$PNG" "$SVG" "$METAINFO" "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$THIRD_PARTY"; do
     [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 
@@ -64,6 +66,8 @@ APPDIR="$WORK/Pentatune.AppDir"
 mkdir -p "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/metainfo" \
     "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 cp -a "$DIST_DIR" "$APPDIR/usr/lib/pentatune"
+mkdir -p "$APPDIR/usr/share/licenses/pentatune"
+cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$THIRD_PARTY" "$APPDIR/usr/share/licenses/pentatune/"
 
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/sh

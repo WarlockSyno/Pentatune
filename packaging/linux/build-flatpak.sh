@@ -23,6 +23,11 @@ esac
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
+# THIRD_PARTY_LICENSES.txt is written by the PyInstaller spec (scripts/gen_third_party_licenses.py)
+THIRD_PARTY="${PENTATUNE_LICENSES_DIR:-$REPO_ROOT/build/licenses}/THIRD_PARTY_LICENSES.txt"
+for f in "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$THIRD_PARTY"; do
+    [ -f "$f" ] || { echo "missing $f (run pyinstaller first)" >&2; exit 1; }
+done
 
 if command -v flatpak-builder >/dev/null 2>&1; then
     BUILDER=(flatpak-builder)
@@ -43,6 +48,7 @@ cp "$SCRIPT_DIR/$APP_ID.desktop" "$STAGE/"
 sed "s|<release version=\"[^\"]*\"|<release version=\"$VERSION\"|" \
     "$SCRIPT_DIR/$APP_ID.metainfo.xml" > "$STAGE/$APP_ID.metainfo.xml"
 cp "$REPO_ROOT/packaging/pentatune.png" "$STAGE/icon-256.png"
+cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$THIRD_PARTY" "$STAGE/"
 cp "$REPO_ROOT/src/tsmec/app/assets/pentatune.svg" "$STAGE/icon.svg"
 cp "$SCRIPT_DIR/$APP_ID.yml" "$WORK/"
 

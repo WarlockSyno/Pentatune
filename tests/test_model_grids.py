@@ -59,19 +59,18 @@ def page2_stub(addr: int, resume: int):
     def stub(cpu):
         m = cpu.m
         pre, op = m[addr], m[(addr + 1) & 0xFFFF]
-        ireg = cpu.y if pre == 0xCD else cpu.x
         if op in (0x83, 0x93, 0xA3, 0xB3):               # CPD
             if op == 0x83:
-                operand, size = (m[(addr + 2) & 0xFFFF] << 8) | m[(addr + 3) & 0xFFFF], 4
+                operand, _size = (m[(addr + 2) & 0xFFFF] << 8) | m[(addr + 3) & 0xFFFF], 4
             elif op == 0x93:
                 z = m[(addr + 2) & 0xFFFF]
-                operand, size = (m[z] << 8) | m[(z + 1) & 0xFF], 3
+                operand, _size = (m[z] << 8) | m[(z + 1) & 0xFF], 3
             elif op == 0xA3:
                 ea = (cpu.x + _offset(m[(addr + 2) & 0xFFFF])) & 0xFFFF
-                operand, size = (m[ea] << 8) | m[(ea + 1) & 0xFFFF], 3
+                operand, _size = (m[ea] << 8) | m[(ea + 1) & 0xFFFF], 3
             else:
                 ea = (m[(addr + 2) & 0xFFFF] << 8) | m[(addr + 3) & 0xFFFF]
-                operand, size = (m[ea] << 8) | m[(ea + 1) & 0xFFFF], 4
+                operand, _size = (m[ea] << 8) | m[(ea + 1) & 0xFFFF], 4
             d = cpu.d()
             r = (d - operand) & 0xFFFF
             cpu.n = r >> 15
@@ -84,18 +83,15 @@ def page2_stub(addr: int, resume: int):
             cpu.n = ((cpu.y - operand) >> 8) & 0x80 and 1 or 0
             cpu.z = int(cpu.y == operand)
             cpu.c = int(operand > cpu.y)
-            size = 3
         elif op == 0xEE:                                 # LDY ind,X
             ea = (cpu.x + _offset(m[(addr + 2) & 0xFFFF])) & 0xFFFF
             cpu.y = (m[ea] << 8) | m[(ea + 1) & 0xFFFF]
             cpu.nz16(cpu.y)
-            size = 3
         elif op == 0xEF:                                 # STY ind,X
             ea = (cpu.x + _offset(m[(addr + 2) & 0xFFFF])) & 0xFFFF
             cpu.wr(ea, cpu.y >> 8)
             cpu.wr(ea + 1, cpu.y & 0xFF)
             cpu.nz16(cpu.y)
-            size = 3
         else:
             raise Page2Error(f"{pre:02X} {op:02X} at {addr:#06x}")
         cpu.push8(resume & 0xFF)

@@ -85,7 +85,7 @@ def test_show_without_names_prints_every_table(car_mpt, capsys):
 def test_set_writes_an_engineering_value_in_place(car_mpt, capsys):
     from tsmec.cal.parser import CalFile
     before = CalFile.load(car_mpt)
-    t = before.by_name["MPSHFT"]
+    before.by_name["MPSHFT"]
     rc, out, _ = _run(capsys, ["set", car_mpt, "MPSHFT", 24.0])
     assert rc == 0
     after = CalFile.load(car_mpt)

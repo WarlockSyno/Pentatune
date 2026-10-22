@@ -8,6 +8,20 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Release safety (#17): the version is written once, in `src/tsmec/__init__.py` (pyproject.toml reads it).
+  The release workflow's `version` job now also requires the AppStream metainfo `<release>` and a
+  `## [VERSION]` CHANGELOG heading to match, a `check` job runs `scripts/check_all.py` before the release job,
+  the release job fails if any of the five assets is missing or empty, and the draft release's notes are the
+  CHANGELOG section for the version (`scripts/release_check.py`). A test compares `__version__`, pyproject and the
+  metainfo with no network.
+- Licences ship (#17): `LICENSE`, `NOTICE` and a generated `THIRD_PARTY_LICENSES.txt`
+  (`scripts/gen_third_party_licenses.py`: installed PySide6/Qt, pyserial, PyYAML, PyInstaller and Python licence
+  metadata with links to the upstream texts) are bundled by the PyInstaller spec and installed by the Inno
+  installer, the AppImage and the Flatpak. Not legal advice; how much more to ship is the owner's call.
+- Lint (#17): `[tool.ruff]` with only F, E9, B006 and B008 (no formatting), `ruff` in the `[dev]` extra, a `ruff`
+  gate first in `scripts/check_all.py` (SKIPPED with a reason when ruff is not installed) and a lint step in
+  `ci.yml`. The existing findings are fixed (unused imports and locals, a `Car()` default argument in
+  `analysis/dyno.py`); the code base was not reformatted.
 - Release packaging: pushing a `v*` tag builds a Windows installer and portable zip, a Linux
   AppImage and a Flatpak bundle in GitHub Actions and attaches them to a draft release
   (`.github/workflows/release.yml`; see "Cutting a release" in docs/development.md).
@@ -49,6 +63,9 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Changed
+- Docs no longer hard-code test counts or run times; `docs/development.md` says how to measure them (#17).
+- `_assemble_asxxxx` / `_assemble_python` in `build/pipeline.py` are annotated `tuple[bytes, int]`, which is
+  what they return (annotation only; #17).
 - The command line now calls itself `pentatune` (argparse `prog`, usage lines, docs/features.md examples). `tsmec`
   still works as a second entry point; the Python package, file-format ids and `TSMEC_*` variables keep their names. (#23)
 - Settings now live under `Pentatune`/`Pentatune` (Windows registry `HKCU\Software\Pentatune\Pentatune`,

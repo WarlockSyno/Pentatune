@@ -5,6 +5,7 @@
     python scripts/check_all.py --quick    # skips the coverage ratchet (reported as SKIPPED)
 
 Gates, in order:
+  ruff      lint with the minimal rule set in pyproject.toml (F, E9, B006, B008; no formatting)
   pytest    the test suite (quick run; the ratchet gate runs the slow test)
   lint      shared-state lint vs src/tsmec/emu/lint_baseline*.json (python -m tsmec.emu.lint)
   budgets   scenario runner loop-time / stack / ROM-layout budgets (python -m tsmec.emu.scenarios)
@@ -26,9 +27,11 @@ a baseline or a budget.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_coverage import PRIVATE_FIXTURES  # noqa: E402  (single source for the list)
 
-GATE_ORDER = ("pytest", "lint", "budgets", "ratchet", "golden")
+GATE_ORDER = ("ruff", "pytest", "lint", "budgets", "ratchet", "golden")
 PASS, FAIL, SKIPPED = "PASS", "FAIL", "SKIPPED"
 
 
@@ -82,7 +85,7 @@ def golden_skip_reason(env: dict[str, str]) -> str | None:
 
 def ratchet_skip_reason(env: dict[str, str], miss_all: list[str], quick: bool) -> str | None:
     """The floors in scripts/coverage_baseline.json were recorded with the five private
-    fixtures AND TSMEC_GOLDEN set (568 passed, 2 skipped; without the golden set the
+    fixtures AND TSMEC_GOLDEN set (without the golden set the
     golden/races modules fall 17-19pp and the gate fires falsely)."""
     if quick:
         return "--quick given: coverage ratchet skipped (it runs the slow test)"
@@ -96,6 +99,16 @@ def ratchet_skip_reason(env: dict[str, str], miss_all: list[str], quick: bool) -
         return ("; ".join(why) + "; the floors were recorded with the fixtures and the golden set "
                 "present and fire falsely without them")
     return None
+
+
+def ruff_command() -> tuple[list[str] | None, str | None]:
+    """(command, skip reason): `python -m ruff` when the wheel is installed, else a `ruff` on PATH."""
+    if importlib.util.find_spec("ruff") is not None:
+        return [sys.executable, "-m", "ruff", "check", "."], None
+    exe = shutil.which("ruff")
+    if exe:
+        return [exe, "check", "."], None
+    return None, 'ruff is not installed (pip install -e ".[dev]")'
 
 
 def build_gates(env: dict[str, str], *, quick: bool = False, root: Path = ROOT,
@@ -112,7 +125,9 @@ def build_gates(env: dict[str, str], *, quick: bool = False, root: Path = ROOT,
         return ("private fixtures missing (not in the repo by design): " + ", ".join(missing)
                 if missing else None)
 
+    ruff_cmd, ruff_skip = ruff_command()
     gates = [
+        Gate("ruff", ruff_cmd, ruff_skip, "ruff check (F, E9, B006, B008)"),
         Gate("pytest", [py, "-m", "pytest", "-q"], None, "test suite (quick run)"),
         Gate("lint", [py, "-m", "tsmec.emu.lint", str(asm), str(cal)], need(miss_pair),
              "shared-state lint baseline"),

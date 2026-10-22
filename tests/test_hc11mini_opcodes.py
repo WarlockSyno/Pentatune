@@ -34,7 +34,7 @@ from collections import Counter
 
 import pytest
 
-from tsmec.emu.decode import TABLE, decode
+from tsmec.emu.decode import TABLE
 from tsmec.emu.hc11mini import CPU
 
 from conftest import FIX

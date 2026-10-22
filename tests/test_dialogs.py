@@ -138,7 +138,6 @@ def test_notes_accept_with_edits_rewrites_the_block(qapp, car_cal, monkeypatch):
 
 
 def test_notes_accept_unchanged_returns_false(qapp, car_cal, monkeypatch):
-    from tsmec.cal import meta
     from tsmec.app.dialogs import notes_dialog
     before = car_cal.text()
     _auto_close(monkeypatch, True)

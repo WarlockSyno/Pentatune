@@ -18,7 +18,7 @@ from pathlib import Path
 from . import capture as wbcapture
 from . import fixtures, importer, replay
 from .fixtures import FixtureError
-from .importer import ReportFormatError, import_report
+from .importer import ReportFormatError
 
 
 def _import(a) -> int:

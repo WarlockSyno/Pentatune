@@ -2,7 +2,6 @@
 Ostrich compare-on-connect dialog (per-table keep-or-take choices)."""
 import pytest
 
-from conftest import FIX
 
 pytest.importorskip("PySide6")
 

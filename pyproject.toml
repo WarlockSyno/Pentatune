@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pentatune"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Pentatune: tuning suite for T-SMEC (Dodge SMEC engine controller)"
 requires-python = ">=3.10"
 license = {text = "GPL-3.0-or-later"}
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "coverage>=7", "pyinstaller>=6.3"]
+dev = ["pytest>=8", "coverage>=7", "pyinstaller>=6.3", "ruff>=0.4"]
 
 [project.scripts]
 tsmec = "tsmec.cli:main"
@@ -26,11 +26,25 @@ pentatune = "tsmec.cli:main"
 pentatune-gui = "tsmec.app.main:run"
 tsmec-gui = "tsmec.app.main:run"
 
+[tool.setuptools.dynamic]
+# the one place the version is written: src/tsmec/__init__.py (see scripts/release_check.py)
+version = {attr = "tsmec.__version__"}
+
+[tool.setuptools.package-dir]
+"" = "src"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 "tsmec.app" = ["assets/*.svg"]
+
+[tool.ruff]
+# Lint only: the code base is not auto-formatted and `ruff format` is not run.
+extend-exclude = ["pentatune-branding"]
+
+[tool.ruff.lint]
+select = ["F", "E9", "B006", "B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

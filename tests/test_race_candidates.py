@@ -30,7 +30,6 @@ tests/race_candidates_report.md):
   of any pair can be split; an exhaustive boundary sweep around the driven
   BitFlags_56 pair loses no bit.
 """
-import json
 
 import pytest
 
