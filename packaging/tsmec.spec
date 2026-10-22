@@ -17,6 +17,11 @@ _gen = importlib.util.module_from_spec(_gen_spec)
 _gen_spec.loader.exec_module(_gen)
 third_party = _gen.write(root / "build" / "licenses" / "THIRD_PARTY_LICENSES.txt")
 
+# Drops the Qt libraries, plugins and translations the app can never load (see packaging/bundle_trim.py).
+_trim_spec = importlib.util.spec_from_file_location("bundle_trim", root / "packaging" / "bundle_trim.py")
+bundle_trim = importlib.util.module_from_spec(_trim_spec)
+_trim_spec.loader.exec_module(bundle_trim)
+
 a = Analysis(
     [str(root / "packaging" / "launch.py")],
     pathex=[str(root / "src")],
@@ -28,6 +33,9 @@ a = Analysis(
     ],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtQuick", "PySide6.Qt3DCore"],
 )
+a.binaries = bundle_trim.trim(a.binaries)
+a.datas = bundle_trim.trim(a.datas)
+
 pyz = PYZ(a.pure)
 icon = str(root / "packaging" / "pentatune.ico")
 # console=False is the Windows GUI subsystem; on Linux the flag changes nothing (both print to the terminal).

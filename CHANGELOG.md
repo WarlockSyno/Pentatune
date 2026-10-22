@@ -7,6 +7,19 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Changed
+- Smaller bundle (#21): `packaging/tsmec.spec` filters `a.binaries` and `a.datas` through `packaging/bundle_trim.py`,
+  which drops what the app can never load: the Qt6 Quick, Qml, Pdf, VirtualKeyboard and Network libraries (and the
+  PySide6 QtNetwork module), the eglfs, linuxfb, vnc, minimalegl and vkkhrdisplay platform plugins (with the eglfs
+  device integrations and the evdev `generic` input plugins), the `tls` and `networkinformation` plugins, the qpdf
+  image plugin, the virtual keyboard input context and Qt's own `.qm` translations. xcb, wayland, offscreen, minimal,
+  windows and cocoa, the platform themes, the other image and icon plugins and Qt6OpenGL (the wayland EGL plugins
+  link it) stay. Same Linux build on the dev box (PySide6 6.12, Python 3.13): 256,539,657 bytes with the original
+  spec (244.7 MiB), 259,395,345 with `pentatune-cli` added (#15), 224,326,035 trimmed (213.9 MiB), so the trim saves
+  35,069,310 bytes (33.4 MiB); zipped (deflate 6) 145.3 MB to 121.6 MB. The unpacked CI Ubuntu size was not measured
+  (the CI artifacts are zips: the latest main Linux artifact is 125,863,227 bytes). The trimmed Linux bundle starts
+  under xcb (Xvfb) and offscreen and the CLI runs; Windows was not built or run here.
+
 ### Added
 - Windows console CLI (#15): the PyInstaller folder now holds a second executable, `pentatune-cli` (console
   subsystem, same Analysis and libraries), next to the windowed `pentatune.exe`. `pentatune-cli check tune.mpt`
