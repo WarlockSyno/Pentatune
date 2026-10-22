@@ -132,6 +132,7 @@ def default_tables() -> list[T]:
                    xaxis="MAP 0 29.4 psi", yaxis="Pulsewidth 0 65.535 ms",
                    extra={"mpmapaxis": "x", "mpinjscale": "word"}),
         scalar("INJOFS", 50, "Offset 0 25.5 ms", lname="Injector offset", extra={"mpinjscale": "scale"}),
+        scalar("INJSQ", 100, "Factor 0 255 count", lname="Injector sqrt scaled", extra={"mpinjscale": "sqrt"}),
     ]
 
 
