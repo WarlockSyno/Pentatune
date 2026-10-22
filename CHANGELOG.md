@@ -8,6 +8,9 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Contributor files (#22): `CONTRIBUTING.md` (setup, the three commands, what a green run with skips
+  does and does not mean, the no-private-fixtures rule), a pull request checklist, one issue template
+  that starts at `needs-triage`, and an advisory `.editorconfig`. Docs only.
 - Release safety (#17): the version is written once, in `src/tsmec/__init__.py` (pyproject.toml reads it).
   The release workflow's `version` job now also requires the AppStream metainfo `<release>` and a
   `## [VERSION]` CHANGELOG heading to match, a `check` job runs `scripts/check_all.py` before the release job,
