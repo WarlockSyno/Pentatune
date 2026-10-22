@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "pentatune"
 dynamic = ["version"]
 description = "Pentatune: tuning suite for T-SMEC (Dodge SMEC engine controller)"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = {text = "GPL-3.0-or-later"}
 classifiers = ["License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)"]
 dependencies = [

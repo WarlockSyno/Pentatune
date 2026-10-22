@@ -80,6 +80,10 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Changed
+- Python floor (#18, P15): `requires-python` is now `>=3.12` (was `>=3.10`). CI and the release builds only ever ran
+  3.12, and the suite does not pass on 3.10 (checked with a 3.10.19 venv, PySide6 6.12.0: `tests/test_cli_prog.py`
+  fails and two tests skip because `tomllib` is 3.11+), while AGENTS.md records a shutdown abort on 3.11. A test
+  now requires the floor to equal the oldest Python `ci.yml` tests.
 - Docs no longer hard-code test counts or run times; `docs/development.md` says how to measure them (#17).
 - `_assemble_asxxxx` / `_assemble_python` in `build/pipeline.py` are annotated `tuple[bytes, int]`, which is
   what they return (annotation only; #17).

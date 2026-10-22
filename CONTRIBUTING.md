@@ -20,6 +20,8 @@ rules are about safety and licensing, not style. The longer version for people a
 
 ## Setup
 
+Python 3.12 or newer (the version CI tests; see `requires-python` in `pyproject.toml`).
+
 ```bash
 python3 -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
