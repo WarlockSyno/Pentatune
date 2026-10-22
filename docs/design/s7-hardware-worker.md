@@ -791,7 +791,7 @@ timeout 20 s default, 120 s for `write_rom` delta, 180 s for `program` (`onerom.
 
 ---
 
-## 8. Slice 2 as built (`hw/queue.py`, `hw/worker.py`, `hw/threaded.py`, `tests/hwfakes.py`)
+## 8. Slice 2 and slice 3 as built (`hw/queue.py`, `hw/worker.py`, `hw/threaded.py`, `tests/hwfakes.py`, driver seams)
 
 Status: built and tested with fakes only, not wired into the window. Nothing under `app/` imports any of it
 (a test pins that). Nothing was run on hardware or on Windows.
@@ -809,6 +809,9 @@ Status: built and tested with fakes only, not wired into the window. Nothing und
   `run_blocking` waiting through `executor.wait`, and `shutdown`. The inline path is unchanged.
 - `tests/hwfakes.py`: `FakePort` (held reads, `cancel_read`, `pull`, `fail_writes_after`, recorded frames and
   thread ids), `FakeRunner` for `OneRom(run=...)` (held command, `kill`).
+- Slice 3 adds driver seams in `ostrich.py`, `onerom.py` and `proc.py`: cross-thread abort, `OperationCancelled`,
+  child termination for non-flash One ROM commands, and the worker/session wiring. The One ROM `program` commit
+  remains uncancellable.
 
 ### 8.2 Where the code interprets or departs from sections 2 to 4
 
@@ -840,15 +843,40 @@ Status: built and tested with fakes only, not wired into the window. Nothing und
 11. `FakePort` keeps sent frames in `.frames`, not `.writes` (3.1): `SimulatedOstrich.writes` is a counter.
 12. The slice-1 guard `test_the_hw_package_starts_no_threads` now exempts `queue.py`, `worker.py` and `threaded.py`.
 
-### 8.3 Dependency on slice 3
+### 8.3 Slice 3 as built
 
-`abort()` calls `device.abort()` when the device has one (`getattr`), only for an op that is in flight and
-cancellable, never for a push, a trace op, a bank switch, `Disconnect` or `OneRomCommit`. No driver has `abort()`
-yet, so today it returns False on every real device. Until slice 3 lands: a blocked op ends by its driver timeout,
-and a cancelled read is still retried by `_write_block_once_more` (trap (b) of 2.7). The worker tests exercise the
-hook with an `abort` attached to the device object by the test.
+`Ostrich.abort()` and `OneRom.abort()` are safe cross-thread seams. They interrupt the blocked pyserial read or
+cancellable One ROM child, latch `OperationCancelled` (a `BaseException`) through the current operation, and never
+close the port or temp directory themselves. `DeviceSession.abort()` performs the optional lookup for fakes;
+`HardwareWorker.abort()` calls it only for an in-flight command that the queue marks cancellable. A driver returning
+False means there was nothing to cancel, so the worker does not abandon that session.
 
-### 8.4 Exit experiment (answers D2 and open question 9, with limits)
+The Ostrich guard drains a pyserial abort marker only after an abort, and only on the operation's owning thread.
+It skips `_write_block_once_more` retries and bank restoration after cancellation. A bulk write cancellation carries
+the existing S6 mixed-bytes text and `HwFailure.mixed=True` once the block was underway. One ROM peek/poke/read
+commands pass a cancellable `proc.CancelToken` to a Popen runner; the `program` flash commit is deliberately
+outside the token set and cannot be aborted. Existing runner fakes without a `cancel` parameter keep their old
+call shape.
+
+The synchronous executor remains unchanged. The threaded worker now uses the real driver hooks, while its
+uncancellable command table still excludes live pushes, trace operations, bank switching, disconnect and the One
+ROM commit. No application window wiring was added.
+
+
+### 8.4 Observed cancel contracts
+
+`tests/test_hw_pyserial.py` exercises pyserial's pure-Python `loop://`: a blocked `read(n)` in another thread
+returns a short empty result after `cancel_read()`, buffered bytes are returned before a later cancel marker, and a
+stray cancel with no reader makes the next read short. `Ostrich.abort()` only calls cancel while its operation is
+live and drains the marker on the owner thread, so an abort that races a completed read does not poison the next
+read. OBSERVED for `loop://`.
+
+The installed pyserial 3.5 source shows `serialposix.cancel_read()` writes an abort-pipe byte and the read drains
+it, while `serialwin32.cancel_read()` calls `CancelIoEx` on the overlapped read. Those source behaviours are
+INFERRED for real POSIX and Windows adapters; no hardware or real adapter was exercised. Whether a removed Windows
+adapter can block during close remains UNKNOWN.
+
+### 8.5 Exit experiment (answers D2 and open question 9, with limits)
 
 `python tests/hw_exit_experiment.py all`. OBSERVED on Linux, Python 3.13, PySide6 6.12, offscreen. Windows is
 UNKNOWN. Exit code `-6` is SIGABRT, with Qt printing "QThread: Destroyed while thread '' is still running".
@@ -872,14 +900,14 @@ process is exiting, and it is not in the code. Decision for the owner (open ques
 terminate hook), or switch the carrier to a daemon thread using the same `run_loop`.
 `tests/test_hw_exit.py` asserts only the two rows that exit 0 after a join.
 
-### 8.5 Left for later slices
+### 8.6 Left for later slices
 
-Driver cancel seams (slice 3). Connect, bind, push, trace and bank switches from the window, `DeviceInfo`-only reads
+Driver cancel seams (slice 3) are built. File the next slices for Connect, bind, push, trace and bank switches from the window, `DeviceInfo`-only reads
 of the device, `Progress` signals from the block loops, the busy UI, `closeEvent` policy, the "not answering"
 light and the flag that selects the executor (slices 4 to 6). The `ScanPorts` placement (worker command or the
 existing pump) is still open.
 
-### 8.6 Review of slice 2 and the recommendation for Q9
+### 8.7 Review of slice 2 and the recommendation for Q9
 
 An independent review reproduced section 8.4 on py3.13 and py3.12 (exit codes as in the table above) and added: an
 `atexit` hook that stops and joins the worker (`worker.shutdown(5000)`) exits 0 for an idle worker and for a blocked

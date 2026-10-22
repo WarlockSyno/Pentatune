@@ -57,3 +57,23 @@ def test_data_already_buffered_survives_a_cancel_of_a_later_read():
     t.join(BACKSTOP)
     assert not t.is_alive() and got == [b"abc"]     # a short read keeps what had arrived
     ser.close()
+
+
+def test_on_loop_the_cancel_marker_queues_behind_buffered_data():
+    ser = _port()
+    ser.write(b"ab")
+    ser.cancel_read()                   # a stray cancel AFTER data: unlike a POSIX abort pipe, loop:// is a FIFO
+    assert ser.read(2) == b"ab"         # the data is read first
+    assert ser.read(2) == b""           # the marker is only found by the next read
+    ser.close()
+
+
+def test_a_non_blocking_read_swallows_a_lone_marker():
+    ser = _port()
+    ser.cancel_read()
+    ser.timeout = 0
+    assert ser.read(1) == b""           # what Ostrich._drain does: one non-blocking read
+    ser.timeout = None
+    ser.write(b"ab")
+    assert ser.read(2) == b"ab"         # the marker is gone
+    ser.close()
