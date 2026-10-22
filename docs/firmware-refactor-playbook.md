@@ -31,7 +31,7 @@ For a team of coding agents working locally, with Claude reviewing at the gates.
 | Tuning suite (Python): assembler, interpreter, analysers | `tsmec-suite/` (`pip install -e .[dev]`, then `pytest`) |
 | Python 68HC11 assembler | `tsmec-suite/src/tsmec/build/asm6811.py`, `assemble(asm, cal) -> Result(image, symbols, listing, used)` |
 | Interpreter | `tsmec-suite/src/tsmec/emu/hc11mini.py` (subroutine level, no interrupts or timers yet; raises on unknown opcodes) |
-| Decoder, feature footprint | `emu/decode.py`, `emu/footprint.py`, CLI `tsmec footprint`, report `notes/feature-footprint.md` |
+| Decoder, feature footprint | `emu/decode.py`, `emu/footprint.py`, CLI `pentatune footprint`, report `notes/feature-footprint.md` |
 | Output router (module system step 2, not flashed) | `build/router.py`, `tests/test_router.py` |
 | Module system design | Claude Doc: https://claude.ai/code/artifact/4ca8e437-e8fa-4ae7-b5d7-09858a3fe8cb |
 | Earlier findings | `notes/firmware-enhancements.md` (RAM map, CPU estimates, dead code, feature ideas) |
@@ -49,12 +49,12 @@ These five are the golden set. Every "identical" change has to reproduce all fiv
 
 ### Build path (decided by Warlock, 2026-10-09)
 
-**The tuning suite builds the firmware** (`tsmec build`, using `asm6811`). MP Tuner no longer assembles it. That means:
+**The tuning suite builds the firmware** (`pentatune build`, using `asm6811`). MP Tuner no longer assembles it. That means:
 
 - Source may use `.macro/.endm` (ASxxxx syntax) once task P1-T0 adds them to `asm6811`. Other assembler features beyond the stock source's directive set need the same treatment: implemented in `asm6811`, unit-tested, and documented.
 - The calibration files keep their MP Tuner `;mp...` tags and layout, so MP Tuner (and the suite) can still open and edit tunes. Don't break the `.mpt`/`.tpl` format.
 - The `.define CalDataFile` line stays; the suite passes the calibration path when building.
-- Builds that ship to the car always go through `tsmec build` (checksum fix, safety rules, build record).
+- Builds that ship to the car always go through `pentatune build` (checksum fix, safety rules, build record).
 
 ---
 
@@ -209,7 +209,7 @@ cd tsmec-suite && pytest -q                 # suite tests (281+ today)
 python tools/golden.py                      # phase 1+: five golden images
 python tools/difftest.py --scenarios all    # phase 3+: original vs candidate
 python tools/budgets.py                     # phase 3+: loop time, stack, ROM
-tsmec footprint <asm> <cal>                 # per-feature code/RAM/table use
+pentatune footprint <asm> <cal>                 # per-feature code/RAM/table use
 ```
 
 (`golden.py`, `difftest.py` and `budgets.py` are built in tasks P1-T1, P3-T5 and P3-T6.)
@@ -218,7 +218,7 @@ tsmec footprint <asm> <cal>                 # per-feature code/RAM/table use
 
 ## 7. Car testing protocol (Warlock only, after Claude review)
 
-1. Build with `tsmec build`; the checksum check must pass. Keep the build record (SHA of source, tune, BIN).
+1. Build with `pentatune build`; the checksum check must pass. Keep the build record (SHA of source, tune, BIN).
 2. Ostrich: put the candidate in a spare bank; keep the known-good tune in bank 0 and the safe bank. F12 (panic) returns to the safe bank.
 3. Key on, engine off: SCI log 30 s. Check no new fault codes, sensor values sane.
 4. Idle 2 minutes hot: compare idle rpm, AIS, spark and PW with a log from the known-good build.

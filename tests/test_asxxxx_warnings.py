@@ -12,7 +12,7 @@ from test_hardware_paths import FakeAsx, asx  # noqa: F401  (asx is a fixture)
 HAVE_REAL = shutil.which("as6811") is not None and shutil.which("aslink") is not None
 needs_real = pytest.mark.skipif(not HAVE_REAL, reason="SKIPPED: as6811/aslink not on PATH (see docs/development.md, ASxxxx)")
 
-WARN = "?ASlink-Warning-Undefined Global nowhere referenced by module "
+WARN = "?ASlink-Warning-Fake non-fatal link warning in module "
 
 
 def test_link_warning_only_run_with_nonzero_exit_is_a_success(asx):  # noqa: F811
@@ -74,11 +74,17 @@ SRC = (".area\tCODE (ABS)\n.globl\tnowhere\n.org\t0x8000\nstart:\tldaa\t#1\n\tjs
 
 
 @needs_real
-def test_real_tools_unresolved_global_is_a_warning_and_still_builds(tmp_path):
+def test_real_tools_unresolved_global_is_a_build_error(tmp_path):
     (tmp_path / "smec.asm").write_text(SRC)
-    image, _ = pipeline._assemble_asxxxx(tmp_path, None)
-    assert image[0] == 0x86 and image[1] == 0x01        # ldaa #1 at 0x8000
+    with pytest.raises(pipeline.BuildError, match="Undefined"):
+        pipeline._assemble_asxxxx(tmp_path, None)       # aslink only warns (exit 2) but writes a jsr $0000
     assert "Warning" in (tmp_path / "link.log").read_text()
+
+
+def test_asx_failed_undefined_warning_fails_but_other_warnings_pass():
+    assert pipeline._asx_failed(2, "?ASlink-Warning-Undefined Global ext referenced by module m")
+    assert not pipeline._asx_failed(2, "?ASlink-Warning-Something harmless")
+    assert not pipeline._asx_failed(0, "")
 
 
 @needs_real

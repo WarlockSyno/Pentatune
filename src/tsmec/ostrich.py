@@ -21,12 +21,15 @@ Each write is read back and compared.
 """
 from __future__ import annotations
 
+import logging
 import sys
 import time
 from contextlib import contextmanager
 
 from .build import checksum
 from .cal.parser import CalFile
+
+log = logging.getLogger(__name__)
 
 BAUD = 921600
 ROM_SIZE = 0x8000
@@ -323,8 +326,8 @@ class Ostrich:
         except BaseException:
             try:
                 self._restore_rw(before)
-            except Exception:       # already unwinding from the work's error, which is re-raised below (see _on_bank docstring)
-                pass
+            except Exception as e2:     # already unwinding from the work's error, which is re-raised below
+                log.warning("could not put the Ostrich R/W bank back to %s: %r", before, e2)
             raise
         self._restore_rw(before)
 

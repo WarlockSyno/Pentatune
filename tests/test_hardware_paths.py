@@ -395,3 +395,16 @@ def test_push_of_a_single_chunk_that_fails_stays_a_plain_error():
     with pytest.raises(OstrichError) as ei:
         sync.push()
     assert not isinstance(ei.value, ost.PushError)
+
+
+def test_failed_rw_bank_restore_is_logged_and_the_work_error_still_wins(caplog):
+    dev = Ostrich(FlakyPort())
+
+    def boom(bank):
+        raise OstrichError("restore failed")
+    dev._restore_rw = boom
+    with caplog.at_level("WARNING", logger="tsmec.ostrich"):
+        with pytest.raises(RuntimeError, match="the work"):
+            with dev._on_bank(0):
+                raise RuntimeError("the work")
+    assert any("R/W bank" in r.getMessage() for r in caplog.records)

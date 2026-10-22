@@ -76,10 +76,13 @@ def _asx_diagnostics(text: str) -> tuple[list[str], list[str]]:
 def _asx_failed(returncode: int, text: str) -> bool:
     """Did an ASxxxx tool fail? Judged by its diagnostics, not the exit code alone: aslink exits 2 for
     a run that only printed `?ASlink-Warning-` lines (measured with V5.50) and still writes its output.
-    Any error line fails; a nonzero exit passes only when it came with warnings and no errors."""
+    Any error line fails, and so does an `Undefined` warning (the S19 then carries a jump to $0000); a
+    nonzero exit passes only when it came with other warnings and no errors."""
     errors, warnings = _asx_diagnostics(text)
     if errors:
         return True
+    if any("undefined" in w.lower() for w in warnings):
+        return True         # an undefined global links to a jump to $0000: never ship that image
     return returncode != 0 and not warnings
 
 

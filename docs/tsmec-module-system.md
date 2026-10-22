@@ -183,7 +183,7 @@ A new page (Tools > Firmware modules) shows:
 6. Stamp the firmware ID, fix the checksum.
 7. Run the safety checks below. The BIN is offered for the Ostrich only if all of them pass.
 
-The same steps are available on the command line as `tsmec modules list | check | build`.
+The same steps are available on the command line as `pentatune modules list | check | build`.
 
 ## Safety checks before a build is offered
 

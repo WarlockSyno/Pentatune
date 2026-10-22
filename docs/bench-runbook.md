@@ -279,7 +279,7 @@ onerom peek --address 0x7ffe --length 2 --output rv.bin
 ```
 
 The two bytes should match the BIN's bytes at 0xFFFE and 0xFFFF, high byte first. The
-RBCP log itself (`tsmec rbcp log layout.json out.csv`) needs the patched firmware built
+RBCP log itself (`pentatune rbcp log layout.json out.csv`) needs the patched firmware built
 and flashed, and the patch changes the tune's program. Schedule that as its own approved
 session. The parser is exercised now only by
 `tests/bench_fixtures/synthetic-rbcp-frames.json`, which proves the framing and checksum,

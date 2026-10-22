@@ -65,6 +65,8 @@ work landed on `main`.
   while still writing the S19; that no longer fails the build. Failure is judged by `?AS...-Error` lines,
   and a nonzero exit only counts with no warning to explain it. An undeletable stale output is a clear
   BuildError, and stale `smec.map`, `smec.sym` and `link.log` are cleared too.
+  An `Undefined` link warning (the image would carry a jump to $0000) still fails the build, and a failed
+  R/W-bank restore after an Ostrich bank operation is now logged.
 - Review leftovers (#31): a live push that fails before any chunk is ACKed no longer says "stopped partway",
   and an ACKed chunk that fails its read-back now does; `atomic_write` fsyncs the folder and sweeps stale
   temp files; typed and pasted numbers reject underscores (`1_0`); a history index with non-dict entries is
