@@ -91,7 +91,10 @@ def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | threading.Ev
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
                 if cancel.is_set():
-                    cancelled_at = now if cancelled_at is None else cancelled_at
+                    if cancelled_at is None:
+                        cancelled_at = now
+                        if attach is None:          # a plain Event cannot terminate the child itself: do it here,
+                            _terminate(p)           # first, so the kill below is only the escalation
                     if p.poll() is not None:        # the child is gone but a grandchild may hold the pipes
                         out, err = _reap(p)
                         break
@@ -101,8 +104,8 @@ def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | threading.Ev
                         break
                 if timeout is not None and now - start >= timeout:
                     p.kill()
-                    _reap(p)
-                    raise subprocess.TimeoutExpired(list(argv), timeout) from None
+                    out, err = _reap(p)             # like subprocess.run, the exception carries what was captured
+                    raise subprocess.TimeoutExpired(list(argv), timeout, output=out, stderr=err) from None
     except BaseException:
         p.kill()
         p.wait()

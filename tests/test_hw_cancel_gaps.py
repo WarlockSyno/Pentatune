@@ -259,3 +259,124 @@ def test_after_an_abort_the_worker_closes_the_port_and_the_next_connect_gets_a_f
     r = rig.submit(C.ReadRom(), session=2, gen=2)
     rig.col.wait_resolved(r)
     assert r.failure is None
+
+
+# ----- findings 8 and 10 and the mutation survivors: run_tool / session.connect -----
+class FakeProc:
+    """A stand-in `Popen`: `communicate` times out until `cfg["ends"]` says the child is over, then answers.
+    `cfg["hook"]` runs on every look (it may set the cancel event or raise). Nothing sleeps; a loop that never
+    ends fails after `LIMIT` looks instead of hanging."""
+    LIMIT = 2000
+    made: list = []
+    cfg: dict = {}
+
+    def __init__(self, argv, **kw):
+        self.argv, self.kw = argv, kw
+        self.terminated = self.killed = self.waited = self.looks = 0
+        self.returncode = None
+        self.stdout = self.stderr = None
+        FakeProc.made.append(self)
+
+    def terminate(self):
+        self.terminated += 1
+
+    def kill(self):
+        self.killed += 1
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.waited += 1
+        if self.returncode is None:
+            self.returncode = -9 if self.killed else -15
+        return self.returncode
+
+    def communicate(self, timeout=None):
+        import subprocess
+        self.looks += 1
+        assert self.looks < self.LIMIT, "run_tool never ended the child"
+        if self.cfg.get("hook"):
+            self.cfg["hook"](self)
+        if self.cfg.get("ends", lambda p: p.terminated or p.killed)(self):
+            self.returncode = -9 if self.killed else -15
+            return "partial out", "partial err"
+        raise subprocess.TimeoutExpired(self.argv, timeout)
+
+
+@pytest.fixture
+def fake_popen(monkeypatch):
+    import subprocess
+    FakeProc.made, FakeProc.cfg = [], {}
+    monkeypatch.setattr(subprocess, "Popen", FakeProc)
+    return FakeProc
+
+
+def test_a_plain_event_gets_terminate_first_not_only_the_kill_after_the_grace(fake_popen):
+    import threading
+
+    from tsmec import proc
+    ev = threading.Event()
+    fake_popen.cfg["hook"] = lambda p: ev.set() if p.looks == 2 else None      # set after the child is running
+    cp = proc.run_tool(["x"], cancel=ev, kill_grace=3600.0)      # a grace of an hour: only terminate can end it
+    p = fake_popen.made[0]
+    assert p.terminated == 1 and p.killed == 0 and cp.returncode == -15
+
+
+def test_the_cancel_path_popen_keeps_the_windows_flag_and_the_replacing_decoder(fake_popen, monkeypatch):
+    import subprocess
+    import threading
+
+    from tsmec import proc
+    monkeypatch.setattr(proc, "NO_WINDOW", 0x08000000)         # what Windows uses; 0 on Linux, so the flag is invisible
+    fake_popen.cfg["ends"] = lambda p: True
+    proc.run_tool(["tool", "a"], cwd="/some/dir", cancel=threading.Event())
+    kw = fake_popen.made[0].kw
+    assert kw["creationflags"] == 0x08000000 and kw["errors"] == "replace" and kw["encoding"] == "utf-8"
+    assert kw["stdout"] == subprocess.PIPE and kw["stderr"] == subprocess.PIPE and kw["cwd"] == "/some/dir"
+    seen = {}
+    monkeypatch.setattr(subprocess, "run",
+                        lambda argv, **k: seen.update(k) or subprocess.CompletedProcess(argv, 0, "", ""))
+    proc.run_tool(["tool"], timeout=5)                         # and the plain path, which must be unchanged
+    assert seen["creationflags"] == 0x08000000 and seen["errors"] == "replace" and seen["encoding"] == "utf-8"
+    assert seen["capture_output"] is True and seen["timeout"] == 5
+
+
+def test_ctrl_c_in_the_cancel_path_kills_and_reaps_the_child_before_it_propagates(fake_popen):
+    import threading
+
+    from tsmec import proc
+
+    def interrupt(p):
+        raise KeyboardInterrupt
+    fake_popen.cfg["hook"] = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        proc.run_tool(["x"], cancel=threading.Event())
+    p = fake_popen.made[0]
+    assert p.killed == 1 and p.waited >= 1 and p.returncode is not None      # reaped: no zombie
+
+
+def test_a_timeout_in_the_cancel_path_carries_the_partial_output_like_subprocess_run(fake_popen):
+    import subprocess
+    import threading
+
+    from tsmec import proc
+    with pytest.raises(subprocess.TimeoutExpired) as ei:
+        proc.run_tool(["x"], timeout=0.0, cancel=threading.Event())
+    assert ei.value.output == "partial out" and ei.value.stderr == "partial err" and ei.value.timeout == 0.0
+    assert fake_popen.made[0].killed >= 1               # the timeout kill (the blanket handler kills again, harmlessly)
+
+
+def test_a_cancelled_detect_closes_the_port(monkeypatch):
+    from tsmec.hw import commands as C
+    from tsmec.hw.session import DeviceSession
+    closed = []
+
+    def cancelled(self):
+        raise ost.OperationCancelled()
+    monkeypatch.setattr(ost.Ostrich, "detect", cancelled)
+    monkeypatch.setattr(ost.Ostrich, "close", lambda self: closed.append(self))
+    sess = DeviceSession()
+    with pytest.raises(ost.OperationCancelled):
+        sess.execute(C.Connect("", IMG))
+    assert len(closed) == 1 and sess.device is None

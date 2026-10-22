@@ -954,4 +954,16 @@ throughout: when it is unknown whether bytes landed, report mixed (may be mixed)
    one. Pinned by a test that shows the driver leaves the marker and one that shows the worker abandons the port;
    the `Ostrich.abort()` docstring says the port is never reused. Windows (`CancelIoEx`) has no such marker
    (INFERRED, not run).
+6. **`run_tool` with a plain `threading.Event`.** It skipped `terminate` and went to `kill` after `kill_grace`
+   (2.3 s measured), and its `TimeoutExpired` lost the captured output. DECISION: both fixed, cheaply. A plain
+   Event now gets `terminate()` the first time it is seen set (a `CancelToken` already terminates from
+   `cancel()`), with `kill` left as the escalation; the timeout exception carries `output` and `stderr` as
+   `subprocess.run` does. One ROM does not read either (its token path terminates at once, and `_cli` words a
+   timeout without the tool's output), so neither matters to it today; the parity is for the next caller.
+7. **Mutation survivors in `run_tool` and `connect`.** Now covered: `p.wait()` after a Ctrl-C in the cancel path
+   (a stand-in `Popen` records kill and wait), `CREATE_NO_WINDOW` and `errors="replace"` on both `Popen` paths
+   (the stand-in captures the keyword arguments, with `NO_WINDOW` patched to the Windows value so a dropped flag
+   shows on Linux), and a cancelled `detect` closing the port in `connect` (`except BaseException`, not
+   `Exception`). No source change for these. The flag itself is only checked as "passed through": its effect
+   on a real Windows console is UNKNOWN here.
 
