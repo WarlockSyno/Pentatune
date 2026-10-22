@@ -41,6 +41,19 @@ def test_console_exe_does_not_start_the_gui_on_a_bare_launch():
     assert _launch().cli_args(["pentatune-cli.exe"], r"C:\P\pentatune-cli.exe") == []
 
 
+def test_a_renamed_copy_of_the_console_exe_is_still_the_cli():
+    # a browser names a second download "pentatune-cli (1).exe"; it must not open the GUI (#38)
+    cli_args = _launch().cli_args
+    assert cli_args(["x", "check", "a.mpt"], r"C:\Users\me\Downloads\pentatune-cli (1).exe") == ["check", "a.mpt"]
+    assert cli_args(["x"], "/tmp/Pentatune-CLI-old") == []
+
+
+def test_a_renamed_copy_of_the_windowed_exe_is_still_the_gui():
+    cli_args = _launch().cli_args
+    assert cli_args(["x"], r"C:\Users\me\Downloads\pentatune (1).exe") is None
+    assert cli_args(["x"], "/opt/pentatune/pentatune.bak") is None
+
+
 # ---------- spec: two exes from one analysis, one folder ----------
 
 def test_spec_builds_a_windowed_gui_exe_and_a_console_cli_exe_from_one_analysis():

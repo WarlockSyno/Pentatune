@@ -3,7 +3,7 @@
 `pentatune` opens the GUI; `pentatune cli ...` runs the CLI (on Windows that exe is windowed, so it prints
 nothing there). `pentatune-cli` is the same program built as a console exe (packaging/tsmec.spec): it is
 CLI only and takes the same arguments without the leading `cli` (`pentatune-cli check tune.mpt`); a bare
-launch prints the CLI usage error instead of opening the GUI. The two are told apart by the name of the executable, so one Analysis builds both.
+launch prints the CLI usage error instead of opening the GUI. The two are told apart by the name of the executable (it must start with "pentatune-cli"), so one Analysis builds both.
 """
 import os
 import sys
@@ -16,7 +16,7 @@ def cli_args(argv, executable):
     name = os.path.basename(str(executable).replace("\\", "/")).lower()
     if name.endswith(".exe"):
         name = name[:-4]
-    if name == CLI_EXE_NAME:
+    if name.startswith(CLI_EXE_NAME):   # also "pentatune-cli (1).exe", the name a browser gives a second download
         return list(argv[1:])
     if len(argv) > 1 and argv[1] == "cli":
         return list(argv[2:])
