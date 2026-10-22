@@ -9,13 +9,15 @@ import importlib.util
 
 root = Path(SPECPATH).parent
 
-# THIRD_PARTY_LICENSES.txt is generated from the installed package metadata (see the script), into
-# build/licenses/, which the installer and the AppImage/Flatpak recipes also read.
+# THIRD_PARTY_LICENSES.txt is generated from the installed package metadata (see the script), into a "licenses"
+# folder next to PyInstaller's own work folder (`workpath` is <--workpath>/tsmec). With the default workpath that is
+# build/licenses, which the installer and the AppImage/Flatpak recipes read; with --workpath it follows, so a build
+# into a temp folder leaves nothing untracked in the repo (#38).
 _gen_spec = importlib.util.spec_from_file_location(
     "gen_third_party_licenses", root / "scripts" / "gen_third_party_licenses.py")
 _gen = importlib.util.module_from_spec(_gen_spec)
 _gen_spec.loader.exec_module(_gen)
-third_party = _gen.write(root / "build" / "licenses" / "THIRD_PARTY_LICENSES.txt")
+third_party = _gen.write(Path(workpath).parent / "licenses" / "THIRD_PARTY_LICENSES.txt")
 
 # Drops the Qt libraries, plugins and translations the app can never load (see packaging/bundle_trim.py).
 _trim_spec = importlib.util.spec_from_file_location("bundle_trim", root / "packaging" / "bundle_trim.py")

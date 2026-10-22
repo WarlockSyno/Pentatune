@@ -20,6 +20,15 @@ def test_pyinstaller_spec_bundles_the_licence_files():
     assert '"LICENSE"' in spec and '"NOTICE"' in spec and "THIRD_PARTY_LICENSES.txt" in spec
 
 
+def test_spec_writes_the_generated_licences_next_to_the_workpath_not_into_the_repo():
+    spec = _text("packaging/tsmec.spec")
+    assert 'Path(workpath).parent / "licenses"' in spec
+    assert 'root / "build"' not in spec          # #38: a --workpath build left an untracked build/licenses in the repo
+    # the default workpath is ./build/tsmec, so the default location the installer and recipes read is unchanged
+    assert "build\\licenses" in _text("packaging/windows/pentatune.iss")
+    assert "build/licenses" in _text("packaging/linux/build-appimage.sh")
+
+
 def test_inno_installer_installs_the_licence_files():
     iss = _text("packaging/windows/pentatune.iss")
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"):
