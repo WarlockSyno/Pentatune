@@ -15,6 +15,8 @@ from ..cal import names
 from ..cal.diff import diff
 from ..cal.parser import CalFile
 from ..checks.rules import ERROR, run_all
+from ..hw import commands as HW
+from ..hw.service import HardwareService
 from . import theme
 
 SIM_LOGGER = "Simulated ECU (try it without hardware)"
@@ -105,8 +107,8 @@ class HardwareCheckDialog(QDialog):
             else:
                 from ..ostrich import SimulatedOstrich, demo_image
                 target = SimulatedOstrich(demo_image(self.cal) if self.cal else None) if sim else port
-                rep = hwcheck.ostrich_check(target, self.cal, progress=self._progress,
-                                            port_name="simulated Ostrich" if sim else port)
+                rep = HardwareService(self).run_blocking(    # its own link, apart from the connected device
+                    HW.HardwareCheck(target, self.cal, self._progress, "simulated Ostrich" if sim else port)).report
         finally:
             QApplication.restoreOverrideCursor()
         for s in rep.steps:

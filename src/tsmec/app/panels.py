@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 from ..analysis import dyno
 from ..cal import history
 from ..cal.parser import CalFile
+from ..hw import commands as HW
+from ..hw.service import HardwareService
 from ..logger.watchdog import Limits, Watchdog
 
 
@@ -495,9 +497,10 @@ class HistoryDialog(QDialog):
 class BanksDialog(QDialog):
     """Pick the working and safe banks, fill the safe bank, and switch between them."""
 
-    def __init__(self, parent, dev):
+    def __init__(self, parent, hw):
+        """`hw`: the HardwareService (a device that is already open is wrapped in one)."""
         super().__init__(parent)
-        self.dev = dev
+        self.hw = hw if isinstance(hw, HardwareService) else HardwareService.for_device(hw, self)
         self.setWindowTitle("Ostrich banks")
         s = _settings()
         lay = QVBoxLayout(self)
@@ -535,7 +538,8 @@ class BanksDialog(QDialog):
 
     def _state(self):
         try:
-            self.state.setText(f"car runs bank {self.dev.emulation_bank()}, edits go to bank {self.dev.rw_bank()}")
+            banks = self.hw.run_blocking(HW.GetBanks())
+            self.state.setText(f"car runs bank {banks.emulation}, edits go to bank {banks.rw}")
         except Exception as e:
             self.state.setText(f"couldn't read: {e}")
 
@@ -554,7 +558,7 @@ class BanksDialog(QDialog):
     def _running_check(self, dst: int) -> bool:
         """Never rewrite the bank the car is running from (a panicked car runs the safe bank)."""
         try:
-            running = self.dev.emulation_bank()
+            running = self.hw.run_blocking(HW.GetBanks(rw=False)).emulation
         except Exception as e:
             QMessageBox.critical(self, "Ostrich", f"Couldn't read which bank the car runs: {e}")
             return False
@@ -573,7 +577,7 @@ class BanksDialog(QDialog):
         if not self._running_check(dst):
             return
         try:
-            img = self.dev.read_bank(src)
+            img = self.hw.run_blocking(HW.ReadBank(src)).image
         except Exception as e:
             QMessageBox.critical(self, "Ostrich", str(e))
             return
@@ -584,7 +588,7 @@ class BanksDialog(QDialog):
         if QMessageBox.question(self, "Banks", f"Replace the safe bank ({dst}) with a copy of bank {src}?") \
                 != QMessageBox.Yes:
             return
-        if self._busy(lambda: self.dev.write_bank(dst, img)):
+        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(dst, img))):
             QMessageBox.information(self, "Banks", f"Bank {self.work.value()} copied to bank {self.safe.value()}.")
 
     def _load(self):
@@ -599,7 +603,7 @@ class BanksDialog(QDialog):
             return
         if not self._running_check(self.safe.value()):
             return
-        if self._busy(lambda: self.dev.write_bank(self.safe.value(), img)):
+        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(self.safe.value(), img))):
             QMessageBox.information(self, "Banks", f"{Path(path).name} written to bank {self.safe.value()}.")
 
     def _ok(self):

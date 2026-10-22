@@ -283,3 +283,27 @@ def test_the_hw_package_starts_no_threads():
     s.submit(C.Connect())
     assert threading.active_count() == before
     s.deleteLater()
+
+
+# ----- the window and its dialogs go through the service -----
+def test_gui_code_does_not_call_the_device_directly():
+    import re
+    from pathlib import Path
+
+    import tsmec.app
+    calls = re.compile(r"\.(read_rom|write_rom|set_rw_bank|rw_bank|read_bank|write_bank|copy_bank|emulation_bank|"
+                       r"set_emulation_bank|start_trace|stop_trace|trace_hits|detect|commit)\(")
+    app = Path(tsmec.app.__file__).parent
+    for name in ("main.py", "panels.py", "ui12.py"):
+        hits = [ln for ln in (app / name).read_text().splitlines() if calls.search(ln)]
+        assert not hits, (name, hits)
+
+
+def test_banks_dialog_takes_a_service_or_an_open_device(cal):
+    from tsmec.app.panels import BanksDialog
+    dev = ost.Ostrich(ost.SimulatedOstrich(ost.demo_image(cal)))
+    by_device = BanksDialog(None, dev)
+    svc = HardwareService.for_device(dev)
+    by_service = BanksDialog(None, svc)
+    assert by_device.state.text() == by_service.state.text() == "car runs bank 0, edits go to bank 0"
+    assert by_service.hw is svc and by_device.hw.device is dev
