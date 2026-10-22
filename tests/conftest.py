@@ -49,7 +49,8 @@ def pytest_configure(config):
 # TSMEC_SKIP_BUDGET overrides it for one run. It is a ceiling, not a target: fewer skips always pass.
 # 288 = skips with ASxxxx installed (fixtures absent); +2 for the two test_asxxxx_warnings tests that skip when
 # as6811/aslink are not on PATH, which is the case on the CI runners (measured: 290 on ubuntu-22.04).
-CI_SKIP_BUDGET = 290
+# Windows measured 291 (one more: the POSIX-only directory fsync test in test_review_leftovers).
+CI_SKIP_BUDGET = 291 if sys.platform == "win32" else 290
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
