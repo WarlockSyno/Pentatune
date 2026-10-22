@@ -1,0 +1,126 @@
+"""`ThreadedExecutor`: the threaded carrier for `HardwareService` (S7 slice 2). Not selected by anything.
+
+Plugs into `HardwareService(executor=ThreadedExecutor())`. The window does not use it: no code under `tsmec.app`
+creates one, and there is no flag or environment variable that does (a test pins that). A later slice (4) adds the
+switch.
+
+Contract difference from `InlineExecutor`: `run()` returns True ("deferred") right away; the ticket is resolved
+on the worker thread, and the executor, which lives in the GUI thread, hands it back through a queued signal so the
+service delivers the callbacks and `result`/`failed` signals on the GUI thread, never inside `submit`.
+
+The executor owns the numbering the worker needs: a new session id at every `Connect`, a new `bind_gen` at every
+`Bind`; later commands carry the current ones, so a command submitted for a dead session or an old tune is dropped
+by the queue rather than run.
+
+The thread starts on the first command and then lives until `shutdown()` (the design starts a thread per
+connection; one thread for the executor's life avoids a restart race and costs nothing while idle). A window that
+never touches hardware never starts one.
+
+While a service uses this executor, `service.device`, `connected` and `info()` read the session object that the
+worker thread is mutating: fine for a test or a diagnostic print, not an interface (the GUI will use `DeviceInfo`
+from `Connected`, slice 4).
+"""
+from __future__ import annotations
+
+import logging
+
+from PySide6.QtCore import QEventLoop, QObject, Qt, Signal, Slot
+
+from . import commands as C
+from . import queue as Q
+from .worker import HardwareWorker, refusal
+
+log = logging.getLogger(__name__)
+
+
+class ThreadedExecutor(QObject):
+    link_lost = Signal(int, object, object)     # the worker's, relayed to the GUI thread
+    busy_changed = Signal(bool, str, bool)
+    idle = Signal()
+
+    def __init__(self, parent=None, cap: int = Q.CAP):
+        super().__init__(parent)
+        self._cap = cap
+        self._service = None
+        self._worker: HardwareWorker | None = None
+        self._session_seq = 0
+        self._current_session = 0
+        self._bind_gen = 0
+        self._closed = False
+        self._loops: list[QEventLoop] = []
+
+    # ----- the executor interface -----
+    def attach(self, service) -> None:
+        self._service = service
+
+    @property
+    def worker(self) -> HardwareWorker | None:
+        return self._worker
+
+    def run(self, session, ticket) -> bool:
+        """Queue `ticket.cmd` for the worker. True: the ticket resolves later, through `_resolved`."""
+        if self._closed:
+            self._settle_closed(ticket)
+            return False
+        cmd = ticket.cmd
+        if isinstance(cmd, (C.Connect, C.ConnectOneRom)):
+            self._session_seq += 1
+            self._current_session = self._session_seq
+        elif isinstance(cmd, C.Bind):
+            self._bind_gen += 1
+        worker = self._ensure_worker(session)
+        worker.submit(ticket, cmd, self._current_session, self._bind_gen)
+        return True
+
+    def wait(self, ticket) -> None:
+        """Spin a local event loop until `ticket` is resolved (what `run_blocking` needs). User input is
+        excluded, and the loop ends if the worker thread is gone, failing the ticket instead of hanging."""
+        while not ticket.done:
+            worker = self._worker
+            if worker is None or not worker.isRunning():
+                self._settle_closed(ticket)
+                return
+            loop = QEventLoop()
+            self._loops.append(loop)
+            try:
+                loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            finally:
+                self._loops.remove(loop)
+
+    def abort(self) -> bool:
+        return self._worker.abort() if self._worker is not None else False
+
+    def shutdown(self, timeout_ms: int = 2000, abort: bool = False) -> bool:
+        """Stop the worker and join it (see `HardwareWorker.shutdown`). Later submits fail as `Closed`; results
+        still in the signal queue are not delivered to the service."""
+        self._closed = True
+        ok = self._worker.shutdown(timeout_ms, abort) if self._worker is not None else True
+        for loop in list(self._loops):
+            loop.quit()
+        return ok
+
+    # ----- internals -----
+    def _ensure_worker(self, session) -> HardwareWorker:
+        w = self._worker
+        if w is None:
+            w = HardwareWorker(session, cap=self._cap)
+            q = Qt.ConnectionType.QueuedConnection
+            w.result.connect(self._resolved, q)
+            w.failed.connect(self._resolved, q)
+            w.link_lost.connect(self.link_lost, q)
+            w.busy_changed.connect(self.busy_changed, q)
+            w.idle.connect(self.idle, q)
+            self._worker = w
+            w.start()
+        return w
+
+    def _settle_closed(self, ticket) -> None:
+        if not ticket.done:
+            ticket.failure, ticket.done = refusal(Q.CLOSED), True
+
+    @Slot(object)
+    def _resolved(self, ticket) -> None:
+        if not self._closed and self._service is not None:
+            self._service._finish(ticket)
+        for loop in list(self._loops):
+            loop.quit()

@@ -787,3 +787,94 @@ timeout 20 s default, 120 s for `write_rom` delta, 180 s for `program` (`onerom.
   `LiveSync.__init__` on a One ROM: one `read_rom` = 20 s at connect and at every bind.
 - Healthy Ostrich: a 4K block is about 45 ms (`ostrich.py:65`), so a 32K read or write is about
   0.4 s; `write_rom` with the verify pass is about 0.8 s.
+
+
+---
+
+## 8. Slice 2 as built (`hw/queue.py`, `hw/worker.py`, `hw/threaded.py`, `tests/hwfakes.py`)
+
+Status: built and tested with fakes only, not wired into the window. Nothing under `app/` imports any of it
+(a test pins that). Nothing was run on hardware or on Windows.
+
+### 8.1 What exists
+
+- `hw/queue.py`: `CommandQueue` (pure Python, one lock): URGENT / NORMAL / LOW, cap 16, `session` and `bind_gen`
+  staleness, push coalescing with every merged ticket kept as a waiter, supersession rules, one op in flight.
+- `hw/worker.py`: `HardwareWorker(QThread)`. `run()` is `run_loop(worker)`, a plain function, so the same loop can
+  run under another carrier. Signals: `result`, `failed` (a resolved ticket each), `link_lost(session, failure,
+  disconnected)`, `busy_changed(busy, label, cancellable)`, `idle`. `abort()`, `shutdown(timeout_ms, abort)`,
+  `_ORPHANS`, `reap_orphans()`.
+- `hw/threaded.py`: `ThreadedExecutor`, which plugs into `HardwareService(executor=...)`. `HardwareService` gained
+  `_finish` (callbacks and signals for a resolved ticket), deferred tickets (an executor's `run` may return True),
+  `run_blocking` waiting through `executor.wait`, and `shutdown`. The inline path is unchanged.
+- `tests/hwfakes.py`: `FakePort` (held reads, `cancel_read`, `pull`, `fail_writes_after`, recorded frames and
+  thread ids), `FakeRunner` for `OneRom(run=...)` (held command, `kill`).
+
+### 8.2 Where the code interprets or departs from sections 2 to 4
+
+1. **Push merging is tail-only.** A push merges into the queued push only if that push is the last NORMAL entry,
+   so a push never hops over a queued write or bank op ("a LivePush between two WriteRoms is kept in order").
+2. **`Bind`.** Queued pushes of its session are dropped. An older queued `Bind` of the same `bind_gen` is replaced
+   and its tickets share the new result; a `Bind` of an older generation is a different tune and its ticket is told
+   `Superseded`, not handed a `Bound` for another tune.
+3. **`SetEmulationBank` for a different bank** drops the older entry and tells its ticket `Superseded`. The same
+   bank twice is one switch with two waiters. Section 2.8 would hand the older waiter the survivor's success; for
+   PANIC that would report "switched to the safe bank" for a request that was overruled.
+4. **Cap exemptions.** URGENT, LOW and the link-control commands (`Connect`, `ConnectOneRom`, `Disconnect`, `Bind`)
+   do not count against the 16.
+5. **`TracePoll`** is refused while anything else is queued and dropped when anything else arrives (both sentences
+   of the table and of 3.2 hold). `TraceStart` and `TraceStop` drop each other while queued.
+6. **One thread for the executor's life**, started on the first command and joined by `shutdown()`. Section 2.1 says
+   one thread per connection joined at Disconnect; that needs a restart protocol with its own race, for no gain
+   while the thread idles in `take()`. A window that never touches hardware still starts no thread. The cost: the
+   window MUST call `shutdown()` at close (slice 6), see 8.4.
+7. **Session and bind numbering live in `ThreadedExecutor`** (a new session id at each `Connect`, a new `bind_gen` at
+   each `Bind`), because the slice-1 commands do not carry them. Slice 4 may move them into the commands.
+8. **`Disconnect` is NORMAL**, not URGENT: the slice-1 command has no `abort` field.
+9. **A fatal failure drops only the failing session's entries**, so a `Connect` for the next session queued behind
+   it survives. Dropped tickets get a `Cancelled` failure (`fatal=False`). "N later change(s) not sent" (3.3) is
+   the GUI's text; it can count the `Cancelled` push tickets.
+10. **`abort()` always ends the session**, even when the op finished anyway (then the result is delivered, followed
+    by `link_lost` with an `OperationCancelled` failure). That is 2.7 point 2 applied to the case where the hook did
+    not stop the op in time.
+11. `FakePort` keeps sent frames in `.frames`, not `.writes` (3.1): `SimulatedOstrich.writes` is a counter.
+12. The slice-1 guard `test_the_hw_package_starts_no_threads` now exempts `queue.py`, `worker.py` and `threaded.py`.
+
+### 8.3 Dependency on slice 3
+
+`abort()` calls `device.abort()` when the device has one (`getattr`), only for an op that is in flight and
+cancellable, never for a push, a trace op, a bank switch, `Disconnect` or `OneRomCommit`. No driver has `abort()`
+yet, so today it returns False on every real device. Until slice 3 lands: a blocked op ends by its driver timeout,
+and a cancelled read is still retried by `_write_block_once_more` (trap (b) of 2.7). The worker tests exercise the
+hook with an `abort` attached to the device object by the test.
+
+### 8.4 Exit experiment (answers D2 and open question 9, with limits)
+
+`python tests/hw_exit_experiment.py all`. OBSERVED on Linux, Python 3.13, PySide6 6.12, offscreen. Windows is
+UNKNOWN. Exit code `-6` is SIGABRT, with Qt printing "QThread: Destroyed while thread '' is still running".
+
+| Scenario at interpreter exit | Exit code |
+|---|---|
+| connected, command run, `service.shutdown()` first | 0 |
+| worker blocked in a held read, released while `shutdown()` joins | 0 |
+| worker idle in `take()`, NO shutdown | -6 |
+| worker blocked in a read, NO shutdown | -6 |
+| worker blocked, `shutdown(0)` timed out, parked in `_ORPHANS` | -6 |
+| as the previous, plus an `atexit` hook that `terminate()`s and `wait()`s parked workers | 0 |
+| the same loop under a daemon `threading.Thread`, blocked in a read | 0 |
+
+Reading (INFERRED from those rows): with a QThread carrier the process is safe only if the worker was joined.
+Parking in `_ORPHANS` keeps the wrapper alive but does not prevent the abort at exit, so the protocol of 2.10 step 7
+does not by itself make the exit abort impossible. A daemon thread never aborts at exit. The `atexit` terminate hook
+avoids the abort for a parked worker but kills a thread mid-driver-call; that is acceptable only because the
+process is exiting, and it is not in the code. Decision for the owner (open question 9): keep QThread, make
+`closeEvent` call `shutdown()` unconditionally and accept an abort-at-exit in the rare join-timeout case (or add the
+terminate hook), or switch the carrier to a daemon thread using the same `run_loop`.
+`tests/test_hw_exit.py` asserts only the two rows that exit 0 after a join.
+
+### 8.5 Left for later slices
+
+Driver cancel seams (slice 3). Connect, bind, push, trace and bank switches from the window, `DeviceInfo`-only reads
+of the device, `Progress` signals from the block loops, the busy UI, `closeEvent` policy, the "not answering"
+light and the flag that selects the executor (slices 4 to 6). The `ScanPorts` placement (worker command or the
+existing pump) is still open.

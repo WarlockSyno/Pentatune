@@ -9,6 +9,7 @@ work landed on `main`.
 
 ### Changed
 - Internal (#19, S7 slice 1): the window reaches the Ostrich and One ROM only through a new `HardwareService` (`tsmec/hw/`), which for now runs each command on the calling thread, so behaviour is unchanged; `LiveSync` is split into pure functions of the cal bytes and an I/O half. Groundwork for moving hardware I/O off the GUI thread. Tested with simulators only, not on hardware or Windows.
+- Internal (#19, S7 slice 2): a `CommandQueue` (priority classes, coalescing of queued live pushes, session and bind-generation staleness, cap) and a `HardwareWorker` QThread that owns the device session, with a `ThreadedExecutor` for `HardwareService`; not wired into the window, which still runs hardware commands inline. Tested with fake ports and a fake `onerom` runner only, not on hardware or Windows.
 - Smaller bundle (#21): `packaging/tsmec.spec` filters `a.binaries` and `a.datas` through `packaging/bundle_trim.py`,
   which drops what the app can never load: the Qt6 Quick, Qml, Pdf, VirtualKeyboard and Network libraries (and the
   PySide6 QtNetwork module), the eglfs, linuxfb, vnc, minimalegl and vkkhrdisplay platform plugins (with the eglfs

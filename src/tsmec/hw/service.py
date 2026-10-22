@@ -33,10 +33,17 @@ class Ticket:
     def __init__(self, ident: int, cmd):
         self.id, self.cmd = ident, cmd
         self.done, self.result, self.failure = False, None, None
+        self.on_result = self.on_failure = None     # set by `submit`; run once the ticket is resolved
 
 
 class InlineExecutor:
-    """Runs each command on the calling thread and reports the outcome."""
+    """Runs each command on the calling thread and reports the outcome.
+
+    The executor interface: `run(session, ticket)` resolves the ticket before it returns (and returns a falsy
+    value), or arranges for it to be resolved later and returns True ("deferred"); a deferred executor then calls
+    `service._finish(ticket)` on the GUI thread. An executor may also have `attach(service)`, called once, and
+    `wait(ticket)`, which `run_blocking` uses for a deferred ticket (`hw/threaded.py`, S7 slice 2).
+    """
 
     def run(self, session: DeviceSession, ticket: Ticket) -> None:
         try:
@@ -56,6 +63,9 @@ class HardwareService(QObject):
         self.session = DeviceSession()
         self.executor = executor or InlineExecutor()
         self._ids = itertools.count(1)
+        attach = getattr(self.executor, "attach", None)
+        if attach is not None:
+            attach(self)
 
     @classmethod
     def for_device(cls, dev, parent=None) -> HardwareService:
@@ -84,23 +94,36 @@ class HardwareService(QObject):
 
     # ----- commands -----
     def submit(self, cmd, on_result: Callable | None = None, on_failure: Callable | None = None) -> Ticket:
-        """Run `cmd`. `on_result(result)` or `on_failure(HwFailure)` is called before this returns (inline)."""
+        """Run `cmd`. `on_result(result)` or `on_failure(HwFailure)` is called before this returns (inline), or
+        later on the GUI thread when the executor defers the ticket."""
         ticket = Ticket(next(self._ids), cmd)
-        self.executor.run(self.session, ticket)
+        ticket.on_result, ticket.on_failure = on_result, on_failure
+        if not self.executor.run(self.session, ticket):
+            self._finish(ticket)
+        return ticket
+
+    def _finish(self, ticket: Ticket) -> None:
+        """Deliver a resolved ticket: its callback, then the `result` or `failed` signal."""
         if ticket.failure is None:
-            if on_result:
-                on_result(ticket.result)
+            if ticket.on_result:
+                ticket.on_result(ticket.result)
             self.result.emit(ticket)
         else:
-            if on_failure:
-                on_failure(ticket.failure)
+            if ticket.on_failure:
+                ticket.on_failure(ticket.failure)
             self.failed.emit(ticket)
-        return ticket
 
     def run_blocking(self, cmd):
         """Run `cmd` and return its result, or raise `HwError`. For flows that need the answer before they go on
         (a modal dialog, a BIN write); a threaded executor will spin a local event loop here instead."""
         ticket = self.submit(cmd)
+        if not ticket.done:                 # a deferred executor: spin a local event loop until it resolves
+            self.executor.wait(ticket)
         if ticket.failure is not None:
             raise HwError(ticket.failure)
         return ticket.result
+
+    def shutdown(self, timeout_ms: int = 2000) -> bool:
+        """Stop the executor's thread, if it has one. True when nothing is left running."""
+        stop = getattr(self.executor, "shutdown", None)
+        return True if stop is None else stop(timeout_ms)
