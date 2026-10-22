@@ -43,6 +43,16 @@ jobs:
           out=$(dist/pentatune/pentatune-cli check smoke.mpt) || [ $? -eq 1 ]
           echo "$out" | grep -q "finding(s)"
           rm -f smoke.mpt
+      - name: GUI starts on the real Windows platform plugin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # pentatune.exe is the windowed (GUI-subsystem) exe: only start it, and kill it after 8 s. QT_QPA_PLATFORM is
+          # deliberately not set, so qwindows loads; the offscreen platform (release.yml smoke, check_all) never would.
+          $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
       # ~215 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'

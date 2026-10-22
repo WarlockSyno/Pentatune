@@ -174,3 +174,15 @@ def test_flatpak_job_caches_the_user_flatpak_directory_before_installing_runtime
     assert len(cache) == 1 and install and cache[0] < install[0]
     assert steps[cache[0]]["with"]["path"] == "~/.local/share/flatpak"
     assert "kde6.10" in steps[cache[0]]["with"]["key"]
+
+
+def test_ci_starts_the_windowed_exe_on_the_real_windows_platform():
+    """#37: removing a bundled Qt file is only proven by starting the GUI with qwindows; offscreen would not load it."""
+    steps = workflow("ci.yml")["jobs"]["test-and-package"]["steps"]
+    gui = [s for s in steps if "pentatune.exe" in str(s.get("run", ""))]
+    assert len(gui) == 1
+    step = gui[0]
+    assert step["if"] == "runner.os == 'Windows'" and step["shell"] == "pwsh"
+    assert "env" not in step and "$env:QT_QPA_PLATFORM" not in step["run"]
+    assert "HasExited" in step["run"] and "Stop-Process" in step["run"]
+    assert steps.index(step) > steps.index(next(s for s in steps if "tsmec.spec" in str(s.get("run", ""))))
