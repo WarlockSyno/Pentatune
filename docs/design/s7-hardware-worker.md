@@ -967,3 +967,14 @@ throughout: when it is unknown whether bytes landed, report mixed (may be mixed)
    `Exception`). No source change for these. The flag itself is only checked as "passed through": its effect
    on a real Windows console is UNKNOWN here.
 
+### 8.9 Slice 1 and 2 mutation survivors, covered (issue #33)
+
+`tests/test_hw_review_gaps.py` (synthetic tune, `SimulatedOstrich`, `FakeRunner`, no source change) pins the
+survivors the slice 1 and slice 2 reviews listed. `FakeTool(restarts=True)` now models a One ROM that restarts
+after `program`, reports the new firmware and answers `peek`/`poke` only after another `scan`, which is what makes
+the re-detect after `onerom_commit` observable. Each test's docstring names the mutant it kills. Two of them
+(`ThreadedExecutor.wait` with a gone worker, `shutdown` quitting a nested loop) would hang on their mutant, so
+they carry a 30 s single-shot failure backstop that never fires on a passing run. One finding: `_trace_failed`'s
+own `trace_timer.stop()` is redundant with the one in `ostrich_disconnect`, so only a test that stubs
+`_ostrich_failed` can see it.
+

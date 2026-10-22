@@ -15,9 +15,13 @@ SCAN = "One ROM Fire 28 C - Firmware: v0.8.0 State: Running Serial: FC9D67248E8E
 class FakeTool:
     """Answers scan / peek / poke / program like the CLI manual describes, over a 32K image."""
 
-    def __init__(self, image: bytes, state="Running", file_output=True):
+    def __init__(self, image: bytes, state="Running", file_output=True, restarts=False):
         self.image, self.flash = bytearray(image), bytes(image)
         self.state, self.file_output, self.calls = state, file_output, []
+        # restarts=True models the board after `program`: it restarts, reports the freshly programmed firmware
+        # (v0.9.0) and answers nothing else until it has been scanned again, so a caller that does not
+        # re-detect after a commit cannot read the image back (`DeviceSession.onerom_commit` re-detects).
+        self.restarts, self.rescan_needed, self.fw = restarts, False, "v0.8.0"
 
     def __call__(self, argv, timeout):
         a = argv[1:]
@@ -26,7 +30,10 @@ class FakeTool:
         self.calls.append(a)
         cmd, opt = a[0], dict(zip(a[1::2], a[2::2]))
         if cmd == "scan":
-            return 0, SCAN.replace("Running", self.state)
+            self.rescan_needed = False
+            return 0, SCAN.replace("Running", self.state).replace("v0.8.0", self.fw)
+        if self.rescan_needed and cmd in ("peek", "poke"):
+            return 1, "no One ROM found: the board restarted, scan again"
         if cmd == "peek":
             off, n = int(opt["--address"], 16), int(opt["--length"])
             data = bytes(self.image[off:off + n])
@@ -45,6 +52,8 @@ class FakeTool:
             assert spec["type"] == "27256" and opt["--plugin"] == "usb" and opt["--board"] == "fire-28-c"
             self.flash = Path(spec["file"]).read_bytes()
             self.image = bytearray(self.flash)
+            if self.restarts:
+                self.rescan_needed, self.fw = True, "v0.9.0"
             return 0, "programmed"
         return 1, "unknown command"
 
