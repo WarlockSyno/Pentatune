@@ -1,4 +1,6 @@
 """#24: settings live under Pentatune/Pentatune; old tsmec/suite keys are copied once, never touched."""
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import QSettings
 
@@ -15,7 +17,7 @@ def ini_scope(tmp_path, monkeypatch):
 
 def _old(tmp_path):
     s = QSettings(QSettings.IniFormat, QSettings.UserScope, "tsmec", "suite")
-    assert s.fileName().startswith(str(tmp_path))          # never the real user settings
+    assert Path(s.fileName()).resolve().is_relative_to(tmp_path.resolve())   # never the real user settings
     s.setValue("wb_port", "COM7")
     s.setValue("units/temp", "C")
     s.sync()
@@ -56,7 +58,7 @@ def test_env_override_wins_and_never_migrates(ini_scope, monkeypatch):
     override = ini_scope / "override.ini"
     monkeypatch.setenv("TSMEC_SETTINGS", str(override))
     s = open_settings()
-    assert s.fileName() == str(override) and s.allKeys() == []
+    assert Path(s.fileName()).resolve() == Path(override).resolve() and s.allKeys() == []
 
 
 def test_both_modules_use_it(ini_scope):
