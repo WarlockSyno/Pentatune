@@ -244,8 +244,10 @@ def _s19(data: bytes, addr=0x8000) -> str:
 class FakeAsx:
     """Plays as6811 and aslink. Each tool can fail (return code) or skip writing its output."""
 
-    def __init__(self, out, as_rc=0, link_rc=0, link_text="", write_s19=True, s19_age=None):
+    def __init__(self, out, as_rc=0, link_rc=0, link_text="", write_s19=True, s19_age=None,
+                 s19_despite_rc=False):
         self.out, self.as_rc, self.link_rc, self.link_text = out, as_rc, link_rc, link_text
+        self.s19_despite_rc = s19_despite_rc        # aslink writes its output and still exits nonzero (warnings)
         self.write_s19, self.s19_age, self.calls = write_s19, s19_age, []
 
     def __call__(self, argv, **kw):
@@ -257,7 +259,7 @@ class FakeAsx:
                 (self.out / "smec.rel").write_text("rel")
                 (self.out / "smec.lst").write_text("lst")
             return subprocess.CompletedProcess(argv, self.as_rc, "", "as6811 failed" if self.as_rc else "")
-        if self.write_s19 and self.link_rc == 0:
+        if self.write_s19 and (self.link_rc == 0 or self.s19_despite_rc):
             p = self.out / "smec.s19"
             p.write_text(_s19(b"\x01\x02\x03"))
             if self.s19_age is not None:

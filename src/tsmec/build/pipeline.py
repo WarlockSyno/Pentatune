@@ -67,21 +67,46 @@ def asxxxx_available(asx_dir: Path | None = None) -> bool:
     return asx_dir is not None or shutil.which("as6811") is not None
 
 
+def _asx_diagnostics(text: str) -> tuple[list[str], list[str]]:
+    """The `?ASxxxx-` / `?ASlink-` marker lines of a tool's output as (errors, warnings)."""
+    marks = [l.strip() for l in text.splitlines() if l.lstrip().startswith("?AS")]
+    return [l for l in marks if "-Error" in l], [l for l in marks if "-Warning" in l]
+
+
+def _asx_failed(returncode: int, text: str) -> bool:
+    """Did an ASxxxx tool fail? Judged by its diagnostics, not the exit code alone: aslink exits 2 for
+    a run that only printed `?ASlink-Warning-` lines (measured with V5.50) and still writes its output.
+    Any error line fails; a nonzero exit passes only when it came with warnings and no errors."""
+    errors, warnings = _asx_diagnostics(text)
+    if errors:
+        return True
+    return returncode != 0 and not warnings
+
+
+_STALE_OUTPUTS = ("smec.rel", "smec.s19", "smec.lst", "smec.map", "smec.sym", "link.log")
+
+
 def _assemble_asxxxx(out_dir: Path, asx_dir: Path | None) -> bytes:
-    """Assemble and link with ASxxxx. A stale smec.rel/s19/lst from an earlier build is deleted first,
-    and either tool failing, or an S19 that is missing or older than the source, is an error: a
-    failed link must never hand back the previous image."""
-    for stale in ("smec.rel", "smec.s19", "smec.lst"):
-        (out_dir / stale).unlink(missing_ok=True)
+    """Assemble and link with ASxxxx. Stale outputs from an earlier build are deleted first (an
+    undeletable one is a BuildError), and either tool failing, or an S19 that is missing or older than the
+    source, is an error: a failed link must never hand back the previous image. A run that only printed
+    warnings counts as a success even when the tool exits nonzero (see `_asx_failed`). The S19-older-than-
+    source check is kept as a cheap second guard in case an output ever survives the cleanup."""
+    for stale in _STALE_OUTPUTS:
+        try:
+            (out_dir / stale).unlink(missing_ok=True)
+        except OSError as e:
+            raise BuildError(f"Cannot remove the old {stale} in {out_dir} ({e.strerror or e}); "
+                             "is the build folder read-only? Nothing was built.") from e
     r = proc.run_tool([_tool("as6811", asx_dir), "-z", "-l", "-o", "-s", "smec.asm"], cwd=out_dir)
     text = (r.stdout or "") + (r.stderr or "")
     errs = [l for l in text.splitlines() if "error" in l.lower() or l.lstrip().startswith("<")]
-    if errs or r.returncode != 0:
+    if errs or _asx_failed(r.returncode, text):
         raise BuildError(f"Assembler errors (as6811 exit code {r.returncode}):\n" + "\n".join(errs[:20] or text.splitlines()[-20:]))
     r = proc.run_tool([_tool("aslink", asx_dir), "-n", "-s", "-m", "-u", "smec.rel"], cwd=out_dir)
     text = (r.stdout or "") + (r.stderr or "")
     (out_dir / "link.log").write_text(text, encoding="utf-8")
-    if r.returncode != 0:
+    if _asx_failed(r.returncode, text):
         raise BuildError(f"Linker failed (aslink exit code {r.returncode}):\n" + "\n".join(text.splitlines()[-20:]))
     s19, asm = out_dir / "smec.s19", out_dir / "smec.asm"
     if not s19.exists():

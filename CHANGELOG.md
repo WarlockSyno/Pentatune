@@ -61,6 +61,14 @@ work landed on `main`.
   log say none was taken and why, and "Before auto tune" and "Before taking tables from the Ostrich" ask
   whether to continue without one. The remaining bare `except Exception: pass` handlers now say why
   swallowing is correct. (#25)
+- ASxxxx build (#29): `aslink` exits 2 on a run that only printed `?ASlink-Warning-` lines (measured, V5.50)
+  while still writing the S19; that no longer fails the build. Failure is judged by `?AS...-Error` lines,
+  and a nonzero exit only counts with no warning to explain it. An undeletable stale output is a clear
+  BuildError, and stale `smec.map`, `smec.sym` and `link.log` are cleared too.
+- Review leftovers (#31): a live push that fails before any chunk is ACKed no longer says "stopped partway",
+  and an ACKed chunk that fails its read-back now does; `atomic_write` fsyncs the folder and sweeps stale
+  temp files; typed and pasted numbers reject underscores (`1_0`); a history index with non-dict entries is
+  moved aside as corrupt; swallowed close errors in the SMEC link are logged at debug.
 - Protect the user's tune (issue #16). Open BIN no longer points Save at the template or any existing
   file (a BIN and tune that share a name now give `<name>-from-bin.mpt`). A save keeps a History copy of
   the file it replaces when that differs from the newest snapshot. Save returns whether it worked: a cancelled review or

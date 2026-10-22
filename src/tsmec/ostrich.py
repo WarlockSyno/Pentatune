@@ -107,6 +107,7 @@ class Ostrich:
             port = serial.Serial(port, BAUD, timeout=timeout, write_timeout=max(timeout, WRITE_TIMEOUT_MIN))
         self.port = port
         self.version = ""
+        self.chunk_acked = False    # set by write() once a 'W' chunk was ACKed, even if its verify then fails
 
     def close(self):
         try:
@@ -240,12 +241,14 @@ class Ostrich:
     @_untraced
     def write(self, addr: int, data: bytes, verify: bool = True) -> None:
         _check_range(addr, len(data))
+        self.chunk_acked = False
         for i in range(0, len(data), SMALL_MAX):
             chunk = data[i:i + SMALL_MAX]
             a = addr + i
             req = bytes([ord("W"), len(chunk), a >> 8, a & 0xFF]) + chunk
             self.port.write(req + bytes([_cs(req)]))
             self._ack(f"write {a:#06x}")
+            self.chunk_acked = True         # the bytes are in the ROM now, whatever the read-back says
             if verify and self.read(a, len(chunk)) != chunk:
                 raise OstrichError(f"verify failed at {a:#06x}")
 
@@ -672,22 +675,26 @@ class LiveSync:
 
     def push(self) -> int:
         """Send every changed byte. Returns how many bytes went over. The tune's layout has to match
-        what the Ostrich holds (`layout_mismatches`); a write that fails partway raises PushError."""
+        what the Ostrich holds (`layout_mismatches`); a write that fails after any chunk was ACKed (including
+        a single chunk that was ACKed and then failed its read-back) raises PushError, one that failed before
+        anything was ACKed raises the plain error."""
         bad = self.layout_mismatches()
         if bad:
             raise OstrichError("the open tune's layout doesn't match the Ostrich's (" + ", ".join(bad[:5])
                                + "): nothing sent. Write a BIN built from this tune first.")
         want = self._wanted()
         sent = 0
-        partial = False     # a run longer than one 'W' command may have gone out in part
         try:
             for s, e in _runs(bytes(self.image), want):
-                partial = e - s > SMALL_MAX
-                self.dev.write(checksum.ROM_BASE + s, want[s:e])
-                self.image[s:e] = want[s:e]
-                sent += e - s
+                for cs in range(s, e, SMALL_MAX):       # one 'W' command at a time, so `sent` is exact
+                    ce = min(cs + SMALL_MAX, e)
+                    self.dev.chunk_acked = False
+                    self.dev.write(checksum.ROM_BASE + cs, want[cs:ce])
+                    self.image[cs:ce] = want[cs:ce]
+                    sent += ce - cs
         except Exception as e:
-            if not sent and not partial:
+            # Partway means some chunk was ACKed: an earlier one, or this one (ACKed, then failed verify).
+            if not sent and not getattr(self.dev, "chunk_acked", False):
                 raise
             raise PushError(f"{e}. The update stopped partway, so the Ostrich's checksum is probably bad: "
                             "the car will set code 53 at the next key-on. Reconnect and send the changes "

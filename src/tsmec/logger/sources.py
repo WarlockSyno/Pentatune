@@ -5,12 +5,15 @@ over the hi-speed logger protocol (see protocol.py).
 """
 from __future__ import annotations
 
+import logging
 import math
 import time
 from typing import Iterator, Protocol
 
 from .channels import Channel
 from .protocol import UNREADABLE, SmecLink
+
+log = logging.getLogger(__name__)
 
 
 class LogSource(Protocol):
@@ -93,15 +96,15 @@ class SerialSource:
         finally:  # the reading thread owns the port, so it shuts the link
             try:
                 self.link.close()
-            except Exception:       # never let a dead cable replace the original error or keep the port open
-                pass
+            except Exception as e:  # never let a dead cable replace the original error or keep the port open
+                log.debug("closing the SMEC link failed: %r", e)
             finally:
                 close = getattr(self.link.port, "close", None)
                 if close:
                     try:
                         close()
-                    except Exception:       # best-effort cleanup in a finally; must not mask the original error
-                        pass
+                    except Exception as e:       # best-effort cleanup in a finally; must not mask the original error
+                        log.debug("closing the serial port failed: %r", e)
 
     def close(self):
         """Ask the reading loop to stop after the current sample."""

@@ -165,7 +165,8 @@ def test_atomic_write_flushes_and_fsyncs_before_replacing(tmp_path, monkeypatch)
     monkeypatch.setattr(os, "fsync", lambda fd: (order.append("fsync"), real_fsync(fd))[1])
     monkeypatch.setattr(os, "replace", lambda a, b: (order.append("replace"), real_replace(a, b))[1])
     atomic_write(tmp_path / "x", b"data")
-    assert order == ["fsync", "replace"]
+    assert order[:2] == ["fsync", "replace"]          # file first, then the folder fsync (POSIX)
+    assert order[2:] == (["fsync"] if os.name == "posix" else [])
 
 
 def test_failed_write_keeps_the_old_file_and_cleans_up(tmp_path, monkeypatch):
