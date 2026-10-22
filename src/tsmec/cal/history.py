@@ -48,7 +48,7 @@ def _index(d: Path, repair: bool = False) -> dict:
     f = d / "index.json"
     try:
         idx = json.loads(f.read_text(encoding="utf-8"))
-        if isinstance(idx, dict):
+        if isinstance(idx, dict) and all(isinstance(v, dict) for v in idx.values()):
             return idx
     except FileNotFoundError:
         return {}

@@ -368,6 +368,8 @@ def parse_number(text: str) -> float:
     followed by three digits (`1,234`) could be 1.234 or 1234, so it is refused rather than guessed, as is
     any other comma pattern, and inf / nan / numbers too big to hold. Plain garbage raises ValueError."""
     s = text.strip()
+    if "_" in s:                    # float() would read 1_0 as 10.0
+        raise ValueError(f"'{text.strip()}' is not a number")
     if "," in s:
         m = _LONE_COMMA.match(s)
         if m and len(m.group(2)) <= 2:

@@ -20,7 +20,10 @@ The port is anything with pyserial's `write`, `read`, `baudrate` and
 """
 from __future__ import annotations
 
+import logging
 import time
+
+log = logging.getLogger(__name__)
 
 LOW_BAUD = 7812        # 7812.5 nominal; 0.006% off, well inside UART tolerance
 HIGH_BAUD = 62500
@@ -88,8 +91,8 @@ class SmecLink:
                 time.sleep(self.settle)
         try:                    # it echoed 0x12, so it may be in hi-speed mode: don't leave it there
             self.port.write(bytes([CMD_EXIT]))
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("could not send the exit byte after a failed handshake: %r", e)
         raise LinkError("ECU did not confirm hi-speed mode")
 
     def read(self, address: int) -> int:
@@ -113,8 +116,8 @@ class SmecLink:
         if self.fast:
             try:
                 self._xfer(CMD_EXIT, tries=2)
-            except Exception:       # LinkError, or pyserial's SerialException when the cable is gone
-                pass
+            except Exception as e:  # LinkError, or pyserial's SerialException when the cable is gone
+                log.debug("leaving fast mode failed on close: %r", e)
             finally:
                 self.fast = False
 
