@@ -415,18 +415,21 @@ class Ostrich:
     def write(self, addr: int, data: bytes, verify: bool = True) -> None:
         _check_range(addr, len(data))
         self.chunk_acked = False
+        sent_unacked = False
         try:
             for i in range(0, len(data), SMALL_MAX):
                 chunk = data[i:i + SMALL_MAX]
                 a = addr + i
                 req = bytes([ord("W"), len(chunk), a >> 8, a & 0xFF]) + chunk
                 self._pwrite(req + bytes([_cs(req)]))
+                sent_unacked = True             # the chunk is out; a cancel before its ACK may still have landed
                 self._ack(f"write {a:#06x}")
+                sent_unacked = False
                 self.chunk_acked = True         # the bytes are in the ROM now, whatever the read-back says
                 if verify and self.read(a, len(chunk)) != chunk:
                     raise OstrichError(f"verify failed at {a:#06x}")
         except OperationCancelled as e:
-            if self.chunk_acked:                # a chunk is in the ROM: `push_runs` says what that means
+            if self.chunk_acked or sent_unacked:   # a chunk is (or may be) in the ROM: `push_runs` says what that means
                 e.mixed = True
             raise
 

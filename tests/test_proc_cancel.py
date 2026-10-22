@@ -119,3 +119,32 @@ def test_the_timeout_still_applies_with_a_token_and_the_child_is_reaped():
     with pytest.raises(subprocess.TimeoutExpired):
         proc.run_tool(BLOCKED_CHILD, timeout=0.3, cancel=tok)
     assert tok.process.returncode is not None
+
+
+# ------------------------------------------------------------------ a grandchild that keeps the pipes open
+GRANDCHILD_HOLDS_PIPES = [sys.executable, "-c",
+                          "import subprocess, sys, threading; "
+                          "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)']); "
+                          "threading.Event().wait()"]
+
+
+def test_a_timeout_does_not_wait_for_a_grandchild_that_holds_the_pipes_open():
+    """Review of S7 slice 3: subprocess.run does not block on such a grandchild after a kill; neither may we.
+    The 8 s grandchild is a failure backstop only: the fixed path returns after about a second."""
+    import time
+    t0 = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        proc.run_tool(GRANDCHILD_HOLDS_PIPES, timeout=0.5, cancel=proc.CancelToken())
+    assert time.monotonic() - t0 < 6.0
+
+
+def test_a_cancel_does_not_wait_for_a_grandchild_that_holds_the_pipes_open():
+    import time
+    token = proc.CancelToken()
+    t, out = _in_thread(lambda: proc.run_tool(GRANDCHILD_HOLDS_PIPES, cancel=token, kill_grace=0.2))
+    assert token.attached.wait(BACKSTOP)
+    t0 = time.monotonic()
+    token.cancel()
+    t.join(BACKSTOP)
+    assert not t.is_alive() and isinstance(out[0], subprocess.CompletedProcess)
+    assert time.monotonic() - t0 < 6.0

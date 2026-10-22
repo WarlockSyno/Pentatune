@@ -92,17 +92,37 @@ def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | threading.Ev
                 now = time.monotonic()
                 if cancel.is_set():
                     cancelled_at = now if cancelled_at is None else cancelled_at
+                    if p.poll() is not None:        # the child is gone but a grandchild may hold the pipes
+                        out, err = _reap(p)
+                        break
                     if now - cancelled_at >= kill_grace:
                         p.kill()
+                        out, err = _reap(p)
+                        break
                 if timeout is not None and now - start >= timeout:
                     p.kill()
-                    p.communicate()
+                    _reap(p)
                     raise subprocess.TimeoutExpired(list(argv), timeout) from None
     except BaseException:
         p.kill()
         p.wait()
         raise
     return subprocess.CompletedProcess(list(argv), p.returncode, out, err)
+
+
+def _reap(p, grace: float = 1.0):
+    """Wait for the killed child and collect its output, but never wait on a grandchild that kept the pipes
+    open (`subprocess.run` does not block on those after a kill either): close them and move on."""
+    p.wait()
+    try:
+        return p.communicate(timeout=grace)
+    except subprocess.TimeoutExpired:
+        for stream in (p.stdout, p.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        return "", ""
 
 
 _SLICE = 0.1        # seconds between looks at the token while a cancellable child runs

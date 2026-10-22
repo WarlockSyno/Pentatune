@@ -484,3 +484,17 @@ def test_a_runner_without_a_cancel_argument_is_called_the_old_way():
     dev.detect()
     assert dev.read(0x8000, 4) == IMAGE[:4]
     dev.close()
+
+
+def test_a_cancel_after_a_small_chunk_went_out_but_before_its_ack_is_mixed():
+    """Review of S7 slice 3: the chunk is on the wire and may already be applied, so the cancel must say mixed."""
+    port = FakePort(IMAGE)
+    dev = ost.Ostrich(port)
+    port.hold()                             # the first read is the chunk's ACK
+    t, out = _in_thread(lambda: dev.write(0x8000, b"x", verify=True))
+    assert port.reached.wait(BACKSTOP)
+    assert len(port.frames) == 1            # the request was sent
+    assert dev.abort() is True
+    t.join(BACKSTOP)
+    port.release()
+    assert not t.is_alive() and isinstance(out[0], ost.OperationCancelled) and out[0].mixed
