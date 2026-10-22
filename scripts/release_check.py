@@ -29,7 +29,11 @@ def source_version(root: Path) -> str | None:
 
 def metainfo_version(root: Path) -> str | None:
     """The newest (first) `<release>` in the metainfo."""
-    rel = ET.parse(root / METAINFO).getroot().find("./releases/release")
+    try:
+        rel = ET.parse(root / METAINFO).getroot().find("./releases/release")
+    except (OSError, ET.ParseError) as e:
+        print(f"::error::cannot read {METAINFO.as_posix()}: {e}")
+        return None
     return rel.get("version") if rel is not None else None
 
 

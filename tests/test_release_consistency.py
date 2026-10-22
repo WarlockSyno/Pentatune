@@ -113,3 +113,15 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "0.2.0"
     assert RC.main(["--root", root, "version", "--tag", "v0.9.0"]) == 1
     assert RC.main(["--root", root, "assets", str(tmp_path / "none"), "0.2.0"]) == 1
+
+
+def test_missing_or_malformed_metainfo_is_an_error_not_a_traceback(tmp_path, capsys):
+    _tree(tmp_path)
+    meta = tmp_path / "packaging" / "linux" / "io.github.WarlockSyno.Pentatune.metainfo.xml"
+    meta.write_text("<component><releases>")          # not well-formed
+    assert RC.metainfo_version(tmp_path) is None
+    assert "::error::cannot read" in capsys.readouterr().out
+    meta.unlink()
+    assert RC.metainfo_version(tmp_path) is None
+    _version, errors = RC.check_version(tmp_path)
+    assert any("metainfo" in e for e in errors)

@@ -1,7 +1,7 @@
 name: release
 
 # Builds the downloadable packages and attaches them to a DRAFT GitHub release.
-#   - Push a tag like v0.1.0 (it must match [project] version in pyproject.toml): builds
+#   - Push a tag like v0.1.0 (it must be v + tsmec.__version__, which also has to match the metainfo and a CHANGELOG heading): builds
 #     everything and creates a draft release for you to review and publish.
 #   - Run it by hand (Actions > release > Run workflow): builds everything and uploads the
 #     files as workflow artifacts only. No release is created.

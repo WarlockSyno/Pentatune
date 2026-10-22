@@ -167,9 +167,10 @@ you can see it.
 #    <release version="..."> in packaging/linux/io.github.WarlockSyno.Pentatune.metainfo.xml to match,
 #    rename the CHANGELOG.md [Unreleased] section to "## [VERSION] - DATE" (its text becomes the release
 #    notes), then commit and push. `python scripts/release_check.py version` checks all of it offline.
-# 2. tag it; the tag must be "v" plus exactly that version, or the workflow stops before building
-git tag v0.1.0
-git push origin v0.1.0
+# 2. tag it; the tag must be "v" plus exactly that version (a prerelease uses the PEP 440 spelling in
+#    __version__, e.g. 0.2.0rc1 and tag v0.2.0rc1), or the workflow stops before building
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 | File on the release | Built by |
