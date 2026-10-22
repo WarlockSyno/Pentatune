@@ -21,8 +21,10 @@ Each write is read back and compared.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import sys
+import threading
 import time
 from contextlib import contextmanager
 
@@ -70,6 +72,81 @@ class RomWriteError(PushError):
     """A full ROM write stopped partway: the Ostrich may hold a mix of old and new bytes."""
 
 
+class OperationCancelled(BaseException):
+    """Another thread called `abort()` on a driver and the operation in flight gave up (S7 slice 3).
+
+    A BaseException on purpose: the retry blocks (`_write_block_once_more`) and the best-effort cleanups
+    catch `Exception`, and a cancel must never be retried or swallowed. `mixed` is True when a write was
+    already underway, so the device may hold a mix of old and new bytes; the message then carries the same
+    S6 text a `PushError` would.
+    """
+
+    def __init__(self, message: str = "The operation was cancelled.", mixed: bool = False):
+        super().__init__(message)
+        self.mixed = mixed
+
+
+class OpGuard:
+    """Which operation a driver is in, and the one place another thread may cancel it (S7 slice 3).
+
+    The operation thread brackets an operation with `enter`/`leave` (they nest) and a blocking call with
+    `begin_io`/`end_io`. `cancel` (any thread) does nothing when no operation is in flight, so a stray cancel
+    can never be left behind to poison the next one. Otherwise it latches `cancelled` until the outermost
+    operation ends, and, if a blocking call is in progress, passes it to `interrupt` while holding the lock
+    (so the call cannot finish and be followed by a stale interrupt in between). The operation thread
+    checks the latch at every blocking call and raises `OperationCancelled`.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._depth = 0
+        self._io: tuple | None = None
+        self._sent = False
+        self.cancelled = False
+
+    def enter(self) -> None:
+        with self._lock:
+            self._depth += 1
+
+    def leave(self) -> bool:
+        """End one level. At the outermost level the latch is cleared; returns True when an interrupt was
+        sent to a blocking call during the operation (the caller may have to drain what it left behind)."""
+        with self._lock:
+            self._depth = max(0, self._depth - 1)
+            if self._depth:
+                return False
+            sent, self._sent, self.cancelled, self._io = self._sent, False, False, None
+            return sent
+
+    def begin_io(self, kind: str, obj=None) -> None:
+        with self._lock:
+            if self.cancelled:
+                raise OperationCancelled()
+            self._io = (kind, obj)
+
+    def end_io(self) -> None:
+        with self._lock:
+            self._io = None
+
+    def check(self) -> None:
+        if self.cancelled:
+            raise OperationCancelled()
+
+    def cancel(self, interrupt) -> bool:
+        """True when an operation was in flight and is now cancelled; False (and nothing done) when idle."""
+        with self._lock:
+            if not self._depth:
+                return False
+            self.cancelled = True
+            if self._io is not None:
+                try:
+                    if interrupt(*self._io):
+                        self._sent = True
+                except Exception:       # a port that cannot be interrupted: the latch still ends the op
+                    log.warning("could not interrupt the blocked call", exc_info=True)
+            return True
+
+
 def _cs(data: bytes | bytearray) -> int:
     return sum(data) & 0xFF
 
@@ -80,11 +157,18 @@ def _check_range(addr: int, n: int) -> None:
         raise ValueError(f"{n} byte(s) at {addr:#06x} run past the end of the Ostrich's address space")
 
 
+def _op(fn):
+    """Run a public driver call as one cancellable operation (see `Ostrich.op`)."""
+    @functools.wraps(fn)
+    def run(self, *a, **k):
+        with self.op():
+            return fn(self, *a, **k)
+    return run
+
+
 def _untraced(fn):
     """While a trace streams, the Ostrich only listens for 't': pause it around any other command
     and start it again afterwards (only if the command worked)."""
-    import functools
-
     @functools.wraps(fn)
     def run(self, *a, **k):
         if not getattr(self, "tracing", False):
@@ -111,6 +195,74 @@ class Ostrich:
         self.port = port
         self.version = ""
         self.chunk_acked = False    # set by write() once a 'W' chunk was ACKed, even if its verify then fails
+        self._guard = OpGuard()
+
+    # ----- cancel seam (S7 slice 3) -----
+    def abort(self) -> bool:
+        """Cancel the operation in flight; callable from any thread. True when there was one.
+
+        The blocked port call (if any) is interrupted with the port's `cancel_read` / `cancel_write` and the
+        operation raises `OperationCancelled` at its next port call, never retrying. Idle (or closed) it does
+        nothing at all. It never closes the port: the thread that owns the driver does that. After a cancel the
+        device and the port are in an unknown state; reconnect.
+        """
+        return self._guard.cancel(self._interrupt)
+
+    @contextmanager
+    def op(self):
+        """Mark a stretch of work as one operation, so `abort()` has something to cancel throughout (the
+        worker wraps each command, which may call the driver several times, in one)."""
+        g = self._guard
+        g.enter()
+        try:
+            yield
+        finally:
+            if g.leave():
+                self._drain()
+
+    def _interrupt(self, kind: str, _obj) -> bool:
+        fn = getattr(self.port, "cancel_read" if kind == "read" else "cancel_write", None)
+        if fn is None:
+            return False
+        fn()
+        return True
+
+    def _drain(self) -> None:
+        """pyserial's POSIX `cancel_read` leaves a byte in an abort pipe if the read had already returned, and
+        the next read then returns short at once. Only a read drains it, so do one with no timeout, then flush
+        (the cancel killed the framing anyway). Runs on the operation's own thread, after the operation."""
+        p = self.port
+        try:
+            if hasattr(p, "timeout"):
+                old, p.timeout = p.timeout, 0
+                try:
+                    p.read(1)
+                finally:
+                    p.timeout = old
+            else:
+                p.read(1)
+            p.reset_input_buffer()
+        except Exception:       # a closed or dead port has nothing left to drain
+            pass
+
+    def _pread(self, n: int) -> bytes:
+        g = self._guard
+        g.begin_io("read")
+        try:
+            r = self.port.read(n)
+        finally:
+            g.end_io()
+        g.check()
+        return r
+
+    def _pwrite(self, data) -> None:
+        g = self._guard
+        g.begin_io("write")
+        try:
+            self.port.write(data)
+        finally:
+            g.end_io()
+        g.check()
 
     def close(self):
         try:
@@ -119,7 +271,7 @@ class Ostrich:
             pass
 
     def _read(self, n: int, what: str) -> bytes:
-        r = self.port.read(n)
+        r = self._pread(n)
         if len(r) != n:
             try:
                 self.port.reset_input_buffer()   # a late reply must not be taken as the next command's answer
@@ -133,9 +285,10 @@ class Ostrich:
         if r[0] != OK:
             raise OstrichError(f"{what}: Ostrich answered {r!r} instead of 'O' (checksum or command rejected)")
 
+    @_op
     def detect(self) -> str:
         self.port.reset_input_buffer()
-        self.port.write(b"VV")
+        self._pwrite(b"VV")
         r = self._read(3, "version")
         if r[2] != OK or r[0] < 20:
             raise OstrichError(f"not an Ostrich 2.0 (version reply {r.hex(' ')})")
@@ -143,18 +296,20 @@ class Ostrich:
         return self.version
 
     # ----- bulk -----
+    @_op
     @_untraced
     def read_rom(self, size: int = ROM_SIZE) -> bytes:
         out = bytearray()
         for addr in range(0x10000 - size, 0x10000, BLOCK):
             req = bytes([ord("Z"), ord("R"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF])
-            self.port.write(req + bytes([_cs(req)]))
+            self._pwrite(req + bytes([_cs(req)]))
             data = self._read(BLOCK + 1, f"read {addr:#06x}")
             if _cs(data[:-1]) != data[-1]:
                 raise OstrichError(f"read {addr:#06x}: checksum mismatch")
             out += data[:-1]
         return bytes(out)
 
+    @_op
     @_untraced
     def write_rom(self, image: bytes, verify: bool = True) -> None:
         size = len(image)
@@ -169,7 +324,9 @@ class Ostrich:
                 self._write_block_once_more(base + off, image[off:off + BLOCK], i, total)
         except Exception:
             raise
-        except BaseException:               # Ctrl-C or a cancelled write: no RomWriteError, but still say it
+        except OperationCancelled as e:     # abort(): never retried; say what the Ostrich may hold now
+            raise self._cancelled_partway(e, started, total, base + (started - 1) * BLOCK) from e
+        except BaseException:               # Ctrl-C: no RomWriteError, but still say it
             if started:
                 sys.stderr.write((_FIRST_BLOCK_NOTE if started == 1 else _MIXED_NOTE) + "\n")
             raise
@@ -178,12 +335,23 @@ class Ostrich:
         bad = self._bad_blocks(image)
         for addr in bad:                    # one retry of just the blocks that came back wrong
             off = addr - base
-            self._write_block_once_more(addr, image[off:off + BLOCK], off // BLOCK + 1, total)
+            try:
+                self._write_block_once_more(addr, image[off:off + BLOCK], off // BLOCK + 1, total)
+            except OperationCancelled as e:
+                raise self._cancelled_partway(e, off // BLOCK + 1, total, addr) from e
         if bad and (still := self._bad_blocks(image, only=bad)):
             got = {a: self._read_block(a) for a in still}
             mism = [(a + i, image[a - base + i], got[a][i]) for a in still for i in range(BLOCK)
                     if got[a][i] != image[a - base + i]]
             raise VerifyError(still, mism[:16], len(mism))
+
+    @staticmethod
+    def _cancelled_partway(e: OperationCancelled, number: int, total: int, addr: int) -> OperationCancelled:
+        """A cancel during a block write: the same S6 text a failed retry gets, `mixed` set."""
+        tail = _FIRST_BLOCK_NOTE if number == 1 else _MIXED_NOTE
+        what = str(e).rstrip(".")
+        return OperationCancelled(f"{what} (block {number} of {total}, {addr:#06x}). "
+                                  f"The ROM write stopped partway. {tail}", mixed=True)
 
     def _write_block_once_more(self, addr: int, data: bytes, number: int, total: int):
         """Send one 4K block; if it isn't acknowledged, clear both serial buffers, pause briefly and send it
@@ -212,12 +380,12 @@ class Ostrich:
 
     def _write_block(self, addr: int, data: bytes):
         req = bytes([ord("Z"), ord("W"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF]) + bytes(data)
-        self.port.write(req + bytes([_cs(req)]))
+        self._pwrite(req + bytes([_cs(req)]))
         self._ack(f"write {addr:#06x}")
 
     def _read_block(self, addr: int) -> bytes:
         req = bytes([ord("Z"), ord("R"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF])
-        self.port.write(req + bytes([_cs(req)]))
+        self._pwrite(req + bytes([_cs(req)]))
         data = self._read(BLOCK + 1, f"read {addr:#06x}")
         if _cs(data[:-1]) != data[-1]:
             raise OstrichError(f"read {addr:#06x}: checksum mismatch")
@@ -229,37 +397,45 @@ class Ostrich:
         return [a for a in addrs if self._read_block(a) != bytes(image[a - base:a - base + BLOCK])]
 
     # ----- small -----
+    @_op
     @_untraced
     def read(self, addr: int, n: int) -> bytes:
         if not 1 <= n <= 256:
             raise ValueError("read 1 to 256 bytes at a time")
         _check_range(addr, n)
         req = bytes([ord("R"), n & 0xFF, addr >> 8, addr & 0xFF])
-        self.port.write(req + bytes([_cs(req)]))
+        self._pwrite(req + bytes([_cs(req)]))
         data = self._read(n + 1, f"read {addr:#06x}")
         if _cs(data[:-1]) != data[-1]:
             raise OstrichError(f"read {addr:#06x}: checksum mismatch")
         return data[:-1]
 
+    @_op
     @_untraced
     def write(self, addr: int, data: bytes, verify: bool = True) -> None:
         _check_range(addr, len(data))
         self.chunk_acked = False
-        for i in range(0, len(data), SMALL_MAX):
-            chunk = data[i:i + SMALL_MAX]
-            a = addr + i
-            req = bytes([ord("W"), len(chunk), a >> 8, a & 0xFF]) + chunk
-            self.port.write(req + bytes([_cs(req)]))
-            self._ack(f"write {a:#06x}")
-            self.chunk_acked = True         # the bytes are in the ROM now, whatever the read-back says
-            if verify and self.read(a, len(chunk)) != chunk:
-                raise OstrichError(f"verify failed at {a:#06x}")
+        try:
+            for i in range(0, len(data), SMALL_MAX):
+                chunk = data[i:i + SMALL_MAX]
+                a = addr + i
+                req = bytes([ord("W"), len(chunk), a >> 8, a & 0xFF]) + chunk
+                self._pwrite(req + bytes([_cs(req)]))
+                self._ack(f"write {a:#06x}")
+                self.chunk_acked = True         # the bytes are in the ROM now, whatever the read-back says
+                if verify and self.read(a, len(chunk)) != chunk:
+                    raise OstrichError(f"verify failed at {a:#06x}")
+        except OperationCancelled as e:
+            if self.chunk_acked:                # a chunk is in the ROM: `push_runs` says what that means
+                e.mixed = True
+            raise
 
     # ----- banks (Ostrich 2.0 holds eight 64K banks, 0-7) -----
     def _bank_cmd(self, *body: int) -> None:
         req = bytes([ord("B"), *body])
-        self.port.write(req + bytes([_cs(req)]))
+        self._pwrite(req + bytes([_cs(req)]))
 
+    @_op
     @_untraced
     def set_rw_bank(self, n: int) -> None:
         """Bank that reads and writes go to (volatile, resets to 0 at power-up)."""
@@ -267,6 +443,7 @@ class Ostrich:
         self._bank_cmd(ord("R"), n)
         self._ack(f"select R/W bank {n}")
 
+    @_op
     @_untraced
     def set_emulation_bank(self, n: int) -> None:
         """Bank the ECU sees, switched instantly (volatile)."""
@@ -274,11 +451,13 @@ class Ostrich:
         self._bank_cmd(ord("E"), n)
         self._ack(f"emulate bank {n}")
 
+    @_op
     @_untraced
     def rw_bank(self) -> int:
         self._bank_cmd(ord("R"), ord("R"))
         return self._read(1, "read R/W bank")[0]
 
+    @_op
     @_untraced
     def emulation_bank(self) -> int:
         self._bank_cmd(ord("E"), ord("R"))
@@ -289,6 +468,7 @@ class Ostrich:
         if not 0 <= n <= 7:
             raise ValueError("Ostrich banks are 0 to 7")
 
+    @_op
     @_untraced
     def write_bank(self, n: int, image: bytes, verify: bool = True) -> None:
         """Write a whole BIN into bank n, leaving the R/W bank where it was."""
@@ -299,6 +479,7 @@ class Ostrich:
                 raise OstrichError(f"asked for bank {n} but the Ostrich reports bank {self.rw_bank()}; nothing written")
             self.write_rom(image, verify)
 
+    @_op
     @_untraced
     def copy_bank(self, src: int, dst: int, verify: bool = True) -> None:
         """Copy one bank's 32K image to another, leaving the R/W bank where it was."""
@@ -308,6 +489,7 @@ class Ostrich:
             img = self.read_rom()
         self.write_bank(dst, img, verify)
 
+    @_op
     @_untraced
     def read_bank(self, n: int) -> bytes:
         """Read bank n's 32K image, leaving the R/W bank where it was."""
@@ -323,7 +505,9 @@ class Ostrich:
         wrong first."""
         try:
             yield
-        except BaseException:
+        except BaseException as exc:
+            if isinstance(exc, OperationCancelled) or self._guard.cancelled:
+                raise                   # cancel means abandon: no more port traffic, the owner closes the port
             try:
                 self._restore_rw(before)
             except Exception as e2:     # already unwinding from the work's error, which is re-raised below
@@ -339,6 +523,7 @@ class Ostrich:
             self.set_rw_bank(bank)
 
     # ----- trace: which ROM addresses the ECU is reading right now -----
+    @_op
     def start_trace(self, start: int, end: int, per_packet: int = 16) -> None:
         """Stream address hits inside [start, end] (nonredundant, absolute, 3-byte).
 
@@ -348,7 +533,7 @@ class Ostrich:
         req = bytes([ord("T"), x1, 0, 0, per_packet, 0,
                      start >> 16, (start >> 8) & 0xFF, start & 0xFF, end >> 16, (end >> 8) & 0xFF, end & 0xFF])
         self.port.reset_input_buffer()
-        self.port.write(req + bytes([_cs(req)]))
+        self._pwrite(req + bytes([_cs(req)]))
         self._ack("start trace")
         self._trace_buf = bytearray()
         self._trace_args = (start, end, per_packet)
@@ -365,14 +550,15 @@ class Ostrich:
         del self._trace_buf[:n]
         return hits
 
+    @_op
     def stop_trace(self) -> None:
         """Soft stop: the packet in progress finishes, then 'O'."""
         if not getattr(self, "tracing", False):
             return
-        self.port.write(b"t")
+        self._pwrite(b"t")
         self.tracing = False
         for _ in range(4096):  # drain hits until the ack lands on a tuple boundary
-            b = self.port.read(1)
+            b = self._pread(1)
             if not b:
                 break
             if b[0] == OK and len(self._trace_buf) % 3 == 0:

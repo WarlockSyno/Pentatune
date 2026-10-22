@@ -17,17 +17,22 @@ is part of a bigger chip).
 """
 from __future__ import annotations
 
+import inspect
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import proc
-from .ostrich import ROM_BASE, ROM_SIZE, OstrichError
+from .ostrich import ROM_BASE, ROM_SIZE, OperationCancelled, OpGuard, OstrichError, _op
 
 CHIP = "27256"
+# onerom commands that rewrite the board's flash. Killing one could corrupt or brick the board (UNKNOWN), so
+# these never get a cancel token: `abort()` cannot reach them and `_cli` offers no way to ask for one.
+_FLASH_COMMANDS = frozenset({"program"})
 
 
 class OneRomError(OstrichError):
@@ -37,6 +42,13 @@ class OneRomError(OstrichError):
 _SCAN = re.compile(r"One ROM\s+(?P<board>Fire\s+\d+\s*\w*)\s*-\s*Firmware:\s*(?P<fw>v?[\d.]+)"
                    r"\s+State:\s*(?P<state>\w+)\s+Serial:\s*(?P<serial>\S+)", re.I)
 _HEXLINE = re.compile(r"^\s*0x[0-9a-fA-F]+\s+((?:[0-9a-fA-F]{2}\s+)+)")
+
+
+def _takes_cancel(run) -> bool:
+    try:
+        return "cancel" in inspect.signature(run).parameters
+    except (TypeError, ValueError):     # a callable with no inspectable signature: call it the old way
+        return False
 
 
 def find_tool() -> str | None:
@@ -69,6 +81,10 @@ class OneRom:
             raise OneRomError("The onerom tool isn't installed (onerom.org); or set TSMEC_ONEROM to it")
         self.serial = serial
         self._run = run or self._subprocess
+        # A runner that takes a `cancel` argument is handed the token of a cancellable command so `abort()` can
+        # kill its child; one that does not (a test's fake) is called as before.
+        self._runner_cancels = _takes_cancel(self._run)
+        self._guard = OpGuard()
         self.version = ""
         self.board = ""
         self.uncommitted = False     # live changes not yet saved to the board's flash
@@ -76,24 +92,58 @@ class OneRom:
 
     # ----- the CLI -----
     @staticmethod
-    def _subprocess(args: list[str], timeout: float) -> tuple[int, str]:
-        p = proc.run_tool(args, timeout=timeout)
+    def _subprocess(args: list[str], timeout: float, cancel: proc.CancelToken | None = None) -> tuple[int, str]:
+        p = proc.run_tool(args, timeout=timeout, cancel=cancel)     # cancel None: a plain, unkillable run
         return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+    # ----- cancel seam (S7 slice 3) -----
+    def abort(self) -> bool:
+        """Kill the `onerom` child of the operation in flight; callable from any thread. True when there was
+        an operation. Idle, it does nothing. The flash commit (`commit`, the `program` command) is never
+        cancellable: while it runs this returns False without touching it. A killed `poke` may leave the live
+        image half updated (UNKNOWN); the operation then raises `OperationCancelled(mixed=True)`."""
+        return self._guard.cancel(self._interrupt)
+
+    @contextmanager
+    def op(self):
+        """Mark a stretch of work as one cancellable operation (the worker wraps each command in one)."""
+        self._guard.enter()
+        try:
+            yield
+        finally:
+            self._guard.leave()
+
+    @staticmethod
+    def _interrupt(_kind: str, token) -> bool:
+        token.cancel()
+        return True
 
     def _cli(self, *args: str, timeout: float = 20.0, yes: bool = False) -> str:
         glob = (["--serial", self.serial] if self.serial else []) + (["--yes"] if yes else [])  # before the command
         argv = [self.tool, *glob, *args]
+        g = self._guard
+        cancellable = args[0] not in _FLASH_COMMANDS
+        token = proc.CancelToken() if cancellable else None    # the flash commit never gets one
+        if cancellable:
+            g.begin_io("child", token)                # raises OperationCancelled if already cancelled
         try:
-            code, out = self._run(argv, timeout)
+            code, out = (self._run(argv, timeout, cancel=token) if token and self._runner_cancels
+                         else self._run(argv, timeout))
         except subprocess.TimeoutExpired:
             raise OneRomError(f"onerom {args[0]} timed out") from None
         except OSError as e:
             raise OneRomError(f"couldn't run onerom: {e}") from None
+        finally:
+            if cancellable:
+                g.end_io()
+        if cancellable:
+            g.check()                                  # killed, or told to stop as it finished: not a failure
         if code != 0:
             raise OneRomError(f"onerom {' '.join(args[:2])} failed: {out.strip()[-300:]}")
         return out
 
     # ----- Ostrich-compatible calls -----
+    @_op
     def detect(self) -> str:
         found = parse_scan(self._cli("scan"))
         if self.serial:
@@ -120,6 +170,7 @@ class OneRom:
             raise ValueError(f"{n} byte(s) at {addr:#06x} are outside the 32K ROM (0x8000-0xFFFF)")
         return off
 
+    @_op
     def read(self, addr: int, n: int) -> bytes:
         off = self._offset(addr, n)
         out = self._tmp / "peek.bin"
@@ -133,18 +184,29 @@ class OneRom:
             raise OneRomError(f"read {n} byte(s) at {addr:#06x}, got {len(data)}")
         return data
 
+    @_op
     def read_rom(self, size: int = ROM_SIZE) -> bytes:
         return self.read(ROM_BASE + ROM_SIZE - size, size)
 
+    def _poke(self, *args: str, timeout: float = 20.0) -> None:
+        try:
+            self._cli("poke", *args, timeout=timeout)
+        except OperationCancelled as e:
+            raise OperationCancelled(f"{e} A write to the One ROM was cut short, so its live image may hold a mix "
+                                     "of old and new bytes. Reconnect and write the full image again before "
+                                     "key-on.", mixed=True) from e
+
+    @_op
     def write(self, addr: int, data: bytes, verify: bool = True) -> None:
         off = self._offset(addr, len(data))
         src = self._tmp / "poke.bin"
         src.write_bytes(bytes(data))
         self.uncommitted = True
-        self._cli("poke", "--address", hex(off), "--input", str(src))
+        self._poke("--address", hex(off), "--input", str(src))
         if verify and self.read(addr, len(data)) != bytes(data):
             raise OneRomError(f"verify failed at {addr:#06x}")
 
+    @_op
     def write_rom(self, image: bytes, verify: bool = True) -> None:
         """Make the served image `image` (live, RAM only): only the bytes that differ go over."""
         if len(image) != ROM_SIZE:
@@ -152,7 +214,7 @@ class OneRom:
         src = self._tmp / "image.bin"
         src.write_bytes(bytes(image))
         self.uncommitted = True
-        self._cli("poke", "--address", "0", "--input", str(src), "--delta", timeout=120)
+        self._poke("--address", "0", "--input", str(src), "--delta", timeout=120)
         if verify and self.read_rom() != bytes(image):
             raise OneRomError("verify failed after writing the image")
 

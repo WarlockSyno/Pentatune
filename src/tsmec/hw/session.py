@@ -16,12 +16,29 @@ class DeviceSession:
         self.device = None                  # Ostrich | OneRom | None
         self.sync: ImageSync | None = None  # set by Bind
 
+    def abort(self) -> bool:
+        """Call the connected driver's cross-thread cancel seam, if it has one (S7 slice 3).
+
+        This method never closes the device. The worker owns teardown and closes it after the abandoned command
+        has unwound. The optional lookup keeps tiny fake devices usable.
+        """
+        dev = self.device
+        hook = getattr(dev, "abort", None) if dev is not None else None
+        if hook is None:
+            return False
+        return hook() is not False
+
     def execute(self, cmd):
         try:
             handler = _HANDLERS[type(cmd)]
         except KeyError:
             raise TypeError(f"unknown hardware command {type(cmd).__name__}") from None
-        return handler(self, cmd)
+        dev = None if isinstance(cmd, _NO_SCOPE) else self.device
+        scope = getattr(dev, "op", None)            # fakes have none
+        if scope is None:
+            return handler(self, cmd)
+        with scope():                               # one operation for `abort()` to cancel, driver call gaps included
+            return handler(self, cmd)
 
     def _dev(self):
         if self.device is None:
@@ -45,7 +62,7 @@ class DeviceSession:
             dev = ostrich.Ostrich(cmd.port)
         try:
             dev.detect()
-        except Exception:
+        except BaseException:       # BaseException: a cancelled detect is not a reason to keep the port open
             dev.close()      # don't keep the port open (Windows would then refuse it)
             raise
         self.device, self.sync = dev, None
@@ -161,6 +178,9 @@ class DeviceSession:
         return C.CheckReport(hwcheck.ostrich_check(cmd.target, cmd.cal, progress=cmd.progress,
                                                    port_name=cmd.port_name))
 
+
+# Link control and the flash commit are not cancellable operations (design 2.3): no scope for `abort()`.
+_NO_SCOPE = (C.Connect, C.ConnectOneRom, C.Disconnect, C.OneRomCommit)
 
 _HANDLERS = {
     C.Connect: DeviceSession.connect, C.ConnectOneRom: DeviceSession.connect_onerom,

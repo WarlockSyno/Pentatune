@@ -17,7 +17,7 @@ from .. import ostrich
 from ..build import checksum
 from ..cal.binimage import cal_bytes
 from ..cal.parser import CalFile
-from ..ostrich import ROM_SIZE, OstrichError, PushError
+from ..ostrich import ROM_SIZE, OperationCancelled, OstrichError, PushError
 
 
 class Probe(NamedTuple):
@@ -97,6 +97,13 @@ def push_runs(dev, image: bytearray, want: bytes, account: Callable[[int], None]
         raise PushError(f"{e}. The update stopped partway, so the Ostrich's checksum is probably bad: "
                         "the car will set code 53 at the next key-on. Reconnect and send the changes "
                         "again (or write a BIN) before you turn the key off.") from e
+    except OperationCancelled as e:
+        # A cancel never retries. Once a chunk went out the Ostrich holds a mix: same text as a failed push.
+        if not sent and not getattr(dev, "chunk_acked", False):
+            raise
+        raise OperationCancelled(f"{e} The update stopped partway, so the Ostrich's checksum is probably bad: "
+                                 "the car will set code 53 at the next key-on. Reconnect and send the changes "
+                                 "again (or write a BIN) before you turn the key off.", mixed=True) from e
     finally:
         account(sent)
     return sent

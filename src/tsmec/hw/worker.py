@@ -23,11 +23,10 @@ Failure model (design 2.4, 2.8, 2.11):
 - A cancelled op (see `abort`) ends the session the same way, even when the op managed to succeed.
 - Exceptions never cross the thread boundary: the traceback goes to `logging`, the GUI gets an `HwFailure`.
 
-`abort()` and the driver: it calls `device.abort()` when the device has one. `Ostrich.abort()`,
-`OperationCancelled` and the `One ROM` kill seam are S7 slice 3 and do not exist yet, so today `abort()` is a no-op
-on every real device (it returns False). The worker is written against the optional hook (`getattr`), so slice 3
-needs no change here. A cancelled read is only honoured by the drivers once slice 3 lands; until then a blocked op
-ends by its own driver timeout.
+`abort()` and the driver: it calls `device.abort()` (`Ostrich.abort`, `OneRom.abort`, S7 slice 3), which makes the
+blocked serial read or the `onerom` child end at once and the op raise `OperationCancelled`; that failure carries
+`mixed=True` when a write was already underway. `DeviceSession.abort()` looks up the hook with `getattr` so fakes without one still work. A driver that answers False had nothing to cancel (its op had not started, or it is the One ROM flash
+commit): the worker then does not abandon the session.
 
 Shutdown (design 2.10): `shutdown(timeout_ms)` closes the queue (new submits refused, queued tickets cancelled),
 lets the in-flight op finish (or `abort=True` first), has the worker close the device on its way out of `run()`,
@@ -118,21 +117,25 @@ class HardwareWorker(QThread):
 
         Only a cancellable op is touched (a push, a trace op, a bank switch and the One ROM commit are not: design
         2.3), only while it is in flight (a cancel with nothing to cancel would poison the next read), and only if
-        the device has an `abort()` method (S7 slice 3). The op then ends by itself; the session is abandoned
+        the device has an `abort()` method that does not answer False (S7 slice 3). The op then ends by itself; the session is abandoned
         afterwards whatever the outcome (design 2.7).
         """
         with self._lock:
             entry = self._inflight
             if entry is None or not Q.is_cancellable(entry.cmd):
                 return False
-            hook = getattr(self.device_session.device, "abort", None)
+            hook = getattr(self.device_session, "abort", None)
             if hook is None:
                 return False
             self._aborted = True
             try:
-                hook()
+                took = hook()
             except Exception:
                 log.exception("device abort() failed")
+                took = None
+            if took is False:                   # the driver had nothing in flight to cancel
+                self._aborted = False
+                return False
             return True
 
     def shutdown(self, timeout_ms: int = 2000, abort: bool = False) -> bool:

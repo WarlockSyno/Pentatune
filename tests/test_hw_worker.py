@@ -315,10 +315,11 @@ def test_abort_does_nothing_when_idle_without_a_hook_or_during_an_uncancellable_
     port = rig.connect()
     calls = []
     assert rig.worker.abort() is False                  # idle: a stray cancel would poison the next read
+    rig.worker.device_session.device.abort = None       # a fake with no abort() (the real drivers have one since slice 3)
     port.hold()
     t = rig.submit(C.GetBanks(rw=False))
     assert port.reached.wait(WAIT)
-    assert rig.worker.abort() is False                  # in flight, but the device has no abort(): slice 3
+    assert rig.worker.abort() is False                  # in flight, but the device has no abort()
     port.release()
     rig.col.wait_resolved(t)
     rig.worker.device_session.device.abort = lambda: calls.append(1)
@@ -330,6 +331,68 @@ def test_abort_does_nothing_when_idle_without_a_hook_or_during_an_uncancellable_
     port.release()
     rig.col.wait_resolved(p)
     assert calls == [] and p.failure is None and rig.worker.session_id == 1 and not port.closed
+
+
+# ----- abort through the real drivers (S7 slice 3: Ostrich.abort / OneRom.abort, no hand-attached hook) -----
+def test_abort_stops_a_rom_write_for_good_and_the_failure_says_mixed(rig):
+    port = rig.connect()
+    port.hold(after_reads=2)                # the bank switch ack and check, then the first block's ack
+    t = rig.submit(C.WriteRom(rig.image, 0))
+    assert port.reached.wait(WAIT)
+    sent = len(port.frames)
+    assert rig.worker.abort() is True
+    rig.col.wait_kind("lost")
+    f = t.failure
+    assert f.kind == "OperationCancelled" and f.mixed and f.fatal and "stopped partway" in f.message
+    lost = rig.col.kinds("lost")[0]
+    assert lost[2].mixed and lost[2].kind == "OperationCancelled"       # the session's end carries it too
+    assert len(port.frames) == sent and port.cancel_calls == 1 and port.closed
+
+
+def test_abort_of_a_read_is_not_mixed_and_nothing_is_retried(rig):
+    port = rig.connect()
+    port.hold()
+    t = rig.submit(C.ReadRom())
+    assert port.reached.wait(WAIT)
+    assert rig.worker.abort() is True
+    rig.col.wait_kind("lost")
+    assert t.failure.kind == "OperationCancelled" and not t.failure.mixed and port.closed
+
+
+def test_abort_returns_false_when_the_driver_had_nothing_to_cancel(rig):
+    rig.connect()
+    rig.worker.device_session.device.abort = lambda: False      # the driver's answer when its op is not cancellable
+    rig.port.hold()
+    t = rig.submit(C.GetBanks(rw=False))
+    assert rig.port.reached.wait(WAIT)
+    assert rig.worker.abort() is False
+    rig.port.release()
+    rig.col.wait_resolved(t)
+    assert t.failure is None and rig.worker.session_id == 1 and not rig.port.closed      # the session was not abandoned
+
+
+def test_abort_kills_a_onerom_command_through_the_real_driver_hook(onerom_rig):
+    rig, runner = onerom_rig                # FakeRunner has no cancel argument: the op ends when released
+    runner.hold("peek")
+    t = rig.submit(C.ReadRom())
+    assert runner.reached.wait(WAIT)
+    assert rig.worker.abort() is True
+    runner.release()
+    rig.col.wait_kind("lost")
+    assert t.failure.kind == "OperationCancelled" and not t.failure.mixed and rig.worker.session_id is None
+
+
+def test_the_real_onerom_driver_also_refuses_to_cancel_the_flash_commit(onerom_rig):
+    rig, runner = onerom_rig
+    dev = rig.worker.device_session.device          # no hand-attached abort: the real OneRom.abort
+    img = rig.image
+    runner.hold("program")
+    t = rig.submit(C.OneRomCommit(img))
+    assert runner.reached.wait(WAIT)
+    assert rig.worker.abort() is False and dev.abort() is False and runner.kill_calls == 0
+    runner.release()
+    rig.col.wait_resolved(t)
+    assert t.result == C.Committed(True) and not rig.col.kinds("lost")
 
 
 # ----- priority -----

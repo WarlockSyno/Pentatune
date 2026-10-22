@@ -7,14 +7,91 @@ prints a byte the locale code page cannot decode no longer raises UnicodeDecodeE
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # 0 off Windows
 
 
-def run_tool(argv, *, cwd=None, timeout=None) -> subprocess.CompletedProcess:
-    """Run `argv`, capture stdout and stderr as text. Raises OSError / TimeoutExpired as subprocess.run does."""
-    return subprocess.run(list(argv), cwd=cwd, timeout=timeout, capture_output=True,
-                          encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+class CancelToken:
+    """Lets another thread kill the child a `run_tool(..., cancel=token)` call started (S7 slice 3).
+
+    `cancel()` is safe from any thread, before or after the child exists, and after it has exited. It
+    terminates the child at once; `run_tool` escalates to `kill()` if the child is still there `kill_grace`
+    seconds later, and reaps it, so no zombie is left and the blocked `communicate` returns. `process` is the
+    child once started (for the caller's own bookkeeping), `attached` is set when it exists.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.process: subprocess.Popen | None = None
+        self.cancelled = False
+        self.attached = threading.Event()
+        self.event = threading.Event()     # set by `cancel()`, for a caller that wants to wait on it
+
+    def cancel(self) -> None:
+        with self._lock:
+            self.cancelled = True
+            p = self.process
+        self.event.set()
+        if p is not None:
+            _terminate(p)
+
+    def _attach(self, p: subprocess.Popen) -> None:
+        with self._lock:
+            self.process = p
+            late = self.cancelled
+        self.attached.set()
+        if late:                        # cancelled before the child existed
+            _terminate(p)
+
+
+def _terminate(p: subprocess.Popen) -> None:
+    try:
+        p.terminate()
+    except OSError:                     # already gone
+        pass
+
+
+def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | None = None,
+             kill_grace: float = 2.0) -> subprocess.CompletedProcess:
+    """Run `argv`, capture stdout and stderr as text. Raises OSError / TimeoutExpired as subprocess.run does.
+
+    With `cancel`, another thread can end the child early through the token. The call then returns the
+    killed child's result as usual (a non-zero code); the caller looks at `cancel.cancelled`. Without it
+    this is exactly `subprocess.run`. Only callers whose child may be killed safely pass a token.
+    """
+    if cancel is None:
+        return subprocess.run(list(argv), cwd=cwd, timeout=timeout, capture_output=True,
+                              encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    p = subprocess.Popen(list(argv), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    cancel._attach(p)
+    start = time.monotonic()
+    cancelled_at = None
+    try:
+        while True:
+            try:
+                out, err = p.communicate(timeout=_SLICE)
+                break
+            except subprocess.TimeoutExpired:
+                now = time.monotonic()
+                if cancel.cancelled:
+                    cancelled_at = now if cancelled_at is None else cancelled_at
+                    if now - cancelled_at >= kill_grace:
+                        p.kill()
+                if timeout is not None and now - start >= timeout:
+                    p.kill()
+                    p.communicate()
+                    raise subprocess.TimeoutExpired(list(argv), timeout) from None
+    except BaseException:
+        p.kill()
+        p.wait()
+        raise
+    return subprocess.CompletedProcess(list(argv), p.returncode, out, err)
+
+
+_SLICE = 0.1        # seconds between looks at the token while a cancellable child runs
 
 
 def popen_tool(argv, **kw) -> subprocess.Popen:

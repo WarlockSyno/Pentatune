@@ -46,8 +46,9 @@ class HwFailure:
 
     @classmethod
     def from_exception(cls, e: BaseException) -> HwFailure:
-        from ..ostrich import PushError
-        return cls(message=str(e), kind=type(e).__name__, mixed=isinstance(e, PushError),
+        from ..ostrich import OperationCancelled, PushError
+        mixed = isinstance(e, PushError) or (isinstance(e, OperationCancelled) and e.mixed)
+        return cls(message=str(e), kind=type(e).__name__, mixed=mixed,
                    fatal=not isinstance(e, ValueError))
 
 
