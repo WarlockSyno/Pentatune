@@ -107,7 +107,7 @@ class HardwareCheckDialog(QDialog):
             else:
                 from ..ostrich import SimulatedOstrich, demo_image
                 target = SimulatedOstrich(demo_image(self.cal) if self.cal else None) if sim else port
-                rep = HardwareService(self).run_blocking(    # its own link, apart from the connected device
+                rep = HardwareService().run_blocking(    # its own link, apart from the connected device
                     HW.HardwareCheck(target, self.cal, self._progress, "simulated Ostrich" if sim else port)).report
         finally:
             QApplication.restoreOverrideCursor()

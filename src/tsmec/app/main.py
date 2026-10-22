@@ -3129,8 +3129,12 @@ class MainWindow(QMainWindow):
             if self.live:
                 self._ost_status()
             return
-        self.hw.submit(HW.Push(binimage.cal_bytes(self.live.cal), self.live.probes, manual),
-                       on_result=partial(self._pushed, manual), on_failure=self._ostrich_failed)
+        try:
+            cmd = HW.Push(binimage.cal_bytes(self.live.cal), self.live.probes, manual)
+        except Exception as e:       # an unencodable datum used to surface from push() into _ostrich_failed
+            self._ostrich_failed(e)
+            return
+        self.hw.submit(cmd, on_result=partial(self._pushed, manual), on_failure=self._ostrich_failed)
 
     def _pushed(self, manual: bool, result):
         n = result.sent

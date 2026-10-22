@@ -307,3 +307,14 @@ def test_banks_dialog_takes_a_service_or_an_open_device(cal):
     by_service = BanksDialog(None, svc)
     assert by_device.state.text() == by_service.state.text() == "car runs bank 0, edits go to bank 0"
     assert by_service.hw is svc and by_device.hw.device is dev
+
+
+def test_bind_selects_the_working_bank_before_reading_the_image(svc, cal, monkeypatch):
+    """Review of S7 slice 1: edits always go to the working bank, so Bind must call set_rw_bank(work_bank)."""
+    _connected(svc, cal)
+    calls = []
+    dev = svc.device
+    real = dev.set_rw_bank
+    monkeypatch.setattr(dev, "set_rw_bank", lambda n: (calls.append(n), real(n))[1])
+    svc.run_blocking(C.Bind(1))
+    assert calls == [1]

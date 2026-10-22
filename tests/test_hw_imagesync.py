@@ -146,3 +146,20 @@ def test_cal_bytes_is_the_contiguous_cal_region(cal):
     cb = cal_bytes(cal)
     img = _oracle_wanted(bytes(ost.ROM_SIZE), cal)
     assert img[:len(cb)] == cb and len(cb) == sum(d.size for _, d in ost.cal_layout(cal))
+
+
+def test_a_stale_chunk_acked_flag_does_not_turn_a_first_chunk_failure_into_a_partway_error():
+    """Review of S7 slice 1: push_runs must reset dev.chunk_acked before every chunk, so a failure before any
+    ACK keeps the plain error instead of the 'stopped partway, checksum probably bad' message."""
+    class Dev:
+        chunk_acked = True                     # left over from an earlier push
+
+        def write(self, addr, data):
+            raise ost.OstrichError("no reply")
+
+    sent = []
+    with pytest.raises(ost.OstrichError) as ei:
+        isync.push_runs(Dev(), bytearray(64), bytes([1]) + bytes(63), sent.append)
+    assert not isinstance(ei.value, ost.PushError)
+    assert str(ei.value) == "no reply"
+    assert sent == [0]
