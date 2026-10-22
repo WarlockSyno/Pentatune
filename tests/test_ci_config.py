@@ -186,3 +186,13 @@ def test_ci_starts_the_windowed_exe_on_the_real_windows_platform():
     assert "env" not in step and "$env:QT_QPA_PLATFORM" not in step["run"]
     assert "HasExited" in step["run"] and "Stop-Process" in step["run"]
     assert steps.index(step) > steps.index(next(s for s in steps if "tsmec.spec" in str(s.get("run", ""))))
+
+
+def test_ci_runs_once_per_change_not_twice_for_a_pull_request_branch():
+    """#38: `push` on every branch plus `pull_request` ran the whole matrix twice for a PR branch. Push is limited to
+    main (the build artifact and the per-OS skip budget still run there); other branches are tested by their PR."""
+    wf = workflow("ci.yml")
+    triggers = wf.get("on", wf.get(True))      # PyYAML reads the bare key `on` as the boolean True
+    assert set(triggers) == {"push", "pull_request"}
+    assert triggers["push"] == {"branches": ["main"]}
+    assert not triggers["pull_request"] or "branches" not in triggers["pull_request"]   # every PR, whatever its base

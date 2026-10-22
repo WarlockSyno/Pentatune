@@ -1,7 +1,9 @@
 name: ci
 
 on:
+  # a branch with a pull request is tested by the pull_request run only; push is for main (artifact, skip budget)
   push:
+    branches: [main]
   pull_request:
 
 permissions:
