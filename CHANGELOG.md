@@ -34,7 +34,7 @@ work landed on `main`.
   into a skip, which could hide a real failure. Fixture-backed tests now declare it with
   `@pytest.mark.needs_fixtures(...)` (or `skip_without_fixtures()` in a fixture or at module level). The 42
   tests (and two whole modules) that depended on the rewrite are marked. With `CI=true` the run fails when more than `CI_SKIP_BUDGET`
-  (290: 288 with ASxxxx installed plus 2 that skip without it, as on the CI runners; 291 on Windows, which also skips the POSIX-only fsync test) tests skip; `TSMEC_SKIP_BUDGET` overrides it for one run.
+  (290: 288 with ASxxxx installed plus 2 that skip without it, as on the CI runners; 293 on Windows, which also skips the POSIX-only fsync test and two process-kill tests) tests skip; `TSMEC_SKIP_BUDGET` overrides it for one run.
 - Tests (#18, P2): `tests/synth.py` builds a small valid `.mpt` in code (invented numbers; only the `;mp` tag
   grammar of `cal/parser.py` is mirrored) and a `synth_mpt` fixture (CRLF and LF variants), so these run in CI
   without the private fixtures: parser round-trip, edit/undo, curve slopes and the safety rules and their fixes

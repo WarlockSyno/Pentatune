@@ -128,6 +128,9 @@ GRANDCHILD_HOLDS_PIPES = [sys.executable, "-c",
                           "threading.Event().wait()"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="on Windows subprocess.run itself waits for a grandchild that "
+                    "holds the pipes after a kill (it calls communicate()), so there is nothing to match; "
+                    "measured on windows-latest CI: 8 s")
 def test_a_timeout_does_not_wait_for_a_grandchild_that_holds_the_pipes_open():
     """Review of S7 slice 3: subprocess.run does not block on such a grandchild after a kill; neither may we.
     The 8 s grandchild is a failure backstop only: the fixed path returns after about a second."""
@@ -138,6 +141,9 @@ def test_a_timeout_does_not_wait_for_a_grandchild_that_holds_the_pipes_open():
     assert time.monotonic() - t0 < 6.0
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="on Windows subprocess.run itself waits for a grandchild that "
+                    "holds the pipes after a kill (it calls communicate()), so there is nothing to match; "
+                    "measured on windows-latest CI: 8 s")
 def test_a_cancel_does_not_wait_for_a_grandchild_that_holds_the_pipes_open():
     import time
     token = proc.CancelToken()
