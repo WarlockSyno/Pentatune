@@ -211,23 +211,30 @@ def test_wideband_parsers():
 
 
 def test_wideband_reader_merges_latest():
+    import threading
+
     class Port:
+        """Hands over one chunk, then signals on the *next* read. The reader stores the parsed value before it
+        reads again, so once `consumed` is set the value is in place: no polling and no sleeping."""
         def __init__(self):
             self.chunks = [b"13.2\n"]
+            self.consumed = threading.Event()
 
         def read(self, n):
-            return self.chunks.pop(0) if self.chunks else b""
+            if self.chunks:
+                return self.chunks.pop(0)
+            self.consumed.set()
+            return b""
 
         def close(self):
             pass
-    r = wideband.WidebandReader(Port(), "aem")
-    import time
-    for _ in range(50):
-        if r.afr:
-            break
-        time.sleep(0.01)
-    assert r.merge({"RPM": 1})["WBAFR"] == 13.2
-    r.close()
+    port = Port()
+    r = wideband.WidebandReader(port, "aem")
+    try:
+        assert port.consumed.wait(timeout=10), "the reader thread never came back for more data"
+        assert r.merge({"RPM": 1})["WBAFR"] == 13.2
+    finally:
+        r.close()
 
 
 def test_firmware_spark_matches_timing_model(car_mpt):

@@ -91,6 +91,8 @@ work landed on `main`.
   deleted. `TSMEC_SETTINGS` still points the app at an .ini file and skips the copy. (#24)
 
 ### Fixed
+- Test flake (#18, P14): the wideband reader test waited for its thread with a 10 ms sleep poll; it now waits on a
+  threading.Event set by the fake port, so it no longer depends on the wall clock.
 - A failed automatic restore point (File > History snapshot) is no longer silent: the status bar and event
   log say none was taken and why, and "Before auto tune" and "Before taking tables from the Ostrich" ask
   whether to continue without one. The remaining bare `except Exception: pass` handlers now say why
