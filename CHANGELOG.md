@@ -14,8 +14,8 @@ work landed on `main`.
   `tests/test_synth_rules.py` run without the private fixtures, so CI now covers them. The fixture-backed
   versions stay as the extra check. The MAP sensor and injector conversions are covered the same way in
   `tests/test_synth_convert.py`, and the calibration subcommands of the CLI (`check`, `show`, `set`, `info`,
-  `diff`, `history`, `mapsensor`, `injectors`, `fuel`, `tuningmode`) in `tests/test_synth_cli.py`. Further areas
-  move over in later entries.
+  `diff`, `history`, `mapsensor`, `injectors`, `fuel`, `tuningmode`) in `tests/test_synth_cli.py`, and a GUI smoke
+  test (load, flag, open every kind of editor, edit/undo, save, fuel dialog) in `tests/test_synth_app.py`.
 - Contributor files (#22): `CONTRIBUTING.md` (setup, the three commands, what a green run with skips
   does and does not mean, the no-private-fixtures rule), a pull request checklist, one issue template
   that starts at `needs-triage`, and an advisory `.editorconfig`. Docs only.
