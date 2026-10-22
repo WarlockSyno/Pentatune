@@ -29,7 +29,7 @@ def _in_thread(fn):
 def test_a_port_with_no_gate_behaves_like_the_simulator():
     port = FakePort(_img())
     dev = ost.Ostrich(port)
-    assert dev.detect() and dev.read_rom() == _img() and port.writes and not port.closed
+    assert dev.detect() and dev.read_rom() == _img() and port.frames and not port.closed
     dev.close()
     assert port.closed
 
@@ -98,7 +98,7 @@ def test_fail_writes_after_counts_writes_then_raises_every_time():
     for _ in range(2):
         with pytest.raises(serial.SerialException):
             port.write(b"VV")
-    assert len(port.writes) == 2
+    assert len(port.frames) == 2
 
 
 def test_every_call_records_its_thread():

@@ -35,7 +35,7 @@ class FakePort(SimulatedOstrich):
         self.pulled = False
         self.closed = False
         self.cancel_calls = 0
-        self.writes: list[bytes] = []
+        self.frames: list[bytes] = []
         self.reads = 0
         self.thread_ids: set[int] = set()
 
@@ -91,7 +91,7 @@ class FakePort(SimulatedOstrich):
             if self._fail_after <= 0:
                 raise serial.SerialException("write failed (fake)")
             self._fail_after -= 1
-        self.writes.append(bytes(data))
+        self.frames.append(bytes(data))
         super().write(data)
 
     def reset_input_buffer(self) -> None:
