@@ -921,3 +921,37 @@ unconditionally; the app registers an `atexit` hook that stops the worker with a
 `_ORPHANS` is kept for the log line but is not relied on. If `terminate()` mid driver call is judged unsafe on
 Windows, switch the carrier to a daemon `threading.Thread` running the same `run_loop`, which exited 0 while
 blocked. Windows behaviour is UNKNOWN for all of these.
+
+### 8.8 Cancel-path gaps closed (issue #32), and the decisions taken
+
+The no-cancel (synchronous) driver path is unchanged; every item below is a cancel-path edge. Decision rule used
+throughout: when it is unknown whether bytes landed, report mixed (may be mixed), never clean.
+
+1. **Cancel in the verify reads of `Ostrich.write_rom`** (all blocks already written). DECISION: `mixed=True`,
+   text "... (verifying, all N blocks were written). The ROM write finished but was not verified." plus the usual
+   mixed-bytes note. Not "clean": a block that did not take is exactly what the cut-short check would have found.
+   A cancel in a verify-retry block write keeps its earlier block-numbered text.
+2. **R/W bank not restored after a cancel** (`_on_bank`). DECISION: stays skipped (cancel means abandon, no more
+   port traffic), and the error text now says so: "The Ostrich's R/W bank was not put back to bank B after the
+   cancel, so it may still be on another bank until you reconnect (connecting selects the working bank again;
+   the emulation bank was not touched)", added once even when bank scopes nest (`copy_bank`). It is safe only
+   because `Bind` calls `set_rw_bank` on the next connect and nothing in these paths touches the emulation bank
+   (INFERRED from the code, no hardware).
+3. **Abort before the driver's op scope exists.** `HardwareWorker.abort()` could return False and lose the cancel
+   when it landed between "command in flight" and `scope()` being entered. DECISION: latch it. `DeviceSession`
+   owns an `ostrich.ExecLatch`; an abort in that window is recorded (the call answers True) and applied to the
+   driver the moment its scope opens, so the op starts cancelled and raises at its first port call. The latch is
+   cleared when the command ends, so it never leaks into the next one. Commands without a scope (link control,
+   One ROM commit) and fakes without `op()` are not latched.
+4. **`OneRom.abort()` on a commit wrapped in `op()`.** It returned True and latched while the flash commit ran on.
+   Now `OpGuard.uncancellable()` brackets the commit: `abort()` answers False and does nothing while it runs. A
+   cancel that was already latched when `commit` is entered stops it before the flash is touched
+   (`OperationCancelled`, not mixed): an abort that returned True is honoured as long as nothing irreversible
+   has begun.
+5. **Write-abort marker after `cancel_write`.** DECISION: not cleared. pyserial gives no public call to drain it
+   (the posix `write()` consumes it after its own `os.write`, OBSERVED in the source), reaching into its private
+   pipe fds is worse than the problem, and the owner closes the port after every abort and connects on a fresh
+   one. Pinned by a test that shows the driver leaves the marker and one that shows the worker abandons the port;
+   the `Ostrich.abort()` docstring says the port is never reused. Windows (`CancelIoEx`) has no such marker
+   (INFERRED, not run).
+

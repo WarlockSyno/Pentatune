@@ -101,7 +101,8 @@ class OneRom:
         """Kill the `onerom` child of the operation in flight; callable from any thread. True when there was
         an operation. Idle, it does nothing. The flash commit (`commit`, the `program` command) is never
         cancellable: while it runs this returns False without touching it. A killed `poke` may leave the live
-        image half updated (UNKNOWN); the operation then raises `OperationCancelled(mixed=True)`."""
+        image half updated (UNKNOWN); the operation then raises `OperationCancelled(mixed=True)`. A cancel that came
+        before the commit began (inside an enclosing op) stops it before the flash is touched."""
         return self._guard.cancel(self._interrupt)
 
     @contextmanager
@@ -229,8 +230,9 @@ class OneRom:
         src.write_bytes(bytes(image))
         args = ["program", "--board", board_id(self.board), "--slot", f"file={src},type={CHIP}",
                 "--plugin", "usb", "--turbo-boot"]
-        self._cli(*args, *(["--verify"] if verify else []), timeout=180, yes=True)
-        self.uncommitted = False
+        with self._guard.uncancellable():       # a caller's op() around this must not let abort() say it took
+            self._cli(*args, *(["--verify"] if verify else []), timeout=180, yes=True)
+            self.uncommitted = False
 
     # ----- Ostrich-only features: no banks, no trace -----
     def set_rw_bank(self, n: int) -> None:

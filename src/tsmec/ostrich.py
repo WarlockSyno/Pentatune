@@ -102,7 +102,23 @@ class OpGuard:
         self._depth = 0
         self._io: tuple | None = None
         self._sent = False
+        self._protected = 0
         self.cancelled = False
+
+    @contextmanager
+    def uncancellable(self):
+        """A stretch inside an operation that must not be cancelled (the One ROM flash commit). `cancel` answers
+        False and does nothing while one is open, so a caller that wrapped it in an op is not told that a cancel
+        took. A cancel that came BEFORE it is honoured first: `OperationCancelled` is raised before it begins."""
+        with self._lock:
+            if self.cancelled:
+                raise OperationCancelled()
+            self._protected += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._protected -= 1
 
     def enter(self) -> None:
         with self._lock:
@@ -133,9 +149,10 @@ class OpGuard:
             raise OperationCancelled()
 
     def cancel(self, interrupt) -> bool:
-        """True when an operation was in flight and is now cancelled; False (and nothing done) when idle."""
+        """True when an operation was in flight and is now cancelled; False (and nothing done) when idle or when
+        the operation is inside `uncancellable`."""
         with self._lock:
-            if not self._depth:
+            if not self._depth or self._protected:
                 return False
             self.cancelled = True
             if self._io is not None:
@@ -145,6 +162,43 @@ class OpGuard:
                 except Exception:       # a port that cannot be interrupted: the latch still ends the op
                     log.warning("could not interrupt the blocked call", exc_info=True)
             return True
+
+
+class ExecLatch:
+    """Closes the gap between "a command is in flight" and "its driver op scope exists" (used by `DeviceSession`).
+
+    A driver's `abort()` does nothing when no operation is in flight, so an abort that lands in that gap would be
+    lost. `begin` marks the command executing; `abort_early` (any thread) records an abort that arrives before
+    `scope_entered`, which the executing thread then reports (True) and applies to the driver as its scope opens.
+    `end` clears everything, so a latched abort never outlives its command.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._executing = self._in_scope = self._pending = False
+
+    def begin(self) -> None:
+        with self._lock:
+            self._executing, self._in_scope, self._pending = True, False, False
+
+    def abort_early(self) -> bool:
+        """True when the abort was latched (a command is executing and its scope is not entered yet)."""
+        with self._lock:
+            if self._executing and not self._in_scope:
+                self._pending = True
+                return True
+            return False
+
+    def scope_entered(self) -> bool:
+        """True when an abort was latched before now and must be applied to the driver."""
+        with self._lock:
+            self._in_scope = True
+            late, self._pending = self._pending, False
+            return late
+
+    def end(self) -> None:
+        with self._lock:
+            self._executing = self._in_scope = self._pending = False
 
 
 def _cs(data: bytes | bytearray) -> int:
@@ -204,7 +258,10 @@ class Ostrich:
         The blocked port call (if any) is interrupted with the port's `cancel_read` / `cancel_write` and the
         operation raises `OperationCancelled` at its next port call, never retrying. Idle (or closed) it does
         nothing at all. It never closes the port: the thread that owns the driver does that. After a cancel the
-        device and the port are in an unknown state; reconnect.
+        device and the port are in an unknown state; reconnect. The port is not reused either: `_drain` clears
+        pyserial's read-abort marker, but its write-abort marker has no public call to clear it, so a cancel that
+        lands just after a write finished leaves one behind (a test pins this). The owner closes the port and
+        connects on a fresh one.
         """
         return self._guard.cancel(self._interrupt)
 
@@ -332,18 +389,23 @@ class Ostrich:
             raise
         if not verify:
             return
-        bad = self._bad_blocks(image)
-        for addr in bad:                    # one retry of just the blocks that came back wrong
-            off = addr - base
-            try:
-                self._write_block_once_more(addr, image[off:off + BLOCK], off // BLOCK + 1, total)
-            except OperationCancelled as e:
-                raise self._cancelled_partway(e, off // BLOCK + 1, total, addr) from e
-        if bad and (still := self._bad_blocks(image, only=bad)):
-            got = {a: self._read_block(a) for a in still}
-            mism = [(a + i, image[a - base + i], got[a][i]) for a in still for i in range(BLOCK)
-                    if got[a][i] != image[a - base + i]]
-            raise VerifyError(still, mism[:16], len(mism))
+        try:
+            bad = self._bad_blocks(image)
+            for addr in bad:                # one retry of just the blocks that came back wrong
+                off = addr - base
+                try:
+                    self._write_block_once_more(addr, image[off:off + BLOCK], off // BLOCK + 1, total)
+                except OperationCancelled as e:
+                    raise self._cancelled_partway(e, off // BLOCK + 1, total, addr) from e
+            if bad and (still := self._bad_blocks(image, only=bad)):
+                got = {a: self._read_block(a) for a in still}
+                mism = [(a + i, image[a - base + i], got[a][i]) for a in still for i in range(BLOCK)
+                        if got[a][i] != image[a - base + i]]
+                raise VerifyError(still, mism[:16], len(mism))
+        except OperationCancelled as e:
+            if e.mixed:                     # a retry write was cut short: already worded by `_cancelled_partway`
+                raise
+            raise self._cancelled_unverified(e, total) from e
 
     @staticmethod
     def _cancelled_partway(e: OperationCancelled, number: int, total: int, addr: int) -> OperationCancelled:
@@ -352,6 +414,15 @@ class Ostrich:
         what = str(e).rstrip(".")
         return OperationCancelled(f"{what} (block {number} of {total}, {addr:#06x}). "
                                   f"The ROM write stopped partway. {tail}", mixed=True)
+
+    @staticmethod
+    def _cancelled_unverified(e: OperationCancelled, total: int) -> OperationCancelled:
+        """A cancel during the read-back check, after every block was written. The ROM was fully rewritten but
+        never verified: a block that did not take would only have shown in the check that was cut short. Reported
+        as mixed (may be mixed) rather than clean, the safe side for a ROM that runs an engine."""
+        what = str(e).rstrip(".")
+        return OperationCancelled(f"{what} (verifying, all {total} blocks were written). The ROM write finished "
+                                  f"but was not verified. {_MIXED_NOTE}", mixed=True)
 
     def _write_block_once_more(self, addr: int, data: bytes, number: int, total: int):
         """Send one 4K block; if it isn't acknowledged, clear both serial buffers, pause briefly and send it
@@ -510,7 +581,13 @@ class Ostrich:
             yield
         except BaseException as exc:
             if isinstance(exc, OperationCancelled) or self._guard.cancelled:
-                raise                   # cancel means abandon: no more port traffic, the owner closes the port
+                if isinstance(exc, OperationCancelled) and not getattr(exc, "bank_noted", False):
+                    # cancel means abandon: no more port traffic, the owner closes the port. Say what that leaves.
+                    exc.args = (f"{exc} The Ostrich's R/W bank was not put back to bank {before} after the cancel, "
+                                "so it may still be on another bank until you reconnect (connecting selects the "
+                                "working bank again; the emulation bank was not touched).",)
+                    exc.bank_noted = True
+                raise
             try:
                 self._restore_rw(before)
             except Exception as e2:     # already unwinding from the work's error, which is re-raised below

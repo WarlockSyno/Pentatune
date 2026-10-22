@@ -15,13 +15,17 @@ class DeviceSession:
     def __init__(self):
         self.device = None                  # Ostrich | OneRom | None
         self.sync: ImageSync | None = None  # set by Bind
+        self._latch = ostrich.ExecLatch()   # an abort that beats the driver's op scope (see its docstring)
 
     def abort(self) -> bool:
         """Call the connected driver's cross-thread cancel seam, if it has one (S7 slice 3).
 
         This method never closes the device. The worker owns teardown and closes it after the abandoned command
-        has unwound. The optional lookup keeps tiny fake devices usable.
+        has unwound. The optional lookup keeps tiny fake devices usable. An abort that lands before the command's
+        op scope is entered is latched and applied as the scope opens (True); it is never lost.
         """
+        if self._latch.abort_early():
+            return True
         dev = self.device
         hook = getattr(dev, "abort", None) if dev is not None else None
         if hook is None:
@@ -37,8 +41,16 @@ class DeviceSession:
         scope = getattr(dev, "op", None)            # fakes have none
         if scope is None:
             return handler(self, cmd)
-        with scope():                               # one operation for `abort()` to cancel, driver call gaps included
-            return handler(self, cmd)
+        self._latch.begin()
+        try:
+            with scope():                           # one operation for `abort()` to cancel, driver call gaps included
+                if self._latch.scope_entered():
+                    hook = getattr(dev, "abort", None)
+                    if hook is not None:
+                        hook()                      # the abort that came before the scope: the op starts cancelled
+                return handler(self, cmd)
+        finally:
+            self._latch.end()
 
     def _dev(self):
         if self.device is None:

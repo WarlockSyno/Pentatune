@@ -271,11 +271,15 @@ def test_a_cancel_before_any_chunk_was_acked_is_a_plain_cancel_not_mixed():
     assert not ei.value.mixed
 
 
-def test_a_cancel_while_verifying_a_finished_write_is_not_mixed():
+def test_a_cancel_while_verifying_a_finished_write_is_mixed_and_says_not_verified():
+    # Issue #32 changed this: it used to pin `not mixed`. Every block was written but the read-back that would
+    # show a block that did not take was cut short, so the ROM is unverified: reported as may-be-mixed.
     dev, port = _dev(abort_at=9, image=IMAGE)           # 8 block frames, the 9th is the first read-back request
     with pytest.raises(ost.OperationCancelled) as ei:
         dev.write_rom(IMAGE)
-    assert not ei.value.mixed and "stopped partway" not in str(ei.value)
+    assert ei.value.mixed and "stopped partway" not in str(ei.value)
+    assert "was not verified" in str(ei.value) and "all 8 blocks were written" in str(ei.value)
+    assert C.HwFailure.from_exception(ei.value).mixed
 
 
 # ------------------------------------------------------------------ DeviceSession scopes each command
