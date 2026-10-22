@@ -66,6 +66,30 @@ def test_cancelling_before_the_child_exists_still_kills_it_once_started(monkeypa
     assert not alive and not t.is_alive() and out[0].returncode != 0
 
 
+def test_a_plain_threading_event_is_also_a_cancel_seam(monkeypatch):
+    cancel = threading.Event()
+    started = threading.Event()
+    child = []
+    real_popen = subprocess.Popen
+
+    def popen(*a, **kw):
+        p = real_popen(*a, **kw)
+        child.append(p)
+        started.set()
+        return p
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    t, out = _in_thread(lambda: proc.run_tool(BLOCKED_CHILD, cancel=cancel))
+    assert started.wait(BACKSTOP)
+    cancel.set()
+    t.join(BACKSTOP)
+    alive = t.is_alive()
+    if alive:
+        child[0].kill()
+        t.join(BACKSTOP)
+    assert not alive and not t.is_alive() and out[0].returncode != 0
+
+
 def test_a_child_that_survives_terminate_is_killed_after_the_grace(monkeypatch):
     monkeypatch.setattr(subprocess.Popen, "terminate", lambda self: None)     # a child that ignores SIGTERM
     token = proc.CancelToken()

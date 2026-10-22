@@ -37,6 +37,16 @@ class CancelToken:
         if p is not None:
             _terminate(p)
 
+    # Event-compatible spelling: callers that do not need the process handle can use `set()`/`is_set()`.
+    set = cancel
+
+    def is_set(self) -> bool:
+        with self._lock:
+            return self.cancelled
+
+    def wait(self, timeout=None) -> bool:
+        return self.event.wait(timeout)
+
     def _attach(self, p: subprocess.Popen) -> None:
         with self._lock:
             self.process = p
@@ -53,7 +63,7 @@ def _terminate(p: subprocess.Popen) -> None:
         pass
 
 
-def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | None = None,
+def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | threading.Event | None = None,
              kill_grace: float = 2.0) -> subprocess.CompletedProcess:
     """Run `argv`, capture stdout and stderr as text. Raises OSError / TimeoutExpired as subprocess.run does.
 
@@ -66,7 +76,11 @@ def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | None = None,
                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
     p = subprocess.Popen(list(argv), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
-    cancel._attach(p)
+    attach = getattr(cancel, "_attach", None)
+    if attach is not None:
+        attach(p)
+    elif cancel.is_set():                 # support a plain threading.Event as the public cancel seam
+        _terminate(p)
     start = time.monotonic()
     cancelled_at = None
     try:
@@ -76,7 +90,7 @@ def run_tool(argv, *, cwd=None, timeout=None, cancel: CancelToken | None = None,
                 break
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
-                if cancel.cancelled:
+                if cancel.is_set():
                     cancelled_at = now if cancelled_at is None else cancelled_at
                     if now - cancelled_at >= kill_grace:
                         p.kill()
