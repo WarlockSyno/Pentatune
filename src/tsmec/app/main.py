@@ -789,13 +789,13 @@ class AutoTunePanel(QWidget):
                 self.table.setItem(i, j, it)
         self.apply_btn.setEnabled(bool(ready))
 
-    before_apply = None     # the main window keeps a restore point first
+    before_apply = None     # the main window keeps a restore point first; False stops the apply
 
     def apply(self):
         if not self.at:
             return
-        if self.before_apply and self.at.ready():
-            self.before_apply()
+        if self.before_apply and self.at.ready() and not self.before_apply():
+            return      # no restore point and the user chose not to go on without one
         n = self.at.apply()
         self.refresh()
         if n:
@@ -1505,7 +1505,7 @@ class LogTab(QWidget):
             port = self.wb.port
             try:
                 self.wb.close()
-            except Exception:
+            except Exception:       # the dropped adapter may refuse to close; the reopen just below reports its own failure
                 pass
             from ..logger.wideband import WidebandReader
             try:
@@ -1799,7 +1799,7 @@ class MainWindow(QMainWindow):
         self.tune.edited.connect(self._title)
         for panel in (self.log.autotune, self.log.boost, self.log.knock):
             panel.applied.connect(self.tune.refresh_all)
-        self.log.autotune.before_apply = lambda: self._restore_point("Before auto tune")
+        self.log.autotune.before_apply = lambda: self._restore_point("Before auto tune", confirm=True)
         self.log.watchdog.alarm.connect(lambda a: __import__("tsmec.app.eventlog", fromlist=["x"]).add(
             "alarm", a.message))
         self.log.sample_seen.connect(self.tune.set_live)
@@ -2839,7 +2839,7 @@ class MainWindow(QMainWindow):
             from ..ostrich import bank_problem
             cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
             why = bank_problem(self.ostrich_dev.read_bank(n), bytes(self.live.image) if self.live else None, cal_len)
-        except Exception:
+        except Exception:       # re-check failed (read error): keep the verdict from the earlier check
             pass
         self._bank_bad[n] = why
         if not why:
@@ -2904,7 +2904,8 @@ class MainWindow(QMainWindow):
         choices = choices or {}
         take = [n for n in names if choices.get(n) == "take"]
         if take:
-            self._restore_point("Before taking tables from the Ostrich")
+            if not self._restore_point("Before taking tables from the Ostrich", confirm=True):
+                return None
             editstate.take(cal, ost, take)
             self.tune.refresh_all()
             eventlog.add("ostrich", f"Took {len(take)} table(s) from the Ostrich: {', '.join(take[:8])}")
@@ -3230,7 +3231,7 @@ class MainWindow(QMainWindow):
         if self.ostrich_dev:
             try:
                 self.ostrich_dev.stop_trace()
-            except Exception:
+            except Exception:       # disconnecting: the port may already be gone, and the link is dropped right after
                 pass
             self.ostrich_dev.close()
             from . import eventlog
@@ -3326,16 +3327,31 @@ class MainWindow(QMainWindow):
         self._restore_point(f"Built {bin_path.name}")
         self.tune.mark_changes()
 
-    def _restore_point(self, note: str):
-        """An automatic snapshot (File > History) before or after something big."""
+    def _restore_point(self, note: str, confirm: bool = False) -> bool:
+        """An automatic snapshot (File > History) before or after something big. False when it could not be
+        taken (the user is told in the status bar); with `confirm` they are also asked whether to carry on
+        without the safety net, and True then means they chose to. True when saved or nothing to snapshot."""
         from ..cal import history
         cal = self.tune.cal
         if not cal or not cal.path:
-            return
+            return True
         try:
             history.save(cal, note)
-        except OSError:
-            pass
+            return True
+        except OSError as e:
+            err = e
+        msg = f"No restore point taken ({note}): {err}"
+        self.statusBar().showMessage(msg, 15000)
+        from . import eventlog
+        eventlog.add("alarm", msg)
+        if not confirm:
+            return False
+        return QMessageBox.question(
+            self, "No restore point",
+            f"{note}: a restore point could not be saved ({err}).\n\nIf you carry on, File > History will not "
+            "hold the tune as it is now, so this step cannot be rolled back from there.\n\n"
+            "Continue without a restore point?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def _snapshot(self):
         from ..cal import history

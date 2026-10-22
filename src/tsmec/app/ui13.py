@@ -167,7 +167,7 @@ class ActuatorDialog(QDialog):
         if self.link:
             try:
                 self.link.port.close()
-            except Exception:
+            except Exception:       # closing a port that may already be gone
                 pass
         self.link = None
 

@@ -111,7 +111,7 @@ class Ostrich:
     def close(self):
         try:
             self.port.close()
-        except Exception:
+        except Exception:       # closing a port that may already be dead: nothing left to do
             pass
 
     def _read(self, n: int, what: str) -> bytes:
@@ -119,7 +119,7 @@ class Ostrich:
         if len(r) != n:
             try:
                 self.port.reset_input_buffer()   # a late reply must not be taken as the next command's answer
-            except Exception:
+            except Exception:       # best-effort flush; the short reply is reported by the caller
                 pass
             raise OstrichError(f"{what}: expected {n} bytes, got {len(r)} (timeout)")
         return r
@@ -193,7 +193,7 @@ class Ostrich:
             for name in ("reset_input_buffer", "reset_output_buffer"):
                 try:                            # a late reply or a half-sent frame must not pass for the retry
                     getattr(self.port, name)()
-                except Exception:
+                except Exception:       # best-effort flush before the retry; the retry's own result is checked
                     pass
             time.sleep(RETRY_PAUSE)
         try:
@@ -320,7 +320,7 @@ class Ostrich:
         except BaseException:
             try:
                 self._restore_rw(before)
-            except Exception:
+            except Exception:       # already unwinding from the work's error, which is re-raised below (see _on_bank docstring)
                 pass
             raise
         self._restore_rw(before)
@@ -420,7 +420,7 @@ def scan_ports(last: str = "", last_serial: str = "", skip=(), first_only: bool 
             continue
         try:
             found.append((p.device, Ostrich(s).detect()))
-        except Exception:
+        except Exception:       # not an Ostrich (or not answering) on this port: leave it out of the scan results
             pass
         finally:
             s.close()

@@ -88,7 +88,7 @@ class SmecLink:
                 time.sleep(self.settle)
         try:                    # it echoed 0x12, so it may be in hi-speed mode: don't leave it there
             self.port.write(bytes([CMD_EXIT]))
-        except Exception:
+        except Exception:       # best-effort 'leave hi-speed mode'; the LinkError raised next is what the user sees
             pass
         raise LinkError("ECU did not confirm hi-speed mode")
 

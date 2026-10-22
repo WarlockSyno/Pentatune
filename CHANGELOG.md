@@ -49,6 +49,10 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Fixed
+- A failed automatic restore point (File > History snapshot) is no longer silent: the status bar and event
+  log say none was taken and why, and "Before auto tune" and "Before taking tables from the Ostrich" ask
+  whether to continue without one. The remaining bare `except Exception: pass` handlers now say why
+  swallowing is correct. (#25)
 - Protect the user's tune (issue #16). Open BIN no longer points Save at the template or any existing
   file (a BIN and tune that share a name now give `<name>-from-bin.mpt`). A save keeps a History copy of
   the file it replaces when that differs from the newest snapshot. Save returns whether it worked: a cancelled review or

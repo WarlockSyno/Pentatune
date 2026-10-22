@@ -100,7 +100,7 @@ class SerialSource:
                 if close:
                     try:
                         close()
-                    except Exception:
+                    except Exception:       # best-effort cleanup in a finally; must not mask the original error
                         pass
 
     def close(self):

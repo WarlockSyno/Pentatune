@@ -64,7 +64,7 @@ class KeepAwake:
             if self.proc is not None:
                 self.proc.terminate()
                 self.proc.wait(timeout=2)
-        except Exception:
+        except Exception:       # best-effort stop of the helper process; nothing depends on it
             pass
         self.proc = None
         self.active = False

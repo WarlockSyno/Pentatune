@@ -60,6 +60,6 @@ def install(parent_getter=lambda: None) -> None:
                               f"A report was saved to:\n{path}\n\nSend that file to get it fixed.",
                               QMessageBox.Ok, parent_getter())
             box.open()          # not exec(): never block inside the failing slot
-        except Exception:
+        except Exception:       # the crash dialog must never raise inside the excepthook; the report file and stderr trace already exist
             pass
     sys.excepthook = hook

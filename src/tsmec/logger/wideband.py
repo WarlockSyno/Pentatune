@@ -132,5 +132,5 @@ class WidebandReader:
         self.thread.join(timeout=1)
         try:
             self.port.close()
-        except Exception:
+        except Exception:       # closing a port that may already be gone
             pass

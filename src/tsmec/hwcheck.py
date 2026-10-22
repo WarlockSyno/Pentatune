@@ -205,7 +205,7 @@ def logger_check(port, channels: list | None = None, n_rate: int = 200,
     if rep.failed and st.get("link") and st["link"].fast:
         try:
             st["link"].close()
-        except Exception:
+        except Exception:       # best-effort close after a failed step; the report already holds that failure
             pass
     return rep
 
