@@ -32,6 +32,8 @@ API:
 """
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass, field
 
 from . import curves, ramp
@@ -176,7 +178,7 @@ def parse_op(text: str) -> tuple[str, float] | None:
     op, rest = (s[0], s[1:]) if s[0] in OP_CHARS else ("=", s)
     pct = rest.endswith("%")
     try:
-        v = float(rest.rstrip("%"))
+        v = parse_number(rest.rstrip("%"))
     except ValueError:
         return None
     if op == "=":
@@ -350,9 +352,49 @@ class Clip:
         return [v for r in self.rows for v in r if v is not None]
 
 
-def _num(s: str) -> float | None:
+class NumberRefused(ValueError):
+    """Text that looks like a number but can't be trusted as one (ambiguous comma, inf, nan). The message
+    says why and is fit to show the user."""
+
+
+_THOUSANDS = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$")
+_EU_THOUSANDS = re.compile(r"^[+-]?\d{1,3}(\.\d{3})+,\d+$")
+_LONE_COMMA = re.compile(r"^([+-]?\d*),(\d+)$")
+
+
+def parse_number(text: str) -> float:
+    """A finite number from user text. `1,5` is 1.5 (a lone comma with 1-2 digits after it is a decimal
+    point); `1,234,567` and `1,234.5` use the comma for thousands; `1.234,5` is European. A lone comma
+    followed by three digits (`1,234`) could be 1.234 or 1234, so it is refused rather than guessed, as is
+    any other comma pattern, and inf / nan / numbers too big to hold. Plain garbage raises ValueError."""
+    s = text.strip()
+    if "," in s:
+        m = _LONE_COMMA.match(s)
+        if m and len(m.group(2)) <= 2:
+            whole = m.group(1) + ("0" if m.group(1) in ("", "+", "-") else "")
+            s = f"{whole}.{m.group(2)}"
+        elif _THOUSANDS.match(s) and not (s.count(",") == 1 and "." not in s and len(s.split(",")[1]) == 3):
+            s = s.replace(",", "")
+        elif _EU_THOUSANDS.match(s):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            raise NumberRefused(f"'{text.strip()}' is ambiguous: a comma could be a decimal point or a thousands "
+                                "separator. Type it with a '.' for the decimal point and no thousands separators.")
     try:
-        return float(s.strip().replace(",", ""))
+        v = float(s)
+    except ValueError:
+        raise ValueError(f"'{text.strip()}' is not a number") from None
+    if not math.isfinite(v):
+        raise NumberRefused(f"'{text.strip()}' is not a finite number")
+    return v
+
+
+def _num(s: str) -> float | None:
+    """parse_number for clipboard cells: None for text, NumberRefused for ambiguous or non-finite numbers."""
+    try:
+        return parse_number(s)
+    except NumberRefused:
+        raise
     except ValueError:
         return None
 

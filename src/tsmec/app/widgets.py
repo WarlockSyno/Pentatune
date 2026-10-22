@@ -7,7 +7,7 @@ from collections import deque
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHeaderView, QLabel,
-                               QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..cal import curves, meta, ramp, timing, units
 from . import theme
@@ -124,6 +124,18 @@ class TableEditor(QWidget):
 
     def _done(self):
         self.changed.emit(self.t.cname)
+
+    def _typed(self, text: str) -> float | None:
+        """A number typed into a grid cell. `1,5` is 1.5. None (the cell reverts) for text; an ambiguous or
+        non-finite entry also says why, so the revert is not silent."""
+        from ..cal.tabletools import NumberRefused, parse_number
+        try:
+            return parse_number(text)
+        except NumberRefused as e:
+            QMessageBox.warning(self, "Cell value", f"{e}\n\nThe cell was left as it was.")
+        except ValueError:
+            pass
+        return None
 
     def _maths(self, text: str, idx: list[int], back=None, fwd=None) -> bool:
         """Cell maths typed into a grid cell ("*1.05", "+10", "=12.5"): apply to the selection."""
@@ -279,9 +291,8 @@ class TableEditor(QWidget):
                 refresh()
                 show_overlay()
                 return
-            try:
-                v = float(item.text())
-            except ValueError:
+            v = self._typed(item.text())
+            if v is None:
                 refresh()
                 return
             row = item.row()
@@ -775,12 +786,11 @@ class TableEditor(QWidget):
                 refresh()
                 return
             sec = ramp.SECTIONS[col // 2]
-            try:
-                v = int(float(item.text()))
-            except ValueError:
+            v = self._typed(item.text())
+            if v is None:
                 refresh()
                 return
-            v = max(0, min(255, v))
+            v = max(0, min(255, int(v)))
             rich, lean = ramp.cell(t, sec, c)
             ramp.set_cell(self.cal, t, sec, c, v if col % 2 == 0 else rich, v if col % 2 else lean)
             refresh()
@@ -836,9 +846,10 @@ class TableEditor(QWidget):
                 refresh()
                 return
             row = item.row()
+            v = self._typed(item.text())
             try:
-                v = float(item.text())
-                tabletools.set_value(self.cal, t, [row], by(v))
+                if v is not None:
+                    tabletools.set_value(self.cal, t, [row], by(v))
             except ValueError:
                 v = None
             refresh()

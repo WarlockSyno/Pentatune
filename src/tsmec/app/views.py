@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QHBoxLay
                                QVBoxLayout, QWidget)
 
 from ..cal import tabletools
+from ..fsutil import atomic_write
 from ..cal import viewedit as VE
 from ..cal import views as V
 from .widgets import GridView, HeatGrid
@@ -261,5 +262,5 @@ class ViewsFileDialog(QDialog):
         if not self.check():
             QMessageBox.warning(self, "Computed views", "Fix the error first; nothing was saved.")
             return
-        self.path.write_text(self.text.toPlainText(), encoding="utf-8")
+        atomic_write(self.path, self.text.toPlainText())
         self.accept()

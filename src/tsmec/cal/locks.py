@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ..fsutil import atomic_write
 from .parser import CalFile
 
 
@@ -46,7 +47,7 @@ def save(cal: CalFile) -> None:
     data = {k: sorted(v) for k, v in sorted(get(cal).items()) if v}
     p = path_for(cal.path)
     if data:
-        p.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        atomic_write(p, json.dumps(data, indent=1))
     else:
         p.unlink(missing_ok=True)
 

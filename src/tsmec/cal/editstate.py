@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..fsutil import atomic_write
 from .parser import CalFile
 
 ROM_BASE = 0x8000
@@ -74,7 +75,7 @@ def record_bin(cal: CalFile, values: dict[str, list[int]], what: str) -> None:
         return
     data = {"when": time.time(), "what": what, "values": values}
     try:
-        lastbin_path(cal.path).write_text(json.dumps(data), encoding="utf-8")
+        atomic_write(lastbin_path(cal.path), json.dumps(data))
     except OSError:
         pass
 

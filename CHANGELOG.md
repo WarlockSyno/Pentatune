@@ -49,6 +49,16 @@ work landed on `main`.
   thinnest-coverage gaps found by the baseline).
 
 ### Fixed
+- Protect the user's tune (issue #16). Open BIN no longer points Save at the template or any existing
+  file (a BIN and tune that share a name now give `<name>-from-bin.mpt`). The first save of a session
+  keeps a History copy of the file it replaces. Save returns whether it worked: a cancelled review or
+  a failed write (full disk, read-only folder) is reported, keeps the edits open, and no longer lets
+  close, open or Build carry on as if saved. A file with no `;mp` tables (random bytes, text, empty)
+  is refused with a pointer to Open BIN, and is no longer remembered as the last tune. Pasted or typed
+  `1,5` is 1.5 (it was 15), ambiguous input such as `1,234` and `inf`/`nan` is refused with a message.
+  Tunes, History snapshots and index, known-good, locks, notes and the other side files are written
+  through one `atomic_write` helper (temp file, fsync, replace), so a crash leaves the old file whole;
+  a corrupt History index is moved to `index.json.bad` instead of being dropped.
 - Inverted S-record checksum check in `src/tsmec/build/s19.py`: it required
   the checksum-inclusive sum to be `0x00` instead of the correct one's-
   complement `0xFF`, rejecting every genuinely correct ASxxxx-built S-record.

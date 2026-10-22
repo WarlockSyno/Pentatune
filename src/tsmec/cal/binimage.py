@@ -10,6 +10,7 @@ numbers. The template has to come from the same firmware version as the BIN.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ..build import checksum
@@ -93,7 +94,33 @@ def load(template: str | Path, image_path: str | Path) -> tuple[CalFile, list[st
         cal.set_tag(None, "mpbar", f"{bar:.1f}")
         notes.append(f"MAP sensor set to {bar:g} bar from MAPMULT/MAPADD (the template said {tmpl.map_bar:g})")
     notes.append(f"Injector size ({cal.header.get('mpinjsize', '?')} lb/hr) comes from the template; a BIN doesn't record it")
-    cal.path = Path(template).with_name(Path(image_path).stem + ".mpt")
+    cal.path = derive_tune_path(template, image_path)
     cal.undo_stack.clear()
     cal.redo_stack.clear()
     return cal, notes
+
+
+def derive_tune_path(template: str | Path, image_path: str | Path) -> Path:
+    """Where Save will write a tune built from a BIN: the BIN's name with .mpt, next to the template, but never
+    the template itself or any file that already exists (a BIN and tune that share a base name, `car.bin` and
+    `car.mpt`, used to point Save at the real tune). Falls back to `<name>-from-bin.mpt`, then `-2`, `-3`..."""
+    template = Path(template)
+    stem = Path(image_path).stem
+
+    def taken(p: Path) -> bool:
+        try:
+            if p.exists():
+                return True
+        except OSError:
+            return True
+        return os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(template))
+
+    cand = template.with_name(stem + ".mpt")
+    if not taken(cand):
+        return cand
+    cand = template.with_name(stem + "-from-bin.mpt")
+    n = 2
+    while taken(cand):
+        cand = template.with_name(f"{stem}-from-bin-{n}.mpt")
+        n += 1
+    return cand

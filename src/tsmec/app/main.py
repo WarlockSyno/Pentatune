@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 from .. import APP_NAME, __version__
 from ..analysis.report import analyze, format_report, load_log
 from ..build import checksum, signatures
+from ..fsutil import atomic_write
 from ..cal import binimage, meta, names
 from ..cal.diff import describe, diff
 from ..cal.parser import CalFile
@@ -2543,6 +2544,10 @@ class MainWindow(QMainWindow):
             self.tune.load(path)
         except Exception as e:  # show, don't crash, on a malformed file
             QMessageBox.critical(self, "Couldn't open", str(e))
+            if str(self.settings.value("last_cal") or "") == path:
+                self.settings.remove("last_cal")         # don't retry a file that won't load on every start
+            recent = [p for p in str_list(self.settings.value("recent_cals")) if p != path]
+            self.settings.setValue("recent_cals", recent)
             return
         crash.crumb(f"opened tune {Path(path).name}")
         self.settings.setValue("last_cal", path)
@@ -3209,7 +3214,11 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._ostrich_failed(e)
             return
-        Path(path).write_bytes(img)
+        try:
+            atomic_write(path, img)
+        except OSError as e:
+            QMessageBox.critical(self, "Couldn't save", str(e))
+            return
         self.statusBar().showMessage(f"Saved {Path(path).name}; checksum {'OK' if checksum.is_valid(img) else 'BAD'}",
                                      6000)
 
@@ -3335,23 +3344,48 @@ class MainWindow(QMainWindow):
         except OSError as e:  # read-only folder: saving still worked
             self.statusBar().showMessage(f"Saved, but no snapshot: {e}", 6000)
 
-    def save(self):
-        if self.tune.cal:
-            if not self.review_before_save():
-                return
-            self.tune.cal.save()
-            self._snapshot()
-            self.tune.dirty = False
-            self.tune.mark_saved()
-            self.statusBar().showMessage(f"Saved {self.tune.cal.path.name}", 4000)
-            self._title()
+    def _write_tune(self, path=None) -> bool:
+        """Write the tune, keeping a History copy of the file it replaces. False (after telling the user) when
+        the write fails; the edits stay open and dirty."""
+        from ..cal import history
+        cal = self.tune.cal
+        target = Path(path or cal.path)
+        try:
+            history.save_disk(target)      # the bytes on disk now, before they are overwritten
+        except OSError:
+            pass                           # no snapshot folder: the save itself is what matters
+        try:
+            cal.save(path)
+        except (OSError, UnicodeError) as e:
+            QMessageBox.critical(self, "Couldn't save", f"{target.name} was not saved: {e}\n\nYour edits are still "
+                                 "open. Free some space or fix the folder's permissions, or use Save as to pick "
+                                 "another place.")
+            return False
+        return True
+
+    def save(self) -> bool:
+        """Save the open tune. True when it is on disk (or there was nothing to save); False when the review
+        was cancelled or the write failed, so callers must not carry on as if it were saved."""
+        if not self.tune.cal:
+            return True
+        if not self.review_before_save():
+            return False
+        if not self._write_tune():
+            return False
+        self._snapshot()
+        self.tune.dirty = False
+        self.tune.mark_saved()
+        self.statusBar().showMessage(f"Saved {self.tune.cal.path.name}", 4000)
+        self._title()
+        return True
 
     def save_as(self):
         if not self.tune.cal:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Save calibration as", str(self.tune.cal.path), "Calibration (*.mpt *.tpl)")
         if path:
-            self.tune.cal.save(path)
+            if not self._write_tune(path):
+                return
             self.tune.cal.path = Path(path)
             self._snapshot()
             self.tune.dirty = False
@@ -3367,7 +3401,7 @@ class MainWindow(QMainWindow):
         if r == QMessageBox.Cancel:
             return False
         if r == QMessageBox.Save:
-            self.save()
+            return self.save()
         return True
 
     def compare(self):
@@ -3419,8 +3453,8 @@ class MainWindow(QMainWindow):
             return
         if not self.preflight("Build BIN"):
             return
-        if self.tune.dirty:
-            self.save()
+        if self.tune.dirty and not self.save():
+            return        # cancelled review or failed write: never build from a tune that isn't on disk
         out = self.settings.value("out", "") or str(self.tune.cal.path.parent / "build")
         asx = self.settings.value("asx", "") or None
         cal_path = self.tune.cal.path

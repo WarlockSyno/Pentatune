@@ -10,6 +10,7 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..fsutil import atomic_write
 from .model import Axis, Datum, Kind, Table
 
 LABEL_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:")
@@ -160,6 +161,9 @@ class CalFile:
                         continue  # not used in cal data today; leave untouched
                     cur.data.append(Datum(i, start + n.start(), tok, size, comment))
 
+        if not tables:
+            raise ValueError(f"{path.name} isn't a calibration: it has no ';mp' tagged tables. A tune is an MP Tuner "
+                             ".mpt/.tpl text file; to read a ROM image use File > Open BIN.")
         for t in tables:
             cls._finish(t)
         cal = cls(path, lines, newline, header, tables)
@@ -368,7 +372,7 @@ class CalFile:
             yield from t.data
 
     def save(self, path: str | Path | None = None) -> None:
-        Path(path or self.path).write_bytes(self.newline.join(self.lines).encode("latin-1"))
+        atomic_write(path or self.path, self.newline.join(self.lines).encode("latin-1"))
 
     def text(self) -> str:
         return self.newline.join(self.lines)

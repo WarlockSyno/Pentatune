@@ -12,10 +12,12 @@ so a restore can itself be undone.
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..fsutil import atomic_write
 from .parser import CalFile
 
 KEEP = 200
@@ -39,11 +41,25 @@ def folder(tune: str | Path) -> Path:
     return p.with_name(p.name + ".history")
 
 
-def _index(d: Path) -> dict:
+def _index(d: Path, repair: bool = False) -> dict:
+    """The notes index. A missing one reads as {}. An unreadable one (half-written, hand-edited) also reads as
+    {} so the snapshots still list, but with `repair` (a save is about to rewrite it) it is first moved aside
+    to index.json.bad so the notes in it are not silently lost."""
+    f = d / "index.json"
     try:
-        return json.loads((d / "index.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        idx = json.loads(f.read_text(encoding="utf-8"))
+        if isinstance(idx, dict):
+            return idx
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        pass
+    if repair:
+        try:
+            os.replace(f, d / "index.json.bad")
+        except OSError:
+            pass
+    return {}
 
 
 def snapshots(tune: str | Path) -> list[Snapshot]:
@@ -65,7 +81,22 @@ def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapsh
     """Snapshot the tune as it is now. Returns None when it matches the last snapshot."""
     tune = Path(tune or cal.path)
     d = folder(tune)
-    data = cal.text().encode("latin-1")
+    return _store(tune, cal.text().encode("latin-1"), note)
+
+
+def save_disk(tune: str | Path, note: str = "before save") -> Snapshot | None:
+    """Snapshot the tune file as it is on disk right now, so the first overwrite of a session (or an overwrite
+    of a file changed by another program) keeps a copy of what was there. None when there is no file or it
+    matches the newest snapshot."""
+    try:
+        data = Path(tune).read_bytes()
+    except OSError:
+        return None
+    return _store(Path(tune), data, note)
+
+
+def _store(tune: Path, data: bytes, note: str) -> Snapshot | None:
+    d = folder(tune)
     prev = snapshots(tune)
     if prev and prev[0].path.read_bytes() == data:
         return None
@@ -75,14 +106,14 @@ def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapsh
     # used to build the same name and the second silently overwrote the first.
     # A "-2", "-3" suffix keeps both, and a per-history seq makes equal
     # timestamps order newest-first deterministically.
-    idx = _index(d)
+    idx = _index(d, repair=True)
     stem = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}"
     name, n = stem + ".mpt", 2
     while name in idx or (d / name).exists():
         name = f"{stem}-{n}.mpt"
         n += 1
     seq = max((m.get("seq", 0) for m in idx.values()), default=0) + 1
-    (d / name).write_bytes(data)
+    atomic_write(d / name, data)
     idx[name] = {"when": now, "note": note, "seq": seq}
     # Keep index and files in step: an entry whose file was deleted by hand is
     # stale, a file the index missed gets an entry (mtime, seq 0).
@@ -96,7 +127,7 @@ def save(cal: CalFile, note: str = "", tune: str | Path | None = None) -> Snapsh
     for old in order[KEEP:]:
         (d / old).unlink(missing_ok=True)
         del idx[old]
-    (d / "index.json").write_text(json.dumps(idx, indent=1), encoding="utf-8")
+    atomic_write(d / "index.json", json.dumps(idx, indent=1))
     return Snapshot(d / name, now, note, seq)
 
 

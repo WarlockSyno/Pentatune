@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ..fsutil import atomic_write
+
 
 def path_for(tune_path: str | Path) -> Path:
     p = Path(tune_path)
@@ -31,7 +33,7 @@ def save(tune_path: str | Path, notes: dict[str, str]) -> None:
         if p.exists():
             p.unlink()
         return
-    p.write_text(json.dumps(keep, indent=2) + "\n", encoding="utf-8")
+    atomic_write(p, json.dumps(keep, indent=2) + "\n")
 
 
 def set_note(tune_path: str | Path, name: str, text: str) -> dict[str, str]:

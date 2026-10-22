@@ -230,7 +230,11 @@ class CellTools(QWidget):
         f.addRow(bb)
         if dlg.exec() != QDialog.Accepted:
             return
-        vals = tabletools.parse_clipboard(text.toPlainText()).values
+        try:
+            vals = tabletools.parse_clipboard(text.toPlainText()).values
+        except tabletools.NumberRefused as e:
+            QMessageBox.warning(self, "Paste special", f"{e}\n\nNothing was pasted.")
+            return
         if not vals:
             QMessageBox.warning(self, "Paste special", "No numbers found.")
             return

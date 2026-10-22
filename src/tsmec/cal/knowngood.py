@@ -9,6 +9,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from ..fsutil import atomic_write
 from .parser import CalFile
 
 
@@ -22,7 +23,7 @@ def mark(cal: CalFile, note: str = "") -> dict:
     mpt, info_path = paths(cal.path)
     cal.save(mpt)
     info = {"marked": datetime.now().isoformat(timespec="seconds"), "note": note.strip()}
-    info_path.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    atomic_write(info_path, json.dumps(info, indent=2) + "\n")
     return info
 
 

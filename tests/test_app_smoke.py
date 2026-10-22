@@ -215,10 +215,11 @@ def test_boost_knock_dyno_and_history(window, car_mpt, tmp_path):
     assert "injector duty" in w.analyze.dyno.text.text()
     w.save()
     from tsmec.cal import history
-    assert len(history.snapshots(cal.path)) == 1
+    # the first save keeps the file it replaced as well as the new content
+    assert len(history.snapshots(cal.path)) == 2
     from tsmec.app.panels import HistoryDialog
     dlg = HistoryDialog(w, cal)
-    assert dlg.list.count() == 1
+    assert dlg.list.count() == 2
 
 
 def test_emulator_tab_spark_check(window, car_mpt):

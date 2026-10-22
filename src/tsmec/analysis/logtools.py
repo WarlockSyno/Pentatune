@@ -30,6 +30,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..fsutil import atomic_write
 from . import filters
 
 NAN = float("nan")
@@ -75,7 +76,7 @@ def read_markers(path: str | Path) -> list[tuple[float, str]]:
 def write_markers(path: str | Path, marks: list[tuple[float, str]]) -> None:
     data = {"format": "tsmec-marks/1",
             "marks": [{"t": round(t, 3), "text": text} for t, text in sorted(marks, key=lambda m: m[0])]}
-    marks_path(path).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    atomic_write(marks_path(path), json.dumps(data, indent=1) + "\n")
 
 
 def add_marker(target, t: float, text: str = "") -> list[tuple[float, str]]:

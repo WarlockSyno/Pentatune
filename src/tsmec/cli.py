@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .cal import curves
+from .fsutil import atomic_write
 from .cal.model import Kind
 from .cal.parser import CalFile
 from .checks.rules import ERROR, run_all
@@ -524,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Ostrich {dev.detect()} on {port}")
             if a.action == "read":
                 img = dev.read_rom()
-                Path(a.file).write_bytes(img)
+                atomic_write(a.file, img)
                 print(f"saved {a.file}; checksum {'OK' if checksum.is_valid(img) else 'BAD'}")
             elif a.action == "write":
                 img = Path(a.file).read_bytes()
