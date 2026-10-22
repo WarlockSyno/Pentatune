@@ -14,14 +14,15 @@ work landed on `main`.
   tests (and two whole modules) that depended on the rewrite are marked. With `CI=true` the run fails when more than `CI_SKIP_BUDGET`
   (288, the no-fixtures skip count when added) tests skip; `TSMEC_SKIP_BUDGET` overrides it for one run.
 - Tests (#18, P2): `tests/synth.py` builds a small valid `.mpt` in code (invented numbers; only the `;mp` tag
-  grammar of `cal/parser.py` is mirrored) and a `synth_mpt` fixture (CRLF and LF variants). The parser
-  round-trip, edit/undo, curve slope and safety rule/fix tests in `tests/test_synth_cal.py` and
-  `tests/test_synth_rules.py` run without the private fixtures, so CI now covers them. The fixture-backed
-  versions stay as the extra check. The MAP sensor and injector conversions are covered the same way in
-  `tests/test_synth_convert.py`, and the calibration subcommands of the CLI (`check`, `show`, `set`, `info`,
-  `diff`, `history`, `mapsensor`, `injectors`, `fuel`, `tuningmode`) in `tests/test_synth_cli.py`, and a GUI smoke
-  test (load, flag, open every kind of editor, edit/undo, save, fuel dialog) in `tests/test_synth_app.py` and the table tools (smooth, interpolate, paste special, cell maths, reset) in
-  `tests/test_synth_tabletools.py`.
+  grammar of `cal/parser.py` is mirrored) and a `synth_mpt` fixture (CRLF and LF variants), so these run in CI
+  without the private fixtures: parser round-trip, edit/undo, curve slopes and the safety rules and their fixes
+  (`tests/test_synth_cal.py`, `tests/test_synth_rules.py`); the MAP sensor and injector conversions
+  (`tests/test_synth_convert.py`); the calibration subcommands of the CLI: `check`, `show`, `set`, `info`, `diff`,
+  `history`, `mapsensor`, `injectors`, `fuel`, `tuningmode` (`tests/test_synth_cli.py`); a GUI smoke test that
+  loads, flags, opens every kind of editor, edits, undoes, saves and runs the fuel dialog
+  (`tests/test_synth_app.py`); and the table tools (`tests/test_synth_tabletools.py`). The fixture-backed
+  versions stay as the extra check. Not yet ported: `test_cal_review`, `test_firmware_features`, `test_dialogs`,
+  `test_viewedit`, `test_parity` and the rest of `test_app_smoke`.
 - Contributor files (#22): `CONTRIBUTING.md` (setup, the three commands, what a green run with skips
   does and does not mean, the no-private-fixtures rule), a pull request checklist, one issue template
   that starts at `needs-triage`, and an advisory `.editorconfig`. Docs only.
