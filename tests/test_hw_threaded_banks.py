@@ -1019,27 +1019,37 @@ def test_a_failing_start_ends_the_link_and_gives_the_menu_item_back(tw, ports, _
     assert len(_critical(_no_modal_boxes)) == 1
 
 
-def test_polls_that_pile_up_behind_a_busy_worker_are_one_queued_poll_and_one_answer(tw, ports, marks, monkeypatch):
+def test_ticks_that_pile_up_behind_a_busy_worker_submit_one_poll_and_get_one_answer(tw, ports, marks, monkeypatch, sent):
+    """Review finding F7: a tick used to submit a poll whether or not the last one had come back, so 300 ticks of a
+    blocked worker became one queued poll holding 300 tickets (merged by the queue). The window now skips a tick
+    while its poll is outstanding."""
     port = _connect(tw, ports)
     _trace_on(tw)
     marks.clear()
+    sent.clear()
     polled = []
     addr = _addr_of(tw)
     monkeypatch.setattr(ost.Ostrich, "trace_hits", lambda self, *a: polled.append(threading.get_ident()) or [addr] * 4)
     _hold_a_push(tw, port)
-    for _ in range(10):
+    for _ in range(300):
         tw._trace_tick()
+    assert [type(c).__name__ for c, _t in sent].count("TracePoll") == 1          # one poll asked for, not 300
     (entry,) = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.TracePoll)]
-    assert len(entry.tickets) == 10                             # ten ticks, one queued poll, a waiter each
+    assert len(entry.tickets) == 1
     _let_go(tw, port, lambda: bool(marks))
     _drain(tw)
     assert len(polled) == 1 and len(marks) == 1                 # the device was asked once, the window painted once
     assert polled[0] == tw.hw.executor.worker.thread_ident
+    n = len(sent)
+    tw._trace_tick()                                            # the answer is in: the next tick polls again
+    assert [type(c).__name__ for c, _t in sent[n:]] == ["TracePoll"]
+    _drain(tw)
 
 
-def test_a_poll_in_flight_and_a_queued_one_are_the_most_there_ever_is(tw, ports, marks, monkeypatch):
+def test_a_tick_while_a_poll_is_in_flight_asks_for_nothing_and_the_next_one_after_the_answer_does(tw, ports, marks, monkeypatch, sent):
     _connect(tw, ports)
     _trace_on(tw)
+    sent.clear()
     polled, inside, gate = [], threading.Event(), threading.Event()
 
     def held(self, *a):
@@ -1053,12 +1063,36 @@ def test_a_poll_in_flight_and_a_queued_one_are_the_most_there_ever_is(tw, ports,
     assert inside.wait(BACKSTOP)                                # the first poll is in flight, blocked inside the device call
     for _ in range(5):
         tw._trace_tick()
-    queued = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.TracePoll)]
-    assert len(queued) == 1 and len(queued[0].tickets) == 5
+    assert tw.hw.executor.worker.queue.queued() == []           # nothing queued behind it
+    assert [type(c).__name__ for c, _t in sent] == ["TracePoll"]
     gate.set()
-    wait_for((tw.hw.result, tw.hw.failed), lambda: len(polled) == 2 and tw.hw.executor.worker.queue.queued() == [])
-    _drain(tw)                                                  # (a sentinel would have replaced a queued poll: not before)
-    assert len(polled) == 2                                     # the one in flight and the one behind it
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(sent) and sent[0][1].done and tw._poll_out is None)
+    tw._trace_tick()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: len(polled) == 2)      # (a sentinel would replace a queued poll: not before)
+    _drain(tw)
+    assert len(polled) == 2
+
+
+def test_the_outstanding_poll_is_forgotten_when_it_fails_to_run_or_belongs_to_an_older_bind(tw, ports, marks):
+    _connect(tw, ports)
+    _trace_on(tw)
+    gen = tw._hw_gen
+    for kind in ("Dropped", "Superseded", "Cancelled", "Closed", "Busy"):
+        tw._poll_out = gen
+        tw._trace_poll_failed(gen, HW.HwFailure("never sent", kind, fatal=False))
+        assert tw._poll_out is None, kind                       # a poll that never ran must not block the next tick
+    tw._poll_out = gen
+    tw._trace_polled(gen, HW.TraceHits(()))
+    assert tw._poll_out is None
+    tw._poll_out = gen - 1                                      # a poll of an older link or tune is still out: no block
+    sent_before = []
+    tw.hw.submit = lambda cmd, **kw: sent_before.append(cmd)    # (the instance attribute goes with the window)
+    tw._trace_tick()
+    assert [type(c).__name__ for c in sent_before] == ["TracePoll"] and tw._poll_out == gen
+    tw._trace_polled(gen - 1, HW.TraceHits(()))                 # and the old one's answer does not clear the new one's mark
+    tw._trace_poll_failed(gen - 1, HW.HwFailure("never sent", "Dropped", fatal=False))
+    assert tw._poll_out == gen
+    del tw.hw.submit
 
 
 def test_a_poll_is_dropped_quietly_while_other_work_waits(tw, ports, marks, monkeypatch):

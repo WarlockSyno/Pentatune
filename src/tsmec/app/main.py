@@ -1861,6 +1861,7 @@ class MainWindow(QMainWindow):
         self._panic_boxed: set[int] = set()  # threaded: the connections (worker sessions) whose lost PANIC has been put in a box
         self._bank_checked = False           # threaded: the verdicts in _bank_bad are the ones of the current bind's bank check
         self._last_polled = None             # threaded: coalesced trace polls all get one TraceHits; it is applied once
+        self._poll_out = None                # threaded: the bind generation of the trace poll asked for and not answered yet
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
         self._hw_off_actions: list = []      # threaded: the menu actions switched off until slice 5
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
@@ -3491,6 +3492,9 @@ class MainWindow(QMainWindow):
     def _trace_tick(self):
         if self._threaded:
             gen = self._hw_gen
+            if self._poll_out == gen:       # the last poll has not come back: a worker that is busy gets one, not one per tick
+                return
+            self._poll_out = gen
             self.hw.submit(HW.TracePoll(), on_result=partial(self._trace_polled, gen),
                            on_failure=partial(self._trace_poll_failed, gen))
             return
@@ -3535,13 +3539,18 @@ class MainWindow(QMainWindow):
 
     def _trace_polled(self, gen: int, result):
         """A poll's answer. Dropped when a disconnect or a new bind overtook it, when the trace was switched off
-        meanwhile, and when it is the one answer that every poll merged into the queued one hears."""
+        meanwhile, and when it is the one answer that every poll merged into the queued one hears (the queue still
+        merges polls; the window asks for one at a time since review finding F7, so this is a second line)."""
+        if self._poll_out == gen:
+            self._poll_out = None
         if gen != self._hw_gen or not self.trace_timer.isActive() or result is self._last_polled:
             return
         self._last_polled = result
         self._trace_hits(result)
 
     def _trace_poll_failed(self, gen: int, failure):
+        if self._poll_out == gen:           # whatever became of it, it is not outstanding any more
+            self._poll_out = None
         if gen != self._hw_gen:
             return
         self._trace_dead(failure)

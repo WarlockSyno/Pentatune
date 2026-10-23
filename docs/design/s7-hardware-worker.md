@@ -1233,9 +1233,14 @@ tell a bank with another firmware build from a good one, and a bank known bad wo
   `TraceStart` and vice versa; a quick on, off, on would otherwise start the Ostrich twice (the second `T` while it
   streams is UNKNOWN on hardware).
 - **Polls** are LOW and are never queued behind other work: the queue refuses one while anything else waits (`Dropped`,
-  silent in the window), merges the rest into one queued poll (many waiters, one device read), and drops a queued poll
-  when other work arrives. So one poll in flight plus one queued is the most there is, and the window paints the answer
-  once (the merged waiters all hear the same `TraceHits`). OBSERVED with a held worker and ten ticks.
+  silent in the window), merges polls into one queued poll (many waiters, one device read), and drops a queued poll
+  when other work arrives. The window itself asks for one poll at a time (review finding F7): a 200 ms tick is skipped
+  while the poll of the last tick has not come back (`_poll_out`, the bind generation of the outstanding poll; it is
+  cleared by the answer or by any failure, so a poll that never ran does not block the next tick, and a poll of an
+  older bind does not block the new one's). Before, a worker blocked for a minute collected one queued poll holding
+  300 tickets, and every one of them was delivered at once when it came back. OBSERVED with a held worker and 300
+  ticks: one `TracePoll` submitted, one device read, one painting. The queue's merging stays as a second line, and the
+  answer is still applied once per answer object.
 - **Guards.** Start, stop and their failures: the session. A poll's answer and failure: the bind generation (the hits
   are read against the tune's `TraceMap`), the timer being active (a poll in flight when the trace is switched off paints
   nothing; only the clearing arrives), and the identity of the answer. A poll that never ran (`Dropped`, `Superseded`,
@@ -1300,3 +1305,6 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
 - **F5, the texts pointed at a menu that is off.** With the flag on the refusal and the bank warning said "Fix it in
   Ostrich > Banks" although Banks is disabled. They say what to do instead (8.11.2).
 - **F6, a waiting PANIC looked like a dead button.** A status line says it is queued and why (8.11.2).
+- **F7, a tick per 200 ms piled up behind a blocked worker.** The tick is skipped while its poll is outstanding (8.11.4).
+  The two tests that pinned "ten ticks are one queued poll with ten waiters" and "one in flight plus one queued" were
+  rewritten: the window now never has a second poll to queue.
