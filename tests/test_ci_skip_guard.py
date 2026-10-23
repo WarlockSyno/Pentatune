@@ -86,3 +86,62 @@ def test_skip_without_fixtures_names_what_is_missing(monkeypatch, tmp_path):
         conftest.skip_without_fixtures("a.mpt", "b.bin")
     (tmp_path / "b.bin").write_text("x")
     conftest.skip_without_fixtures("a.mpt", "b.bin")          # nothing to skip
+
+
+# --- synthetic twins: fixture-backed tests deselected (not skipped) when their twin runs ----------------
+
+def _twin_markers():
+    """(test file, test name, twin spec) for every @pytest.mark.synth_twin(...) under tests/, read from the source."""
+    import ast
+    out = []
+    for path in sorted(Path(__file__).parent.glob("test_*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.FunctionDef):
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call) and getattr(dec.func, "attr", "") == "synth_twin":
+                        out += [(path.name, node.name, a.value) for a in dec.args]
+    return out
+
+
+def test_every_named_twin_exists_and_needs_no_private_fixture():
+    import ast
+    markers = _twin_markers()
+    assert markers
+    here = Path(__file__).parent
+    for src, name, spec in markers:
+        fname, _, twin = spec.partition("::")
+        assert fname.startswith("test_synth_") and twin, f"{src}::{name}: twin {spec!r} must be test_synth_*.py::test"
+        tree = ast.parse((here / fname).read_text(encoding="utf-8"))
+        fn = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == twin]
+        assert fn, f"{src}::{name}: twin {spec} does not exist"
+        used = {a.arg for a in fn[0].args.args}
+        text = ast.unparse(fn[0])
+        assert "car_mpt" not in used and "needs_fixtures" not in text and "FIX" not in text, f"{spec} needs a fixture"
+        assert twin != name or fname != src, f"{src}::{name} names itself as its twin"
+
+
+def test_a_twinned_test_is_deselected_and_an_untwinned_one_still_skips(pytester, tmp_path, monkeypatch):
+    monkeypatch.setenv("TSMEC_FIXTURES", str(tmp_path / "no-fixtures-here"))      # even where the real ones exist
+    pytester.makeconftest(Path(conftest.__file__).read_text(encoding="utf-8"))
+    pytester.makepyfile("""
+        import pytest
+
+        @pytest.mark.synth_twin("test_synth_x.py::test_t")
+        @pytest.mark.needs_fixtures("car_3bar.mpt")
+        def test_twinned():
+            raise AssertionError("must not run")
+
+        @pytest.mark.synth_twin("test_synth_x.py::test_t")
+        def test_twinned_by_fixture(car_mpt):
+            raise AssertionError("must not run")
+
+        @pytest.mark.needs_fixtures("car_3bar.mpt")
+        def test_untwinned():
+            raise AssertionError("must not run")
+
+        def test_plain():
+            pass
+    """)
+    result = pytester.runpytest("--basetemp", str(tmp_path / "inner"), "-p", "no:cacheprovider", "-rs")
+    result.assert_outcomes(passed=1, skipped=1, deselected=2)
+    result.stdout.fnmatch_lines(["*2 fixture-backed tests not run*synthetic twin*"])

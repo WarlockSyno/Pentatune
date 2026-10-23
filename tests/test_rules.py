@@ -8,12 +8,14 @@ def rules_hit(cal):
     return {f.rule for f in run_all(cal) if f.severity == ERROR}
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_default_tune_flags_exactly_the_planted_faults")
 def test_current_car_tune_flags_known_issues(car_mpt):
     hit = rules_hit(CalFile.load(car_mpt))
     assert "overboost_below_target" in hit
     assert "fan_hysteresis" in hit
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_raising_overboost_clears_it")
 def test_raising_overboost_clears_it(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["MPSHFT"]
@@ -21,6 +23,7 @@ def test_raising_overboost_clears_it(car_mpt):
     assert "overboost_below_target" not in rules_hit(cal)
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_fixing_fan_clears_it")
 def test_fixing_fan_clears_it(car_mpt):
     cal = CalFile.load(car_mpt)
     for on, off in (("FANTMP1", "FANTMP2"), ("FANTMP3", "FANTMP4")):
@@ -30,6 +33,7 @@ def test_fixing_fan_clears_it(car_mpt):
 
 
 @pytest.mark.needs_fixtures("protect.tpl")
+@pytest.mark.synth_twin("test_synth_rules.py::test_default_tune_flags_exactly_the_planted_faults")
 def test_protect_template_lean_and_arming_rules_are_quiet_on_defaults():
     from conftest import FIX
     cal = CalFile.load(FIX / "protect.tpl")
@@ -38,6 +42,7 @@ def test_protect_template_lean_and_arming_rules_are_quiet_on_defaults():
     assert "logger_baud_unchanged" not in names
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_changed_baud_is_flagged")
 def test_changed_baud_is_flagged(car_mpt):
     cal = CalFile.load(car_mpt)
     cal.set_raw(cal.by_name["BAUDHI"], 0, 0x02)
@@ -45,6 +50,7 @@ def test_changed_baud_is_flagged(car_mpt):
 
 
 @pytest.mark.needs_fixtures("protect.tpl")
+@pytest.mark.synth_twin("test_synth_rules.py::test_lean_limit_too_rich_or_too_lean_is_flagged")
 def test_lean_limit_too_rich_is_flagged():
     from conftest import FIX
     cal = CalFile.load(FIX / "protect.tpl")
@@ -53,6 +59,7 @@ def test_lean_limit_too_rich_is_flagged():
     assert "lean_protect_sane" in {f.rule for f in run_all(cal)}
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_overboost_cut_disabled_warns")
 def test_overboost_cut_disabled_warns(car_mpt):
     from tsmec.cal.parser import CalFile
     from tsmec.checks.rules import WARNING, run_all
@@ -85,6 +92,7 @@ def _apply_and_undo(cal, finding):
     return fix
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_findings_name_their_table")
 def test_findings_name_their_table(car_mpt):
     for f in run_all(CalFile.load(car_mpt)):
         assert f.table and f.table in f.tables
@@ -92,6 +100,7 @@ def test_findings_name_their_table(car_mpt):
     assert {f.table for f in fan} == {"FANTMP2", "FANTMP4"}
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_fix_every_offered_finding")
 def test_fix_every_offered_finding_on_car_tune(car_mpt):
     from tsmec.checks.fixes import fix_for
     cal = CalFile.load(car_mpt)
@@ -103,6 +112,7 @@ def test_fix_every_offered_finding_on_car_tune(car_mpt):
     assert {"fan_hysteresis", "curve_slopes_consistent"} <= fixed
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_fan_fix_label_and_margin")
 def test_fan_fix_label_and_margin(car_mpt):
     from tsmec.checks.fixes import fix_for
     cal = CalFile.load(car_mpt)
@@ -114,6 +124,7 @@ def test_fan_fix_label_and_margin(car_mpt):
     assert 3 <= cal.value(on) - cal.value(off) <= 8
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_no_fix_for_overboost")
 def test_no_fix_for_overboost(car_mpt):
     from tsmec.checks.fixes import fix_for
     cal = CalFile.load(car_mpt)
@@ -121,12 +132,14 @@ def test_no_fix_for_overboost(car_mpt):
     assert fix_for(cal, f) is None
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_launch_fix")
 def test_launch_fix(car_mpt):
     cal = CalFile.load(car_mpt)
     cal.set_raw(cal.by_name["STGRON"], 0, cal.raw("STGROF") + 2)
     _apply_and_undo(cal, next(f for f in run_all(cal) if f.rule == "launch_resume_below_cut"))
 
 
+@pytest.mark.synth_twin("test_synth_rules.py::test_baud_fix")
 def test_baud_fix(car_mpt):
     cal = CalFile.load(car_mpt)
     cal.set_raw(cal.by_name["BAUDHI"], 0, 0x02)
@@ -136,6 +149,7 @@ def test_baud_fix(car_mpt):
 
 
 @pytest.mark.needs_fixtures("protect.tpl")
+@pytest.mark.synth_twin("test_synth_rules.py::test_lean_and_egr_fixes")
 def test_lean_and_egr_fixes():
     from conftest import FIX
     cal = CalFile.load(FIX / "protect.tpl")

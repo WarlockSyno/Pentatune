@@ -23,6 +23,8 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     global _RUN_TMP
     config.addinivalue_line("markers", "slow: takes minutes; skipped unless --full / TSMEC_FULL=1")
+    config.addinivalue_line("markers", "synth_twin(*nodes): this fixture-backed test is covered by the named tests on the \
+synthetic tune (file::test under tests/); deselected, not skipped, when the private fixtures are missing")
     config.addinivalue_line("markers", "needs_fixtures(*names): skipped, with the reason, unless the named private "
                                        "fixtures (all of them when none are named) are present; see tests/conftest.py")
     if config.option.basetemp is None:
@@ -52,7 +54,9 @@ def pytest_configure(config):
 # as6811/aslink are not on PATH, which is the case on the CI runners (measured: 290 on ubuntu-22.04).
 # Windows measured 291 (one more: the POSIX-only directory fsync test in test_review_leftovers), +2 for the two
 # grandchild-holds-the-pipes tests in test_proc_cancel, which skip there (subprocess.run itself waits).
-CI_SKIP_BUDGET = 293 if sys.platform == "win32" else 290
+# Budget history (measured no-fixtures skips on the dev box with ASxxxx; Linux CI = measured + 2, Windows = measured + 5):
+#   274 measured: tests/test_rules.py (14) now deselected, their synth twins run (290 / 293 before).
+CI_SKIP_BUDGET = 279 if sys.platform == "win32" else 276
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
@@ -79,6 +83,12 @@ def enforce_skip_budget(session) -> None:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
+def pytest_terminal_summary(terminalreporter):
+    if _TWINNED:
+        terminalreporter.write_line(f"{len(_TWINNED)} fixture-backed tests not run (private fixtures missing); each has a "
+                                    f"synthetic twin that ran (marker synth_twin)")
+
+
 def pytest_sessionfinish(session, exitstatus):
     enforce_skip_budget(session)
     exitstatus = session.exitstatus
@@ -88,11 +98,38 @@ def pytest_sessionfinish(session, exitstatus):
         shutil.rmtree(_SYS_TMP, ignore_errors=True)
 
 
+# Fixture-backed tests that have a synthetic twin (marker synth_twin("test_synth_x.py::test_name", ...)) are
+# deselected, not skipped, when the private fixtures are missing: the twin runs the same behaviour on the
+# invented tune, and with the fixtures both run. The count is printed in the terminal summary, and
+# tests/test_ci_skip_guard.py checks that every named twin exists and needs no private fixture.
+_TWINNED: list = []
+
+
+def fixture_names_needed(item) -> tuple | None:
+    """The private fixtures a test needs (all of PRIVATE for an unnamed needs_fixtures), None when it needs none."""
+    m = item.get_closest_marker("needs_fixtures")
+    if m:
+        return tuple(m.args)
+    if "car_mpt" in getattr(item, "fixturenames", ()):
+        return ("car_3bar.mpt",)
+    return None
+
+
 def pytest_collection_modifyitems(config, items):
+    kept = []
+    _TWINNED.clear()
     for item in items:
-        m = item.get_closest_marker("needs_fixtures")
-        if m and (missing := missing_fixtures(*m.args)):
+        names = fixture_names_needed(item)
+        missing = missing_fixtures(*names) if names is not None else []
+        if missing and item.get_closest_marker("synth_twin"):
+            _TWINNED.append(item)
+            continue
+        kept.append(item)
+        if missing and item.get_closest_marker("needs_fixtures"):
             item.add_marker(pytest.mark.skip(reason=_missing_reason(missing)))
+    if _TWINNED:
+        config.hook.pytest_deselected(items=list(_TWINNED))
+        items[:] = kept
     if config.option.full:
         return
     skip = pytest.mark.skip(reason="slow test: run with --full (or TSMEC_FULL=1)")
