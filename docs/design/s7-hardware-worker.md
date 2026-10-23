@@ -1194,10 +1194,18 @@ one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable 
 
 `_after_bind` starts a `CheckBanks` (the safe bank and bank B, against the working bank) on the worker instead of the
 blocking `check_banks`. This was listed under slice 5 in 8.10.4; it moved into 4b because PANIC without a verdict would
-switch onto a bank nobody looked at (8.10.3). The answer replaces `_bank_bad` and warns with the inline text; until it
-arrives the previous verdicts stand, a disconnect clears them, and a bank nobody has checked is allowed, as an unread
-bank is inline. The shared half of `check_banks` is one helper. An answer from an older bind generation, or from before
-a disconnect, is dropped.
+switch onto a bank nobody looked at (8.10.3). The answer replaces `_bank_bad` and warns with the inline text; a
+disconnect clears the verdicts. The shared half of `check_banks` is one helper. An answer from an older bind
+generation, or from before a disconnect, is dropped.
+
+Until the answer arrives (review finding F3) the window has no verdict (`_bank_checked` is False from the start of a
+bind, a disconnect, and until the answer is applied). Inline mode never has that span: it holds the verdict when it
+binds. Threaded, a PANIC, or an A/B onto bank B, asked in that span would switch the car onto a bank nobody had looked at.
+So while there is no verdict the switch carries a `BankCheck` (reference image, `cal_len`, and the earlier verdict as the
+reason if there is one, else an empty one), and the worker reads the bank before it switches, with the inline refusal
+texts. OBSERVED with a held bank check: a blank safe bank, PANIC before the verdict: refused with the existing wording,
+the device not switched; a runnable safe bank: read, then switched, in one command. The price is one bank read (about a
+second on a real Ostrich, UNKNOWN here) in that span, and also for a window with no tune open, which never has a verdict.
 
 #### 8.11.4 The trace
 
@@ -1227,9 +1235,10 @@ a disconnect, is dropped.
 - PANIC waits for the op in flight: a push, the ROM read of a bind, or the two bank reads of a `CheckBanks`. Healthy that
   is about a second (INFERRED from 7); with a stuck port it is the driver timeouts (section 1), and then the port cannot
   take the switch anyway. Preempting it is open question 5 and is not done.
-- Between a bind and the answer of its bank check, and for a bank the check could not read, the window has no verdict and
-  allows the switch (as inline does for an unread bank). A verdict that is out of date because the bank was changed
-  after the check is not noticed until the next check: a good verdict means no re-read.
+- For a bank the check could not read, the window has no verdict and allows the switch (as inline does for an unread
+  bank). Between a bind and the answer of its check the switch re-reads the bank on the worker (8.11.3). A verdict that
+  is out of date because the bank was changed after the check is not noticed until the next check: a good verdict
+  means no re-read.
 - A tune load while the trace runs does not restart it: the Ostrich keeps tracing the range of the old tune while the
   window resolves the hits against the new map (inline does the same).
 - A watchdog PANIC that arrives while the window has no connection (between a disconnect and the answer of the next
@@ -1267,3 +1276,5 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
 - **F2, a PANIC that did not happen was reported nowhere.** Dropped by a disconnect or a reconnect, refused or failed
   for a link the window had dropped, or answered after the connection changed: the window now says so (8.11.2,
   Answers and Failures). The tests that pinned the silence were changed on purpose.
+- **F3, a PANIC before the bank verdict went onto a bank nobody had checked.** While the bank check of a bind has not
+  answered, every switch onto a bank carries the check and the worker runs it (8.11.3).

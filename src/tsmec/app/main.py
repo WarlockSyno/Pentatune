@@ -1856,6 +1856,7 @@ class MainWindow(QMainWindow):
         self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
         self._hw_asks: list[_SwitchAsk] = []  # threaded: bank switches submitted and not answered yet (Resume and A/B wait for them)
         self._panic_boxed: set[int] = set()  # threaded: the connections (worker sessions) whose lost PANIC has been put in a box
+        self._bank_checked = False           # threaded: the verdicts in _bank_bad are the ones of the current bind's bank check
         self._last_polled = None             # threaded: coalesced trace polls all get one TraceHits; it is applied once
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
         self._hw_off_actions: list = []      # threaded: the menu actions switched off until slice 5
@@ -2939,6 +2940,7 @@ class MainWindow(QMainWindow):
         meanwhile submits no push (it would diff the wrong tune); `_bound` sets the new baseline."""
         self._hw_gen += 1
         self.live = None
+        self._bank_checked = False      # whatever _bank_bad holds is not a verdict about this tune's reference image
         self._ost_values()
         self._ost_status("reading the ROM")
         self.hw.submit(HW.Bind(self._banks()[0]), on_result=partial(self._bound, self._hw_gen, ask),
@@ -3000,6 +3002,7 @@ class MainWindow(QMainWindow):
         info = self._hw_info()
         if info is None or not self.live or not info.has_banks:
             self._bank_bad = {}
+            self._bank_checked = True       # nothing to check, so nothing to wait for
             return
         work, safe = self._banks()
         cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
@@ -3013,6 +3016,7 @@ class MainWindow(QMainWindow):
             return
         self._bank_bad = {}
         self._apply_bank_verdicts(res, banks, safe)
+        self._bank_checked = True
 
     def _apply_bank_verdicts(self, res, banks: tuple, safe: int) -> dict[int, str | None]:
         for n in banks:
@@ -3239,11 +3243,15 @@ class MainWindow(QMainWindow):
 
     # ----- threaded bank switches (S7 slice 4b) -----
     def _bank_check(self, n: int):
-        """The precondition the worker runs before it switches the car to bank `n`, or None. Only a bank whose last
-        check found a problem is read again, so the happy path reads nothing (as `_bank_refused` always did)."""
+        """The precondition the worker runs before it switches the car to bank `n`, or None. Once the bank check of the
+        current bind has answered, only a bank whose verdict is a problem is read again, so the happy path reads
+        nothing (as `_bank_refused` always did). Until it has answered (a PANIC between a bind and the verdict, which
+        inline mode never sees: it has the verdict when it binds) there is no verdict, so every switch onto a bank
+        carries the check and the worker reads the bank first."""
         why = getattr(self, "_bank_bad", {}).get(n)
-        if not why:
+        if not why and self._bank_checked:
             return None
+        why = why or ""
         from ..cal import binimage
         cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
         return HW.BankCheck(bytes(self.live.image) if self.live else None, cal_len, why)
@@ -3653,6 +3661,7 @@ class MainWindow(QMainWindow):
             self._hw_gen += 1       # every result still in flight is stale
             self._hw_session = 0
             self._bank_bad = {}     # whatever the next device holds is not what this one did
+            self._bank_checked = False
             if self._hw_info_now is not None or self._connects_pending:
                 self._hw_info_now = None
                 self.hw.submit(HW.Disconnect(), on_result=self._disconnected)    # also drops a queued Connect

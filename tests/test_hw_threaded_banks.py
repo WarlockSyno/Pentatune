@@ -619,6 +619,90 @@ def test_the_warning_no_longer_talks_about_panic_and_the_actions_that_work_are_n
                    for c in tw.commands())
 
 
+# ----- a bank nobody has checked yet (review finding F3) -----
+@pytest.fixture
+def check_held(monkeypatch):
+    """The worker's bank check after a bind blocks until `go` is set: for as long as it does, the window has no verdict."""
+    from tsmec.hw import session
+
+    entered, go = threading.Event(), threading.Event()
+    real = session._HANDLERS[HW.CheckBanks]
+
+    def slow(self, cmd):                                        # on the worker
+        entered.set()
+        assert go.wait(BACKSTOP)
+        return real(self, cmd)
+    monkeypatch.setitem(session._HANDLERS, HW.CheckBanks, slow)
+    yield entered, go
+    go.set()
+
+
+def test_a_panic_asked_before_the_bank_check_has_answered_is_checked_on_the_worker(tw, ports, check_held, _no_modal_boxes, events):
+    """Inline mode has the verdict when it binds. Threaded, the verdict arrives later; a PANIC in between must not go onto a
+    bank nobody has looked at: the switch carries the check, and the worker refuses a blank safe bank with the inline text."""
+    entered, go = check_held
+    ports.good_banks = False                                    # blank banks 1 and 2
+    assert tw._ostrich_open("")
+    _until(entered.is_set)                                      # bound; the check is in flight, so there is no verdict
+    port = ports.get(1)
+    assert tw._bank_bad == {}
+    _no_modal_boxes.clear()
+    tw.ostrich_panic()
+    go.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked or bool(_critical(_no_modal_boxes)))
+    (box,) = _critical(_no_modal_boxes)
+    assert box.startswith("PANIC not done: bank 1 can't run (it's blank).")
+    assert tw.statusBar().currentMessage().startswith("PANIC not done: bank 1 it's blank.")
+    assert "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
+    assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)
+    assert tw._hw_connected()                                   # a refusal is not a fault
+
+
+def test_an_a_b_swap_asked_before_the_bank_check_has_answered_checks_bank_b_too(tw, ports, check_held, _no_modal_boxes):
+    entered, go = check_held
+    ports.good_banks = False
+    assert tw._ostrich_open("")
+    _until(entered.is_set)
+    port = ports.get(1)
+    _no_modal_boxes.clear()
+    tw.ostrich_ab()
+    go.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.on_b or bool(_critical(_no_modal_boxes)))
+    assert _critical(_no_modal_boxes)[0].startswith("A/B swap not done: bank 2 can't run (it's blank)")
+    assert port.emu == WORK and not tw.on_b and not _switch_frames(port, B)
+
+
+def test_a_panic_before_the_verdict_onto_a_runnable_bank_reads_it_then_switches(tw, ports, check_held, _no_modal_boxes):
+    entered, go = check_held
+    assert tw._ostrich_open("")                                 # good banks (the fixture's default)
+    _until(entered.is_set)
+    port = ports.get(1)
+    before = len(port.frames)
+    tw.ostrich_panic()
+    go.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    kinds = [f[:2] for f in port.frames[before:] if f[:2] in (b"ZR", b"BE") and (f[:2] == b"ZR" or f[2] == SAFE)]
+    assert kinds[-1] == b"BE" and b"ZR" in kinds                # the bank was read before the switch, in the same command
+    assert port.emu == SAFE and _critical(_no_modal_boxes) == []
+
+
+def test_the_window_has_no_verdict_from_a_bind_until_its_bank_check_answers_and_after_a_disconnect(tw, ports, check_held):
+    entered, go = check_held
+    assert tw._ostrich_open("")
+    _until(entered.is_set)
+    assert not tw._bank_checked and tw._bank_check(SAFE) is not None and tw._bank_check(B) is not None
+    assert tw._bank_check(SAFE).why == ""                       # no earlier verdict to fall back on
+    go.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw._bank_checked)
+    assert tw._bank_check(SAFE) is None                         # a good verdict: no read
+    tw._bank_bad[SAFE] = "its checksum is bad"
+    assert tw._bank_check(SAFE).why == "its checksum is bad"    # a bad one: read again, the verdict stands if unreadable
+    tw._bind_async(False)                                       # a new bind: the old verdicts are not the new ones
+    assert not tw._bank_checked and tw._bank_check(SAFE).why == "its checksum is bad"
+    tw.ostrich_disconnect()
+    assert not tw._bank_checked and tw._bank_bad == {}
+
+
 # ======================================================================== the bank check after a bind: stale results
 def test_a_bank_check_that_a_disconnect_overtook_is_not_applied(tw, ports, _no_modal_boxes, monkeypatch):
     from tsmec.hw import session
