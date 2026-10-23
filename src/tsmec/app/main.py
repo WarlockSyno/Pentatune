@@ -623,6 +623,7 @@ HW_SHUTDOWN_MS = 5000
 # Ostrich menu entries that need the bulk commands, the trace or the bank switches (S7 slices 4b, 5): off when threaded
 _THREADED_OFF = ("Connect a One ROM", "Compare with", "Show where the ECU", "Banks", "PANIC", "Back to the working",
                  "A/B", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
+HW_THREADED_WARNING = "Threaded hardware mode (experimental): PANIC and bank switching are unavailable"
 _REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # `hw.worker.refusal`: the command never ran
 _BUSY_KINDS = ("Busy", "Dropped")
 LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
@@ -1833,6 +1834,7 @@ class MainWindow(QMainWindow):
         self._hw_info_now = None             # threaded: the DeviceInfo of the Connected result, None when not connected
         self._hw_gen = 0                     # bumped by connect, bind and disconnect: older results are stale
         self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
+        self._hw_panic_told = False          # threaded: the watchdog's refused PANIC has been put in a box on this connection
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
@@ -1848,6 +1850,16 @@ class MainWindow(QMainWindow):
         self.health.setFlat(True)
         self.health.setToolTip("Show or hide the safety checks")
         self.health.clicked.connect(self.toggle_checks)
+        if self._threaded:
+            # PANIC, A/B and the bank switches are refused on this path until slice 4b (design 8.10): say so for as
+            # long as a device is connected, in a place the 15 s status messages cannot cover
+            self.hw_banner = QLabel(HW_THREADED_WARNING)
+            self.hw_banner.setStyleSheet("color:white;background:#b03030;font-weight:bold;padding:1px 8px")
+            self.hw_banner.setToolTip("TSMEC_HW_THREADED=1 is set. The watchdog's automatic PANIC, the PANIC button (F12), "
+                                      "A/B (F9), Banks, Copy to bank B and Back to the working bank do nothing in this "
+                                      "mode. Restart without TSMEC_HW_THREADED to get them back.")
+            self.hw_banner.setVisible(False)
+            self.statusBar().addPermanentWidget(self.hw_banner)
         for wdg in (self.health, self.tuning_badge, self.ecu_light, self.wb_light, self.ost_light, self.ost_label):
             self.statusBar().addPermanentWidget(wdg)
         self.lights_timer = QTimer(self)
@@ -2814,6 +2826,7 @@ class MainWindow(QMainWindow):
         if gen != self._hw_gen:         # a disconnect or a newer connect overtook it; that one closes this link
             return
         self._hw_info_now = result.info
+        self.hw_banner.setVisible(True)
         self._ost_port = port
         if port:
             self._remember_ostrich(port)
@@ -3142,6 +3155,8 @@ class MainWindow(QMainWindow):
 
     def ostrich_panic(self, reason: str = ""):
         if self._hw_unsupported("PANIC", alarm=True):
+            if reason:
+                self._hw_panic_refused(reason)
             return
         if not self._hw_connected():
             if not reason:
@@ -3154,6 +3169,19 @@ class MainWindow(QMainWindow):
             return
         self.hw.submit(HW.SetEmulationBank(safe), on_result=partial(self._panicked, safe, reason),
                        on_failure=self._ostrich_failed)
+
+    def _hw_panic_refused(self, reason: str):
+        """Threaded: the watchdog asked for PANIC and it cannot be done yet (slice 4b). A log line and a status
+        message are too easy to miss for a safety action that did not happen, so say so in a box, once per
+        connection (a drive can raise the same alarm many times; the log and status line still note each)."""
+        if self._hw_panic_told or not self._hw_connected():
+            return
+        self._hw_panic_told = True
+        QMessageBox.critical(self, "Ostrich", "PANIC was NOT done.\n\nThe watchdog asked to switch the car to the safe bank "
+                             f"({reason}), but PANIC is not available in the threaded hardware mode (TSMEC_HW_THREADED, "
+                             "experimental). Nothing was sent to the Ostrich. This message appears once per connection; "
+                             "the event log notes every request.\n\nRestart Pentatune without TSMEC_HW_THREADED to get "
+                             "PANIC and bank switching back.")
 
     def _panicked(self, safe: int, reason: str, _result):
         self.panicked = True
@@ -3397,9 +3425,11 @@ class MainWindow(QMainWindow):
         if self._threaded:
             self._hw_gen += 1       # every result still in flight is stale
             self._hw_session = 0
+            self._hw_panic_told = False
             if self._hw_info_now is not None or self._connects_pending:
                 self._hw_info_now = None
                 self.hw.submit(HW.Disconnect(), on_result=self._disconnected)    # also drops a queued Connect
+            self.hw_banner.setVisible(False)
         elif self._hw_connected():
             self._disconnected(self.hw.run_blocking(HW.Disconnect()))   # stops any trace, closes the link, drops the device
         from .keepawake import AWAKE

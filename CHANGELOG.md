@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` PANIC and the bank switches are unavailable (slice 4b), so the window now shows a permanent status-bar warning while a device is connected and a critical box, once per connection, when the watchdog asks for a PANIC it cannot do; design section 8.10 says why the flag stays experimental.
 - Internal (#19, S7 slice 4a): a cable pull mid push on the threaded path (`TSMEC_HW_THREADED=1`) shows one error box, not two: the window disconnects before the modal box opens, and the worker's `link_lost` relay is matched to the current session.
 - Internal (#19, S7 slice 4a): the threaded GUI tests no longer race the worker (they wait on the fake port's constructor, release every held port in the fixture finaliser and wait for the stale results they assert on); a contention run that aborted 15 of 200 times now passes 200 of 200. Tests only.
 - Internal (#19, S7 slice 4a): optional `TSMEC_HW_THREADED=1` routes connect, disconnect, bind and live pushes through the QThread worker; the default remains inline, with stale-result guards and live-push coalescing.

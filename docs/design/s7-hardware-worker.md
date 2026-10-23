@@ -978,3 +978,30 @@ they carry a 30 s single-shot failure backstop that never fires on a passing run
 own `trace_timer.stop()` is redundant with the one in `ostrich_disconnect`, so only a test that stubs
 `_ostrich_failed` can see it.
 
+
+### 8.10 Slice 4a as built (`TSMEC_HW_THREADED=1`, experimental)
+
+Status: built and tested with fakes only; the default is still the inline executor. With `TSMEC_HW_THREADED=1` set in
+the environment (exactly `1`, nothing else) the window runs connect, disconnect, bind and live pushes on the hardware
+worker. Nothing was run on hardware or on Windows. The rest of this section is added to as the review fixes of slice
+4a land.
+
+**PANIC is not available on this path, so the flag stays experimental until slice 4b.** The watchdog's `panic`
+signal (Log tab, "Switch the Ostrich to the safe bank on overboost, lean or knock") goes to `ostrich_panic`. With the
+flag on that method is refused, like F12, F9 and the toolbar PANIC button: those are disabled actions. The
+automatic safety action is therefore inert, and a car that trips the watchdog keeps running whatever bank it was on.
+What the window does instead, so it is never silent:
+
+- a permanent status-bar warning, "Threaded hardware mode (experimental): PANIC and bank switching are
+  unavailable", shown for as long as a device is connected (the 15 s status-bar messages cannot cover it);
+- when the watchdog asks for PANIC, an event-log alarm and a 15 s status line for every request, and one critical
+  message box per connection ("PANIC was NOT done ..."). It is once per connection because a drive can raise the same
+  alarm many times and a modal box for each would be worse than the problem; nothing is sent to the device.
+
+Why PANIC is not simply wired in this slice: the switch itself is one `SetEmulationBank` (URGENT, section 2.3), but
+the inline path first runs `check_banks` and `_bank_refused` to make sure the safe bank can run the car. Those are
+bulk bank reads (`CheckBanks`), slice 5 work, and they are skipped on the threaded path today. Sending the switch
+without that check would swap the car onto a bank nobody verified, which is worse than not switching. The pieces slice
+4b needs: the URGENT command path in the window (`ostrich_panic`, `ostrich_resume`, `ostrich_ab`) with the worker-side
+precondition of section 2.3, the bank verdict from `CheckBanks`, and the busy/disabled state of section 2.9.
+Until then use the default (inline) mode for any session where the watchdog's automatic PANIC matters.

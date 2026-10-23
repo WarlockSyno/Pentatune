@@ -300,3 +300,65 @@ def test_link_lost_is_wired_and_acts_only_for_the_current_session(tw, ports, _no
     assert not tw._hw_connected() and tw.live is None
     tw.hw.executor.link_lost.emit(second, gone, None)        # the window already gave that link up: nothing more
     assert len(_no_modal_boxes) == 1
+
+
+BANNER = "Threaded hardware mode (experimental): PANIC and bank switching are unavailable"
+
+
+def _critical(boxes):
+    return [text for kind, text in boxes if kind == "critical"]
+
+
+def test_threaded_window_keeps_a_visible_warning_for_as_long_as_a_device_is_connected(tw, ports):
+    assert tw.hw_banner.isHidden()                      # nothing connected: nothing to warn about
+    _connect(tw, ports)
+    assert not tw.hw_banner.isHidden() and tw.hw_banner.text() == BANNER
+    assert tw.hw_banner.parent() is tw.statusBar()      # a permanent status-bar widget: the 15 s messages cannot cover it
+    tw.ostrich_disconnect()
+    assert tw.hw_banner.isHidden()
+    _connect(tw, ports, 2)
+    assert not tw.hw_banner.isHidden()
+
+
+def test_the_warning_is_hidden_again_when_the_link_is_lost(tw, ports):
+    _connect(tw, ports)
+    assert not tw.hw_banner.isHidden()
+    tw.hw.executor.link_lost.emit(tw.hw.executor.current_session, HW.HwFailure("cable out", "SerialException"), None)
+    assert tw.hw_banner.isHidden()
+
+
+def test_flag_off_window_has_no_threaded_warning(window):
+    from PySide6.QtWidgets import QLabel
+
+    w = window[0]
+    assert not w._threaded and not hasattr(w, "hw_banner")
+    assert [lab.text() for lab in w.statusBar().findChildren(QLabel) if "Threaded hardware" in lab.text()] == []
+
+
+def test_watchdog_panic_cannot_be_done_threaded_and_says_so_in_a_box_once_per_connection(tw, ports, _no_modal_boxes):
+    from tsmec.app import eventlog
+
+    port = _connect(tw, ports)
+    sent = len(port.frames)
+
+    def alarms():
+        return [t for _when, kind, t in eventlog.LOG.events if kind == "alarm" and "PANIC" in t]
+    before = len(alarms())
+    tw.log.watchdog.panic.emit("Overboost 23.1 psi")
+    tw.log.watchdog.panic.emit("Lean 16.2 AFR with 12 psi of boost")        # the second one: no second box
+    boxes = _critical(_no_modal_boxes)
+    assert len(boxes) == 1
+    assert "PANIC was NOT done" in boxes[0] and "Overboost 23.1 psi" in boxes[0]
+    assert "TSMEC_HW_THREADED" in boxes[0]
+    assert len(alarms()) - before == 2                  # every request is still logged, and the status line says it
+    assert "not available" in tw.statusBar().currentMessage()
+    assert len(port.frames) == sent and tw._hw_connected()      # nothing was sent, the link stays up
+    tw.ostrich_disconnect()
+    _connect(tw, ports, 2)
+    tw.log.watchdog.panic.emit("Knock 6 degrees")
+    assert len(_critical(_no_modal_boxes)) == 2         # a new connection hears about it once more
+
+
+def test_watchdog_panic_with_nothing_connected_stays_quiet_threaded(tw, _no_modal_boxes):
+    tw.log.watchdog.panic.emit("Overboost 23.1 psi")
+    assert _critical(_no_modal_boxes) == []
