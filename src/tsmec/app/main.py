@@ -1,6 +1,7 @@
 """Desktop app: Tune, Log, Analyze and Emulator tabs over the same core library."""
 from __future__ import annotations
 
+import atexit
 import os
 import sys
 from html import escape
@@ -1827,8 +1828,13 @@ class MainWindow(QMainWindow):
         self._threaded = os.environ.get(HW_THREADED_ENV) == "1"
         if self._threaded:
             from ..hw.threaded import ThreadedExecutor
-            self.hw = HardwareService(self, executor=ThreadedExecutor())
-            self.hw.executor.link_lost.connect(self._hw_link_lost)
+            executor = ThreadedExecutor()
+            self.hw = HardwareService(self, executor=executor)
+            executor.link_lost.connect(self._hw_link_lost)
+            # A worker QThread still running at exit aborts the process (design 8.5, 8.7). closeEvent joins it, but a
+            # window that is never closed (QApplication.quit(), deleteLater(), a script that just ends) would not:
+            # join it at exit as well. The complete protocol is slice 6 (open question 9).
+            atexit.register(executor.shutdown, HW_SHUTDOWN_MS)
         else:
             self.hw = HardwareService(self)
         self._hw_info_now = None             # threaded: the DeviceInfo of the Connected result, None when not connected
@@ -3762,21 +3768,25 @@ class MainWindow(QMainWindow):
         self._whole_change(f"{fix.label} (Ctrl+Z to undo)")
 
     def closeEvent(self, ev):
-        if not self._maybe_save():
-            ev.ignore()
-            return
-        self._save_window()
-        if self.log_win:
-            self.log_win.close()
-        if self.log.src or self.log.writer:
-            if self.log.src:
-                self.log.src.close()
-            self.log._retry = None
-            self.log._gen += 1          # the reader's late "stopped" must not finish it twice
-            self.log._finish_stop()     # close the recording and write its pull pack now
-        self.ostrich_disconnect()
-        if self._threaded:
-            self.hw.shutdown(HW_SHUTDOWN_MS)    # stop and join the worker: an unjoined QThread aborts the process at exit
+        try:
+            if not self._maybe_save():
+                ev.ignore()
+                return
+            self._save_window()
+            if self.log_win:
+                self.log_win.close()
+            if self.log.src or self.log.writer:
+                if self.log.src:
+                    self.log.src.close()
+                self.log._retry = None
+                self.log._gen += 1          # the reader's late "stopped" must not finish it twice
+                self.log._finish_stop()     # close the recording and write its pull pack now
+            self.ostrich_disconnect()
+        finally:
+            # Whatever failed above, a window that is going away must not leave the worker running: an unjoined
+            # QThread aborts the process at exit. (An event that stays ignored keeps the window, and the link.)
+            if self._threaded and ev.isAccepted() and self.hw.shutdown(HW_SHUTDOWN_MS):
+                atexit.unregister(self.hw.executor.shutdown)
         ev.accept()
 
 

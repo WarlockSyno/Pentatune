@@ -362,3 +362,43 @@ def test_watchdog_panic_cannot_be_done_threaded_and_says_so_in_a_box_once_per_co
 def test_watchdog_panic_with_nothing_connected_stays_quiet_threaded(tw, _no_modal_boxes):
     tw.log.watchdog.panic.emit("Overboost 23.1 psi")
     assert _critical(_no_modal_boxes) == []
+
+
+# ----- closing the window joins the worker (an unjoined QThread aborts the process at exit) -----
+def test_closing_through_close_event_alone_joins_the_worker(tw, ports):
+    """Nothing else shuts the worker down in this test (the fixture only does so after the body): closeEvent must."""
+    _connect(tw, ports)
+    worker = tw.hw.executor.worker
+    assert worker.isRunning()
+    tw.tune.dirty = False
+    tw.close()
+    assert not worker.isRunning()
+
+
+def test_close_event_still_joins_the_worker_when_closing_fails_earlier(tw, ports, monkeypatch):
+    from PySide6.QtGui import QCloseEvent
+
+    _connect(tw, ports)
+    worker = tw.hw.executor.worker
+    tw.tune.dirty = False
+
+    def boom():
+        raise RuntimeError("injected: _save_window failed")
+    with monkeypatch.context() as m:        # scoped: the fixture closes the window again afterwards
+        m.setattr(tw, "_save_window", boom)
+        with pytest.raises(RuntimeError, match="injected"):
+            tw.closeEvent(QCloseEvent())
+    assert not worker.isRunning()
+
+
+def test_close_event_that_is_refused_leaves_the_worker_running(tw, ports, monkeypatch):
+    """Cancel on the save question: the window stays open and so does the link."""
+    from PySide6.QtGui import QCloseEvent
+
+    _connect(tw, ports)
+    ev = QCloseEvent()
+    with monkeypatch.context() as m:
+        m.setattr(tw, "_maybe_save", lambda: False)
+        tw.closeEvent(ev)
+    assert not ev.isAccepted()
+    assert tw.hw.executor.worker.isRunning() and tw._hw_connected()
