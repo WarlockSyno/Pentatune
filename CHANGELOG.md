@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4b mutation survivors M37 and M08): a threaded-window test refuses a valid-checksum bank with a different firmware build against the working bank; a queue test refuses a trace poll while an urgent bank switch is queued.
 - Internal (#19, S7 slice 4b review F10): with `TSMEC_HW_THREADED=1` a watchdog PANIC that arrives while a connect is in flight is no longer silently ignored: it adds an alarm line and a status line saying it was not done (the Ostrich is still connecting), and one critical box per connect; a PANIC pressed by hand gets an information box.
 - Internal (#19, S7 slice 4b review F9): with `TSMEC_HW_THREADED=1` two PANICs (two F12 presses, two watchdog alarms) that merge into one queued switch and are refused give one critical box and one alarm line, not one of each per press.
 - Internal (#19, S7 slice 4b review F7): with `TSMEC_HW_THREADED=1` the trace asks the hardware worker for one poll at a time: a 200 ms tick is skipped while the last poll is outstanding, so a blocked worker no longer collects hundreds of waiting poll tickets that are all delivered at once when it comes back.

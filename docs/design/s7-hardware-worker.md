@@ -1313,11 +1313,15 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   Answers and Failures). The tests that pinned the silence were changed on purpose.
 - **F3, a PANIC before the bank verdict went onto a bank nobody had checked.** While the bank check of a bind has not
   answered, every switch onto a bank carries the check and the worker runs it (8.11.3).
+- **M37, the window built a `BankCheck` without the working image.** A different-firmware but valid-checksum bank is
+  refused at the window level against the working bank (the worker's reference image and `cal_len` are both asserted).
 - **F4, the check could not be built.** `_bank_check` raising (a failing `cal_bytes`) made `ostrich_panic` raise and send
   nothing. Now the held verdict is refused with the inline texts, or the switch goes with a reference-less check (8.11.3).
 - **F5, the texts pointed at a menu that is off.** With the flag on the refusal and the bank warning said "Fix it in
   Ostrich > Banks" although Banks is disabled. They say what to do instead (8.11.2).
 - **F6, a waiting PANIC looked like a dead button.** A status line says it is queued and why (8.11.2).
+- **M08, a poll was not refused while URGENT work was queued.** `test_a_poll_is_refused_while_a_switch_is_queued` pins
+  the URGENT-list guard.
 - **F7, a tick per 200 ms piled up behind a blocked worker.** The tick is skipped while its poll is outstanding (8.11.4).
   The two tests that pinned "ten ticks are one queued poll with ten waiters" and "one in flight plus one queued" were
   rewritten: the window now never has a second poll to queue.
