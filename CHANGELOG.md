@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4b): tests for each guard of the threaded trace and bank switches, found by mutation: the A/B precondition on the worker, the answers and failures of a switch for another link, the reason the worker found, and a spy test that the flag-off window never enters a threaded path.
 - Internal (#19, S7 slice 4b): with `TSMEC_HW_THREADED=1` the trace, PANIC (F12, the toolbar button and the watchdog), Back to the working bank and A/B (F9) run on the hardware worker: a bank switch is first in the queue (it waits for the op in flight, never for queued work), the safe bank is re-checked on the worker in the same command, the bank check after a bind runs on the worker, and the trace polls are coalesced; the loud warning now names only what is still unavailable (Banks, Copy to bank B, Compare, BIN read/write, One ROM). Default off; flag off is unchanged.
 - Internal (#19, S7 slice 4b): `SetEmulationBank` can carry a `BankCheck`: the hardware worker re-reads the target bank and refuses the switch (a non-fatal `BankRefused`, nothing sent) unless the car could run it, in the same command as the switch, so nothing can run between the check and the switch. Nothing in the default window uses it yet.
 - Internal (#19, S7 slice 4a): docs only: the `hw` docstrings and the design document no longer say the threaded worker is wired to nothing; design section 8.10 now lists what slice 4a wires, the disabled actions, the known limitations of `TSMEC_HW_THREADED=1` and the exit codes.

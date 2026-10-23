@@ -203,6 +203,28 @@ def test_the_safe_bank_is_read_again_on_the_worker_when_the_switch_runs_not_when
     assert len(sw) == 1 and any(f[:2] == b"ZR" for f in port.frames[sw[0] - 12:sw[0]])      # the bank was read just before
 
 
+def test_bank_b_is_read_again_on_the_worker_for_an_a_b_swap_too(tw, ports, monkeypatch):
+    port = _blank_banks_connect(tw, ports)
+    monkeypatch.setattr(tw.hw, "run_blocking", lambda cmd: pytest.fail("A/B nested an event loop on the GUI thread"))
+    good = bytes(port.banks[WORK])
+    _hold_a_push(tw, port)
+    tw.ostrich_ab()
+    assert tw._bank_bad[B] == "it's blank" and port.emu == WORK
+    port.banks[B][:] = good                             # fixed while the worker is busy
+    _let_go(tw, port, lambda: tw.on_b)
+    assert port.emu == B and tw._bank_bad[B] is None
+
+
+def test_the_reason_shown_is_the_one_the_worker_found_not_the_one_the_window_remembered(tw, ports, _no_modal_boxes):
+    port = _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    tw._bank_bad[SAFE] = "its checksum is bad"          # an out of date verdict that still says 'bad'
+    tw.ostrich_panic()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
+    assert "can't run (it's blank)" in _critical(_no_modal_boxes)[0] and "checksum" not in _critical(_no_modal_boxes)[0]
+    assert tw._bank_bad[SAFE] == "it's blank" and port.emu == WORK
+
+
 def test_a_bank_that_is_still_bad_when_the_worker_gets_to_it_is_refused_after_the_wait(tw, ports, _no_modal_boxes, monkeypatch):
     port = _blank_banks_connect(tw, ports)
     _no_modal_boxes.clear()
@@ -213,7 +235,7 @@ def test_a_bank_that_is_still_bad_when_the_worker_gets_to_it_is_refused_after_th
 
 
 # ----- first in the queue, never dropped or merged away while the session lives -----
-def test_panic_jumps_the_queue_ahead_of_bulk_work_that_is_waiting_but_not_the_op_in_flight(tw, ports, sent):
+def test_panic_jumps_the_queue_ahead_of_bulk_work_that_is_waiting_but_not_the_op_in_flight(tw, ports):
     port = _connect(tw, ports)
     done = Resolved(tw.hw)
     _hold_a_push(tw, port)
@@ -308,6 +330,21 @@ def test_switching_without_a_connection_asks_for_one_or_says_nothing(tw, sent, _
     tw.ostrich_panic()
     assert _no_modal_boxes == [("information", "Connect the Ostrich first.")] * 2        # A/B and a manual PANIC; resume is silent
     assert sent == [] and tw._hw_switching == 0
+
+
+def test_the_answers_of_a_switch_that_belong_to_another_link_change_nothing(tw, ports, _no_modal_boxes, events):
+    """`_switched` and `_switch_failed` called directly, each with the session of a link that is gone (the end to end
+    tests reach these guards together with others)."""
+    _connect(tw, ports)
+    old = tw._hw_session + 1
+    tw._bank_bad[SAFE] = "it's blank"
+    tw._hw_switching = 3
+    tw._switch_failed(old, SAFE, "PANIC", False, HW.HwFailure("cable out", "SerialException"))
+    tw._switch_failed(old, SAFE, "PANIC", False, HW.HwFailure("its checksum is bad", "BankRefused", fatal=False))
+    tw._switched(old, SAFE, True, lambda _r: pytest.fail("applied the answer of another link"), HW.Done())
+    assert _no_modal_boxes == [] and tw._hw_connected() and tw._bank_bad[SAFE] == "it's blank"
+    assert tw._hw_switching == 0                        # but each one was an answer, so each one was counted
+    assert _alarms(events) == []
 
 
 def test_the_switch_actions_are_enabled_again_after_a_failed_switch(tw, ports, _no_modal_boxes):
@@ -772,6 +809,38 @@ def test_panic_while_the_trace_runs_pauses_and_restarts_the_trace_around_the_swi
 
 
 # ======================================================================== flag off
+def test_flag_off_never_enters_the_threaded_paths(window, synth_lf, monkeypatch, _no_modal_boxes):
+    """The slice 4b methods are the only way the threaded paths are entered; with the flag off none of them runs. (The
+    inline executor would make most of them behave alike, which is why the characterisation tests cannot see a flag-off
+    path that was switched to the threaded one.)"""
+    from tsmec.app.main import MainWindow
+
+    w = window[0]
+    assert not w._threaded
+    w._load(str(synth_lf))                                      # a tune, so that a connect binds and a trace can start
+    entered = []
+    names = ("_switch_async", "_hw_switch_busy", "_hw_sync_switch_actions", "_trace_async", "_check_banks_async",
+             "_banks_checked", "_trace_polled", "_trace_poll_failed", "_trace_started", "_trace_stopped",
+             "_trace_cmd_failed", "_switched", "_switch_failed")
+    assert all(hasattr(MainWindow, n) for n in names)           # a rename must not turn this into a vacuous test
+    for name in names:
+        monkeypatch.setattr(w, name, lambda *a, _n=name, **k: entered.append(_n))
+    assert w._ostrich_open("")
+    w.ostrich_panic("overboost")
+    w.ostrich_resume()
+    w.ostrich_ab()
+    w.ostrich_ab()
+    assert w.live is not None and w._bank_bad                   # the bind ran and the (inline) bank check found the blank banks
+    w.trace_act.setChecked(True)
+    w.ostrich_trace(True)
+    assert w.trace_timer.isActive()
+    w._trace_tick()
+    w.ostrich_trace(False)
+    assert not w.trace_timer.isActive()
+    w.ostrich_disconnect()
+    assert entered == []
+
+
 def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(window, _no_modal_boxes):
     w = window[0]
     assert not w._threaded and w._hw_switching == 0
