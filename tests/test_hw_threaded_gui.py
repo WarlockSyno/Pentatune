@@ -397,7 +397,8 @@ def test_the_warning_is_hidden_again_when_the_link_is_lost(tw, ports):
     assert tw.hw_banner.isHidden()
 
 
-def test_flag_off_window_has_no_threaded_warning(window):
+def test_flag_off_window_has_no_threaded_warning(window, monkeypatch):
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
     from PySide6.QtWidgets import QLabel
 
     w = window[0]
@@ -559,7 +560,8 @@ def test_palette_still_runs_the_actions_that_stay_enabled_threaded(tw, ports):
     assert not tw._hw_connected()
 
 
-def test_flag_off_palette_is_untouched(window):
+def test_flag_off_palette_is_untouched(window, monkeypatch):
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
     w = window[0]
     assert not w._threaded
     for c in w.commands():

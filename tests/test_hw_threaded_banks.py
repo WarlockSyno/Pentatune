@@ -20,6 +20,8 @@ from PySide6.QtCore import QTimer  # noqa: E402
 from hwfakes import BACKSTOP  # noqa: E402
 from hwqt import run_zero_timers, wait_for  # noqa: E402
 from tsmec import ostrich as ost  # noqa: E402
+from tsmec.build import checksum  # noqa: E402
+from tsmec.cal.binimage import cal_bytes  # noqa: E402
 from tsmec.hw import commands as HW  # noqa: E402
 
 tw, ports, events, window = G.tw, G.ports, G.events, G.window          # the fixtures, by name
@@ -188,7 +190,8 @@ def test_the_warning_after_a_bind_does_not_send_the_user_to_a_menu_that_is_switc
     assert "Fix it" not in box and not box.endswith("(Ostrich > Banks).\n")
 
 
-def test_the_refusal_texts_of_the_flag_off_window_are_the_old_ones(window, _no_modal_boxes, events):
+def test_the_refusal_texts_of_the_flag_off_window_are_the_old_ones(window, _no_modal_boxes, events, monkeypatch):
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
     w = window[0]
     assert not w._threaded
     w._bank_refusal(1, "PANIC", "it's blank", False)
@@ -257,6 +260,23 @@ def test_the_reason_shown_is_the_one_the_worker_found_not_the_one_the_window_rem
     wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
     assert "can't run (it's blank)" in _critical(_no_modal_boxes)[0] and "checksum" not in _critical(_no_modal_boxes)[0]
     assert tw._bank_bad[SAFE] == "it's blank" and port.emu == WORK
+
+
+def test_the_window_refuses_a_different_firmware_bank_against_the_working_bank(tw, ports, _no_modal_boxes):
+    """Mutation M37: a window-level BankCheck built without its reference image would let a valid-checksum bank from
+    another firmware build through. The worker must compare the target bank past the calibration against `live.image`."""
+    port = _connect(tw, ports)
+    different = bytearray(port.banks[WORK][0x8000:])
+    off = len(cal_bytes(tw.tune.cal)) + 10
+    different[off] ^= 0x55
+    port.banks[SAFE][0x8000:] = checksum.fix(bytes(different), checksum.MP_TUNER_FIX)
+    tw._bank_bad[SAFE] = "its checksum is bad"                  # make the switch carry the worker-side re-check
+    _no_modal_boxes.clear()
+    tw.ostrich_panic()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
+    assert "different firmware build" in _critical(_no_modal_boxes)[0]
+    assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)
+    assert tw._bank_bad[SAFE] == "it holds a different firmware build than the working bank"
 
 
 def test_a_bank_that_is_still_bad_when_the_worker_gets_to_it_is_refused_after_the_wait(tw, ports, _no_modal_boxes, monkeypatch):
@@ -1304,6 +1324,7 @@ def test_panic_while_the_trace_runs_pauses_and_restarts_the_trace_around_the_swi
 
 # ======================================================================== flag off
 def test_flag_off_never_enters_the_threaded_paths(window, synth_lf, monkeypatch, _no_modal_boxes):
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
     """The slice 4b methods are the only way the threaded paths are entered; with the flag off none of them runs. (The
     inline executor would make most of them behave alike, which is why the characterisation tests cannot see a flag-off
     path that was switched to the threaded one.)"""
@@ -1335,7 +1356,8 @@ def test_flag_off_never_enters_the_threaded_paths(window, synth_lf, monkeypatch,
     assert entered == []
 
 
-def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(window, _no_modal_boxes):
+def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(window, _no_modal_boxes, monkeypatch):
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
     w = window[0]
     assert not w._threaded and w._hw_switching == 0
     assert w._ostrich_open("")
