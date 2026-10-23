@@ -58,6 +58,8 @@ class HardwareService(QObject):
     result = Signal(object)         # the resolved Ticket, on success
     failed = Signal(object)         # the resolved Ticket, on failure
     progress = Signal(object, int, int, str)  # ticket, completed, total, human label
+    busy_changed = Signal(bool, str, bool)    # busy, command label, cancellable
+    idle = Signal()
 
     def __init__(self, parent=None, executor=None):
         super().__init__(parent)
@@ -67,6 +69,12 @@ class HardwareService(QObject):
         attach = getattr(self.executor, "attach", None)
         if attach is not None:
             attach(self)
+        executor_busy = getattr(self.executor, "busy_changed", None)
+        if executor_busy is not None:
+            executor_busy.connect(self.busy_changed)
+        executor_idle = getattr(self.executor, "idle", None)
+        if executor_idle is not None:
+            executor_idle.connect(self.idle)
 
     @classmethod
     def for_device(cls, dev, parent=None) -> HardwareService:

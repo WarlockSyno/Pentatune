@@ -1354,8 +1354,8 @@ The hardware-check dialog remains inline as specified in section 8.11.5; it is n
 
 `HardwareService.progress(ticket, done, total, text)` is delivered to GUI-thread receivers. Ostrich block loops accept an
 optional callback, defaulting to `None`, and report labels such as `block 3 of 8`; the default `None` path does not add
-wire traffic or change driver messages. Bank reads report their block progress and bank phase. The busy widget and
-cancel button remain slice 6 work.
+wire traffic or change driver messages. Bank reads report their block progress and bank phase. Slice 6 renders these
+signals in the threaded status widget and keeps the default path unchanged.
 
 `HwFailure.message` is still `str(exception)` without rewriting. In particular, `RomWriteError`, `PushError`, verify
 failures and the S6 mixed-old/new-byte text cross the worker unchanged. `BankRefused` is non-fatal and leaves the link
@@ -1380,3 +1380,22 @@ closes the Banks dialog `_running_check` TOCTOU gap without treating a GUI check
 OBSERVED on Linux: worker progress handlers run on the GUI thread, fake-port calls run only on the worker, stale One ROM
 proposals are not committed, and no QThread remains after the threaded fixtures close. UNKNOWN: real Ostrich timings,
 real One ROM restart/flash behavior, Windows serial cancellation/close behavior, and all hardware safety outcomes.
+
+
+### 8.13 Slice 6 as built (busy UI and lifecycle policy, `TSMEC_HW_THREADED=1`)
+
+Status: built and tested with synthetic tunes, simulated Ostrich ports and the fake One ROM runner. The flag remains
+opt-in and its default is off. The status bar now shows the command label, block progress and an explicit Abandon
+button only for cancellable commands. One ROM flash commits have no Abandon route. Bulk and connect actions are gated
+while worker traffic is busy, while PANIC, A/B, Back to the working bank, Disconnect, live editing, undo, redo and Save
+remain available as specified by section 2.9.
+
+Close waits in a bounded Qt event loop for a cancellable operation. After the 15 second Ostrich bound it asks the
+driver to abandon, waits for the worker result, and shows the unchanged S6 mixed-ROM text before closing when bytes may
+have been written. A OneRomCommit close is ignored with the key-off and flash-programming warning, once per refused
+close sequence, and a later close succeeds after the commit resolves. `closeEvent`, `QApplication.quit()` and the
+registered exit hook join the QThread when possible; no live flash commit is force-terminated. Success, failure,
+disconnect and stale-result paths clear the busy view and action gate.
+
+OBSERVED on Linux: the slice-6 GUI tests, threaded worker and exit tests, the no-fixture flag-off suite, ruff and
+`check_all.py --quick`. UNKNOWN: hardware, Windows serial close behavior, and real flash safety outcomes.

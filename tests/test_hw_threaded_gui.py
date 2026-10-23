@@ -419,7 +419,7 @@ def test_flag_off_window_has_no_threaded_warning(flag_off_window):
     from PySide6.QtWidgets import QLabel
 
     w = flag_off_window[0]
-    assert not w._threaded and not hasattr(w, "hw_banner")
+    assert not w._threaded and not hasattr(w, "hw_banner") and not hasattr(w, "hw_busy")
     assert [lab.text() for lab in w.statusBar().findChildren(QLabel) if "Threaded hardware" in lab.text()] == []
 
 

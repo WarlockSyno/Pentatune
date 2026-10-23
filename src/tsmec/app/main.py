@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QEventLoop, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
@@ -25,6 +25,7 @@ from ..analysis.report import analyze, format_report, load_log
 from ..build import checksum, signatures
 from ..fsutil import atomic_write
 from ..hw import commands as HW
+from ..hw import queue as HWQ
 from ..hw.imagesync import ImageView
 from ..hw.service import HardwareService
 from ..cal import binimage, meta, names
@@ -38,6 +39,7 @@ from .emulator import EmulatorTab
 from .panels import (BanksDialog, BoostPanel, DynoView, HistoryDialog, KnockPanel, WatchdogPanel,
                      WidebandDialog)
 from . import crash, theme, ui9, ui10, ui11, ui12, widgets
+from .busy import HardwareBusyWidget
 from . import icons as app_icons
 from .dashboard import Dashboard
 from .widgets import GridView, StripChart, TableEditor
@@ -622,6 +624,9 @@ class _Pump(QObject):
 SIM = "Simulated data"
 HW_THREADED_ENV = "TSMEC_HW_THREADED"     # "1": run Ostrich traffic on the hardware worker thread (S7 slice 4a)
 HW_SHUTDOWN_MS = 5000
+HW_CLOSE_WAIT_MS = 15_000
+S6_MIXED_ROM_NOTE = ("The Ostrich may hold a mix of old and new bytes and its checksum is probably bad: the car would "
+                     "set code 53 or run mixed code. Reconnect and write the full BIN again before key-on.")
 # Ostrich menu entries that need the bulk commands (S7 slice 5): off when threaded. The trace, PANIC, Back to the
 # working bank and A/B run on the worker since slice 4b.
 _THREADED_OFF = ()
@@ -1846,7 +1851,14 @@ class MainWindow(QMainWindow):
             executor = ThreadedExecutor()
             self.hw = HardwareService(self, executor=executor)
             executor.link_lost.connect(self._hw_link_lost)
+            self.hw.busy_changed.connect(self._hw_busy_changed)
+            self.hw.idle.connect(self._hw_idle)
             self.hw.progress.connect(self._hw_progressed)
+            self.hw.result.connect(self._hw_ticket_result)
+            self.hw.failed.connect(self._hw_ticket_failed)
+            app = QApplication.instance()
+            if app is not None:
+                app.aboutToQuit.connect(self._hw_about_to_quit)
             # A worker QThread still running at exit aborts the process (design 8.5, 8.7). closeEvent joins it, but a
             # window that is never closed (QApplication.quit(), deleteLater(), a script that just ends) would not:
             # join it at exit as well. The complete protocol is slice 6 (open question 9).
@@ -1868,6 +1880,15 @@ class MainWindow(QMainWindow):
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self._close_after_commit = False     # threaded: a refused close is retried after OneRomCommit resolves
+        self._hw_busy = False                # threaded: the worker has an operation in flight or waiting
+        self._hw_busy_label = ""
+        self._hw_busy_command = ""
+        self._hw_busy_cancellable = False
+        self._hw_busy_since = None
+        self._hw_busy_ticket = None
+        self._close_abandoning = False
+        self._close_abandon_failure = None
+        self._hw_stopped = False
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
         self.ost_label = QLabel("Ostrich: not connected")
         self.tuning_badge = ui9.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
@@ -1883,6 +1904,11 @@ class MainWindow(QMainWindow):
         self.health.clicked.connect(self.toggle_checks)
         for wdg in (self.health, self.tuning_badge, self.ecu_light, self.wb_light, self.ost_light, self.ost_label):
             self.statusBar().addPermanentWidget(wdg)
+        if self._threaded:
+            self.hw_busy = HardwareBusyWidget(self)
+            self.hw_busy_widget = self.hw_busy       # public descriptive alias used by GUI tests and integrations
+            self.hw_busy.abandon_requested.connect(self._hw_abandon)
+            self.statusBar().addPermanentWidget(self.hw_busy)
         self.lights_timer = QTimer(self)
         self.lights_timer.timeout.connect(self.update_lights)
         self.lights_timer.start(1000)
@@ -1896,6 +1922,11 @@ class MainWindow(QMainWindow):
         self.port_timer.timeout.connect(self.scan_ports)
 
         self._menus()
+        self._hw_conflicting_actions = [
+            self.ost_connect_act, self.ost_connect_other_act, self.ost_one_connect_act,
+            self.ost_compare_act, self.ost_banks_act, self.ost_copy_act,
+            self.ost_write_act, self.ost_read_act, self.ost_commit_act,
+        ]
         if os.environ.get("TSMEC_PORTWATCH", "1") != "0":   # tests turn it off: no real ports opened
             self.set_auto_ports(self.ports_act.isChecked())
         self._restore_window()
@@ -2052,28 +2083,29 @@ class MainWindow(QMainWindow):
         act(m, "Replay a log...", lambda: (self.tabs.setCurrentWidget(self.log), self.log.open_replay()))
         m = self.menuBar().addMenu("&Ostrich")
         self.ostrich_menu = m
-        act(m, "Connect", lambda: self.ostrich_connect())
-        act(m, "Connect on another port...", lambda: self.ostrich_connect(pick=True))
-        act(m, "Connect a One ROM (USB)", self.onerom_connect)
+        self.ost_connect_act = act(m, "Connect", lambda: self.ostrich_connect())
+        self.ost_connect_other_act = act(m, "Connect on another port...", lambda: self.ostrich_connect(pick=True))
+        self.ost_one_connect_act = act(m, "Connect a One ROM (USB)", self.onerom_connect)
         self.live_act = act(m, "Live update on every edit", lambda on: self.settings.setValue(LIVE_KEY, bool(on)))
         self.live_act.setCheckable(True)
         self.live_act.setChecked(str(self.settings.value(LIVE_KEY, True)).lower() in ("true", "1"))   # as left last time
         act(m, "Send changes now", lambda: self.ostrich_push(manual=True), "Ctrl+U")
-        act(m, "Compare with the open tune", self.ostrich_compare)
+        self.ost_compare_act = act(m, "Compare with the open tune", self.ostrich_compare)
         self.trace_act = act(m, "Show where the ECU is reading (trace)", self.ostrich_trace)
         self.trace_act.setCheckable(True)
         m.addSeparator()
-        act(m, "Banks...", self.ostrich_banks)
+        self.ost_banks_act = act(m, "Banks...", self.ostrich_banks)
         panic = act(m, "PANIC: switch the car to the safe bank", self._menu_panic, "F12")
+        self.panic_act = panic
         self.resume_act = act(m, "Back to the working bank", self.ostrich_resume)
         self.ab_act = act(m, "A/B: swap the car between the working bank and bank B", self.ostrich_ab, "F9")
-        act(m, "Copy the working bank to bank B...", self._menu_copy_b)
+        self.ost_copy_act = act(m, "Copy the working bank to bank B...", self._menu_copy_b)
         m.addSeparator()
-        act(m, "Write BIN to Ostrich...", self.ostrich_write_bin)
-        act(m, "Read BIN from Ostrich...", self.ostrich_read_bin)
-        act(m, "One ROM: save live changes to its flash (key off)...", self.onerom_commit)
+        self.ost_write_act = act(m, "Write BIN to Ostrich...", self.ostrich_write_bin)
+        self.ost_read_act = act(m, "Read BIN from Ostrich...", self.ostrich_read_bin)
+        self.ost_commit_act = act(m, "One ROM: save live changes to its flash (key off)...", self.onerom_commit)
         m.addSeparator()
-        act(m, "Disconnect", self.ostrich_disconnect)
+        self.disconnect_act = act(m, "Disconnect", self._disconnect_action)
         m = self.menuBar().addMenu("&Build")
         act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
         m = self.menuBar().addMenu("&Help")
@@ -2502,6 +2534,10 @@ class MainWindow(QMainWindow):
             self.ost_light.set("warn", "Ostrich", "Changes not sent to the Ostrich yet. Click for the Ostrich menu")
         else:
             self.ost_light.set("good", "Ostrich", "Ostrich connected and in sync. Click for the Ostrich menu")
+        if (self._threaded and self._hw_busy and self._hw_busy_since is not None
+                and self._hw_connected() and time.monotonic() - self._hw_busy_since >= 2.0):
+            age = int(time.monotonic() - self._hw_busy_since)
+            self.ost_light.set("warn", "Ostrich", f"{self._hw_busy_label} not answering, operation running for {age} s")
         on = False
         if self.tune.cal:
             from ..cal import tuningmode
@@ -2701,7 +2737,11 @@ class MainWindow(QMainWindow):
         if not self._threaded:
             return False
         worker = self.hw.executor.worker
-        return worker is not None and isinstance(worker.inflight(), HW.OneRomCommit)
+        if worker is None:
+            return False
+        if isinstance(worker.inflight(), HW.OneRomCommit):
+            return True
+        return any(isinstance(entry.cmd, HW.OneRomCommit) for entry in worker.queue.queued())
 
     def _hw_refresh_uncommitted(self, value) -> None:
         """Refresh the GUI-owned immutable device facts after a worker changes One ROM flash state."""
@@ -2717,14 +2757,192 @@ class MainWindow(QMainWindow):
         """Compatibility hook retained for callers from the slice-4 experimental path."""
         return False
 
-    def _hw_progressed(self, ticket, done: int, total: int, text: str) -> None:
-        """Keep the latest worker progress available without adding the slice-6 busy widget."""
+    @staticmethod
+    def _hw_display_label(command: str) -> str:
+        labels = {
+            "Connect": "Connecting",
+            "ConnectOneRom": "Connecting One ROM",
+            "Bind": "Reading the connected ROM",
+            "Push": "Sending live changes",
+            "ReadRom": "Reading BIN",
+            "WriteRom": "Writing BIN",
+            "CheckBanks": "Checking banks",
+            "GetBanks": "Reading banks",
+            "ReadBank": "Reading bank",
+            "WriteBank": "Writing bank",
+            "CopyBank": "Copying bank",
+            "OneRomCommit": "One ROM: saving to flash, keep the key off",
+            "SetEmulationBank": "Switching emulation bank",
+            "TraceStart": "Starting trace",
+            "TraceStop": "Stopping trace",
+            "TracePoll": "Reading trace",
+            "Disconnect": "Disconnecting",
+        }
+        return labels.get(command, command or "Hardware operation")
+
+    def _hw_sync_actions(self) -> None:
+        """Apply the one busy gate. Safety actions are deliberately not in this list."""
+        if not self._threaded:
+            return
+        enabled = not self._hw_busy
+        for action in getattr(self, "_hw_conflicting_actions", ()):
+            action.setEnabled(enabled)
+        if self._hw_busy and self._hw_busy_cancellable:
+            self.disconnect_act.setText("Disconnect (abandon)")
+        else:
+            self.disconnect_act.setText("Disconnect")
+
+    def _hw_busy_changed(self, busy: bool, command: str, cancellable: bool) -> None:
+        if not self._threaded:
+            return
+        if busy:
+            self._hw_busy = True
+            self._hw_busy_command = command
+            self._hw_busy_label = self._hw_display_label(command)
+            self._hw_busy_cancellable = bool(cancellable)
+            self._hw_busy_since = time.monotonic()
+            self._hw_busy_ticket = None
+            self.hw_busy.set_busy(self._hw_busy_label, self._hw_busy_cancellable)
+        elif not self.hw.executor.busy:
+            # The worker emits this just before queue.done().  `_hw_idle` is the
+            # authoritative clear, so a queued next command cannot flicker idle.
+            self._hw_idle()
+        self._hw_sync_actions()
+        self.update_lights()
+
+    def _hw_idle(self) -> None:
+        if not self._threaded:
+            return
+        self._hw_busy = False
+        self._hw_busy_command = ""
+        self._hw_busy_label = ""
+        self._hw_busy_cancellable = False
+        self._hw_busy_since = None
+        self._hw_busy_ticket = None
+        self.hw_busy.clear()
+        self._hw_sync_actions()
+        self.update_lights()
+
+    def _hw_maybe_idle_after_ticket(self) -> None:
+        """A service result is delivered just before the worker clears its entry.
+
+        If no command was queued by the result handler, the UI can stop gating
+        actions immediately. The worker's later `idle` signal is still the
+        authoritative cleanup for the normal path.
+        """
+        worker = self.hw.executor.worker
+        if worker is not None and not worker.queue.queued():
+            self._hw_idle()
+
+    def _hw_ticket_result(self, ticket) -> None:
         if self._threaded:
-            executor = self.hw.executor
-            if (getattr(ticket, "progress_generation", None) != executor.progress_generation
-                    or getattr(ticket, "session", None) != executor.current_session):
+            self._hw_busy_ticket = ticket
+            self._hw_maybe_idle_after_ticket()
+
+    def _hw_ticket_failed(self, ticket) -> None:
+        if self._threaded:
+            self._hw_busy_ticket = ticket
+            self._hw_maybe_idle_after_ticket()
+
+    def _hw_inflight_cmd(self):
+        if not self._threaded:
+            return None
+        worker = self.hw.executor.worker
+        return None if worker is None else worker.inflight()
+
+    def _hw_abandon(self) -> bool:
+        """The only user-facing abandon route. It is available only for a cancellable command."""
+        if not self._threaded or not self._hw_busy or not self._hw_busy_cancellable:
+            return False
+        if self._hw_commit_inflight():
+            return False
+        if self.hw.executor.abort():
+            self.statusBar().showMessage("Abandon requested; disconnecting from the hardware", 15000)
+            return True
+        self.statusBar().showMessage("This hardware operation cannot be abandoned now", 8000)
+        return False
+
+    def _disconnect_action(self) -> None:
+        if self._threaded and self._hw_busy and self._hw_busy_cancellable:
+            if self._hw_abandon():
                 return
+        self.ostrich_disconnect()
+
+    def _hw_wait_idle(self, timeout_ms: int) -> bool:
+        """Wait in a bounded Qt loop so queued worker results and repaint still run."""
+        if not self._threaded or not self.hw.executor.busy:
+            return True
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.setSingleShot(True)
+
+        def done(*_args):
+            if not self.hw.executor.busy:
+                loop.quit()
+
+        self.hw.executor.idle.connect(done)
+        timer.timeout.connect(loop.quit)
+        timer.start(timeout_ms)
+        try:
+            loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        finally:
+            timer.stop()
+            self.hw.executor.idle.disconnect(done)
+        return not self.hw.executor.busy
+
+    @staticmethod
+    def _hw_may_mix(cmd) -> bool:
+        return isinstance(cmd, (HW.Push, HW.WriteRom, HW.WriteBank, HW.CopyBank))
+
+    def _hw_show_mixed_close_warning(self, failure=None) -> None:
+        message = getattr(failure, "message", "") if failure is not None else ""
+        if not message:
+            message = "The hardware write was abandoned."
+        if S6_MIXED_ROM_NOTE not in message:
+            message += "\n\n" + S6_MIXED_ROM_NOTE
+        QMessageBox.warning(self, "Ostrich write abandoned", message)
+
+    def _hw_close_policy(self) -> bool:
+        """Apply the close contract without ever interrupting OneRomCommit."""
+        if not self._threaded or not self.hw.executor.busy:
+            return True
+        if self._hw_commit_inflight():
+            return False
+        command = self._hw_inflight_cmd()
+        self._close_abandoning = True
+        self._close_abandon_failure = None
+        completed = self._hw_wait_idle(HW_CLOSE_WAIT_MS)
+        abandoned = False
+        if not completed:
+            command = command or self._hw_inflight_cmd()
+            if command is not None and HWQ.is_cancellable(command):
+                abandoned = self.hw.executor.abort()
+                if abandoned:
+                    # The 15 s bound is the wait before abandonment. Do not
+                    # add another full bound after the cancel request.
+                    self._hw_wait_idle(0)
+        failure = self._close_abandon_failure
+        self._close_abandoning = False
+        if abandoned and self._hw_may_mix(command):
+            self._hw_show_mixed_close_warning(failure)
+        elif failure is not None and failure.mixed and self._hw_may_mix(command):
+            self._hw_show_mixed_close_warning(failure)
+        return True
+
+    def _hw_about_to_quit(self) -> None:
+        if self._threaded and not self._hw_stopped:
+            # QApplication.quit() and last-window shutdown do not reliably call
+            # closeEvent. Joining here keeps the existing atexit fallback safe.
+            self._hw_stop()
+
+    def _hw_progressed(self, ticket, done: int, total: int, text: str) -> None:
+        """Keep the latest worker progress and render it in the threaded busy widget."""
+        # ThreadedExecutor owns the session and generation stale-result guard.
+        # This slot only renders already-authorized GUI-thread progress.
         self._last_hw_progress = (ticket, done, total, text, threading.get_ident())
+        if self._threaded and self._hw_busy:
+            shown = f"{self._hw_busy_label}: {text}" if text else self._hw_busy_label
+            self.hw_busy.set_progress(done, total, shown)
 
     def _busy_ports(self) -> dict[str, str]:
         """Links open right now: their roles don't move and their ports are never probed."""
@@ -3676,7 +3894,13 @@ class MainWindow(QMainWindow):
     def _hw_failed(self, gen: int, failure):
         """A command failed. Results for an older link or tune are dropped; a command that never ran (superseded,
         cancelled with its session, refused at shutdown) is not the device's fault."""
-        if gen != self._hw_gen or failure.kind in _REFUSAL_KINDS:
+        if self._close_abandoning:
+            self._close_abandon_failure = failure
+            return
+        if gen != self._hw_gen:
+            return
+        self._hw_idle()
+        if failure.kind in _REFUSAL_KINDS:
             return
         if failure.kind in _BUSY_KINDS:
             self.statusBar().showMessage(failure.message, 8000)
@@ -3689,6 +3913,10 @@ class MainWindow(QMainWindow):
         for a session that is not the current connection is the echo of one already reported, or an older link's."""
         if session != self._hw_session:
             return
+        if self._close_abandoning:
+            self._close_abandon_failure = failure
+            return
+        self._hw_idle()
         self._ostrich_failed(failure, disconnect_first=True)
 
     def _ostrich_failed(self, e, disconnect_first: bool = False):
@@ -4128,6 +4356,9 @@ class MainWindow(QMainWindow):
             if not self._maybe_save():
                 ev.ignore()
                 return
+            if self._threaded and not self._hw_close_policy():
+                ev.ignore()
+                return
             self._save_window()
             if self.log_win:
                 self.log_win.close()
@@ -4140,7 +4371,7 @@ class MainWindow(QMainWindow):
             self.ostrich_disconnect()
         finally:
             # Whatever failed above, a window that is going away must not leave the worker running: an unjoined
-            # QThread aborts the process at exit. (An event that stays ignored keeps the window, and the link.)
+            # QThread aborts the process at exit. (An event that stays ignored keeps the window; and the link.)
             if self._threaded and ev.isAccepted():
                 self._hw_stop()
         ev.accept()
@@ -4148,10 +4379,17 @@ class MainWindow(QMainWindow):
     def _hw_stop(self) -> bool:
         """Threaded: stop and join the worker. The executor delivers nothing after this, so a Connect still in
         flight will never settle: it no longer counts as pending."""
+        if self._hw_stopped:
+            return True
         joined = self.hw.shutdown(HW_SHUTDOWN_MS)
         self._connects_pending, self._connecting = 0, False
+        self._hw_idle()
         if joined:
-            atexit.unregister(self.hw.executor.shutdown)    # nothing left for the exit hook to do
+            self._hw_stopped = True
+            try:
+                atexit.unregister(self.hw.executor.shutdown)    # nothing left for the exit hook to do
+            except ValueError:
+                pass
         return joined
 
 
