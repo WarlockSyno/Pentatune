@@ -1,4 +1,4 @@
-"""`ThreadedExecutor` behind `HardwareService` (S7 slice 2): the threaded carrier works, and nothing selects it."""
+"""`ThreadedExecutor` behind `HardwareService` (S7 slice 2): the threaded carrier works, and only the flagged window selects it."""
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,7 +77,7 @@ def rig(cal, monkeypatch):
     r.ex.deleteLater()
 
 
-# ----- nothing selects it -----
+# ----- only the flagged window selects it (S7 slice 4a) -----
 def test_the_default_executor_is_inline_and_no_thread_exists_until_a_command_is_submitted():
     before = threading.active_count()
     svc = HardwareService()

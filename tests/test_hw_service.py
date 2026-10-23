@@ -272,7 +272,7 @@ def test_for_device_wraps_an_open_device():
 
 
 # ----- slice 1 is inline: no threads in the service, and nothing starts one by default -----
-_SLICE2_FILES = {"queue.py", "worker.py", "threaded.py"}      # the threaded machinery (S7 slice 2), not wired in
+_SLICE2_FILES = {"queue.py", "worker.py", "threaded.py"}      # the threaded machinery (S7 slice 2), wired in only behind the flag (slice 4a)
 
 
 def test_the_inline_hw_modules_start_no_threads():

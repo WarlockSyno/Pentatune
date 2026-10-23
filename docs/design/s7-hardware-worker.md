@@ -793,8 +793,9 @@ timeout 20 s default, 120 s for `write_rom` delta, 180 s for `program` (`onerom.
 
 ## 8. Slice 2 and slice 3 as built (`hw/queue.py`, `hw/worker.py`, `hw/threaded.py`, `tests/hwfakes.py`, driver seams)
 
-Status: built and tested with fakes only, not wired into the window. Nothing under `app/` imports any of it
-(a test pins that). Nothing was run on hardware or on Windows.
+Status: built and tested with fakes only. The default window does not use any of it: `app/main.py` creates a
+`ThreadedExecutor` only when `TSMEC_HW_THREADED=1` is set (slice 4a, 8.10) and no other module under `app/` names the
+machinery (a test pins that). Nothing was run on hardware or on Windows.
 
 ### 8.1 What exists
 
@@ -902,10 +903,11 @@ terminate hook), or switch the carrier to a daemon thread using the same `run_lo
 
 ### 8.6 Left for later slices
 
-Driver cancel seams (slice 3) are built. File the next slices for Connect, bind, push, trace and bank switches from the window, `DeviceInfo`-only reads
-of the device, `Progress` signals from the block loops, the busy UI, `closeEvent` policy, the "not answering"
-light and the flag that selects the executor (slices 4 to 6). The `ScanPorts` placement (worker command or the
-existing pump) is still open.
+Driver cancel seams (slice 3) are built, and slice 4a (8.10) wired Connect, Disconnect, Bind and the live push from the
+window with `DeviceInfo`-only reads of the device and the flag that selects the executor. Still to file: trace and
+bank switches from the window (4b), the bulk operations and One ROM (5), `Progress` signals from the block loops, the
+busy UI, the complete `closeEvent` policy, the "not answering" light (6). `ScanPorts` runs as a worker command through
+`run_blocking` (4a).
 
 ### 8.7 Review of slice 2 and the recommendation for Q9
 
@@ -981,22 +983,84 @@ own `trace_timer.stop()` is redundant with the one in `ostrich_disconnect`, so o
 
 ### 8.10 Slice 4a as built (`TSMEC_HW_THREADED=1`, experimental)
 
-Status: built and tested with fakes only; the default is still the inline executor. With `TSMEC_HW_THREADED=1` set in
-the environment (exactly `1`, nothing else) the window runs connect, disconnect, bind and live pushes on the hardware
-worker. Nothing was run on hardware or on Windows. The rest of this section is added to as the review fixes of slice
-4a land.
+Status: built and tested with fakes only; the default is still the inline executor. With `TSMEC_HW_THREADED=1` in
+the environment (exactly `1`; unset, `0`, `true` and anything else keep the inline executor and the behaviour before
+this slice) the window runs connect, disconnect, bind and live pushes on the hardware worker. The flag is read once,
+when the main window is built (`MainWindow._threaded`). Nothing was run on hardware or on Windows. Labels as above:
+OBSERVED is a test or a run on Linux (Python 3.13, PySide6 6.12, offscreen), INFERRED is reasoning, UNKNOWN is not
+settled here.
 
-**PANIC is not available on this path, so the flag stays experimental until slice 4b.** The watchdog's `panic`
-signal (Log tab, "Switch the Ostrich to the safe bank on overboost, lean or knock") goes to `ostrich_panic`. With the
-flag on that method is refused, like F12, F9 and the toolbar PANIC button: those are disabled actions. The
-automatic safety action is therefore inert, and a car that trips the watchdog keeps running whatever bank it was on.
-What the window does instead, so it is never silent:
+#### 8.10.1 What is wired
+
+- **On the worker:** `Connect` (simulator or a port), `Disconnect`, `Bind` (the ROM read), the live `Push` (with the
+  queue's coalescing: an edit burst sends one in-flight push and one survivor), and the pick-port `ScanPorts`
+  (`run_blocking`, so a nested event loop on the GUI thread; the answer to the open question of 8.6).
+- **Reads of the device:** the window keeps the `DeviceInfo` of the `Connected` result and reads nothing else.
+  `ostrich_dev` is `None`, and `hw.connected`, `hw.info()` and `hw.device` are never read while threaded (the 5 s port
+  scan runs on its own thread and reads plain attributes only). OBSERVED: a test fails if any of the three is read.
+- **Window state and what each guards:** `_hw_gen` (bumped by connect, bind and disconnect: a result of an older
+  generation is dropped), `_hw_session` (the worker session of the current connection, from
+  `ThreadedExecutor.current_session`: a `link_lost` for any other session is dropped), `_connects_pending` and
+  `_connecting` (the 5 s port scan must not probe a port the worker is opening), `_hw_scans` (the same during the
+  pick-port scan), `_last_pushed` (the waiters of a coalesced push all get one result; it is handled once),
+  `_hw_panic_told` (8.10.3).
+- **Failures (2.8 as built):** a fatal failure disconnects the window first and then opens one critical box. The other
+  waiters of the same failure and the worker's `link_lost` relay arrive while that modal box is open, find the window
+  already disconnected and say nothing. OBSERVED: before this was fixed a cable pull mid push showed two boxes. A
+  command that never ran (`Superseded`, `Cancelled`, `Closed`) is not a device fault; `Busy` and `Dropped` are a
+  status-bar message.
+- **Close and exit:** `closeEvent` joins the worker in a `finally` (not when the close is refused), and an `atexit`
+  hook joins it when the window was never closed. This is a minimal answer to open question 9; the complete protocol
+  stays slice 6. OBSERVED exit codes (child processes, `tests/hw_gui_exit_case.py`; `-6` is SIGABRT, 134 in a shell):
+
+  | Way out after connecting | Before the join fixes | After |
+  |---|---|---|
+  | `close()` | 0 | 0 |
+  | `close()` with an exception injected early in `closeEvent` | -6 | 0 |
+  | `QApplication.quit()`, window never closed | -6 | 0 |
+  | `deleteLater()`, window never closed | -6 | 0 |
+  | the script just ends | -6 | 0 |
+
+  The join is bounded (5 s). A worker blocked in a read that nobody releases still aborts the process at exit, as in
+  8.5 and 8.7. Windows: UNKNOWN.
+
+#### 8.10.2 Disabled actions (flag on)
+
+These Ostrich menu actions are disabled (a disabled action also disables its shortcut, INFERRED from Qt, and its
+toolbar button, OBSERVED for PANIC). Their
+handlers still refuse when called another way (the command palette, a script): an event-log line and a 15 s
+status-bar message, no command submitted. The command palette lists them and says why when one is run.
+
+| Menu item | Shortcut | Needs | Slice |
+|---|---|---|---|
+| Connect a One ROM (USB) | | `ConnectOneRom` and the `onerom` tool | 5 |
+| Compare with the open tune | | `ReadRom` (a bulk read) | 5 |
+| Show where the ECU is reading (trace) | | `TraceStart`, `TracePoll`, `TraceStop`, the 200 ms poll | 4b |
+| Banks... | | `GetBanks`, `ReadBank`, `WriteBank` in a dialog (`run_blocking`) | 5 |
+| PANIC: switch the car to the safe bank | F12, and the toolbar button | `SetEmulationBank` (URGENT) and the bank verdict | 4b |
+| Back to the working bank | | `SetEmulationBank` | 4b |
+| A/B: swap the car between the working bank and bank B | F9 | `SetEmulationBank` | 4b |
+| Copy the working bank to bank B... | | `CopyBank`, the bank check | 5 |
+| Write BIN to Ostrich... | | `WriteRom` and the preflight | 5 |
+| Read BIN from Ostrich... | | `ReadRom` | 5 |
+| One ROM: save live changes to its flash (key off)... | | `OneRomCommit`, the two-phase flow | 5 |
+
+Still enabled: Connect, Connect on another port, Live update on every edit, Send changes now, Disconnect, and Find
+devices now. The bank check that follows a bind (`check_banks`) is skipped, so no bank verdicts exist on this path.
+
+#### 8.10.3 PANIC is not available, so the flag stays experimental until slice 4b
+
+The watchdog's `panic` signal (Log tab, "Switch the Ostrich to the safe bank on overboost, lean or knock") goes to
+`ostrich_panic`. With the flag on that method is refused, like F12, F9 and the toolbar PANIC button. The automatic
+safety action is therefore inert, and a car that trips the watchdog keeps running whatever bank it was on. What the
+window does instead, so it is never silent:
 
 - a permanent status-bar warning, "Threaded hardware mode (experimental): PANIC and bank switching are
   unavailable", shown for as long as a device is connected (the 15 s status-bar messages cannot cover it);
 - when the watchdog asks for PANIC, an event-log alarm and a 15 s status line for every request, and one critical
   message box per connection ("PANIC was NOT done ..."). It is once per connection because a drive can raise the same
-  alarm many times and a modal box for each would be worse than the problem; nothing is sent to the device.
+  alarm many times and a modal box for each would be worse than the problem; nothing is sent to the device, and with
+  no device connected nothing is shown.
 
 Why PANIC is not simply wired in this slice: the switch itself is one `SetEmulationBank` (URGENT, section 2.3), but
 the inline path first runs `check_banks` and `_bank_refused` to make sure the safe bank can run the car. Those are
@@ -1005,3 +1069,19 @@ without that check would swap the car onto a bank nobody verified, which is wors
 4b needs: the URGENT command path in the window (`ostrich_panic`, `ostrich_resume`, `ostrich_ab`) with the worker-side
 precondition of section 2.3, the bank verdict from `CheckBanks`, and the busy/disabled state of section 2.9.
 Until then use the default (inline) mode for any session where the watchdog's automatic PANIC matters.
+
+#### 8.10.4 Known limitations with the flag on
+
+- PANIC, A/B, Back to the working bank and the bank switches: 8.10.3. The Banks dialog and Copy to B with them.
+- The trace (the "where is the ECU reading" overlay): slice 4b.
+- Bulk operations (Compare, Write BIN, Read BIN, the bank check after a bind) and the One ROM (connect and commit):
+  slice 5.
+- The hardware check dialog (Tools > Hardware check) still opens its own port and does its Ostrich I/O inline on the
+  GUI thread, as before; only the 5 s port scan is held off while it is open. Moving it to a private service is
+  section 2.9, not done.
+- Quitting without closing (`QApplication.quit()`, `deleteLater()`, a script that ends) exits 0 only because of the
+  `atexit` join of 8.10.1. A worker still blocked in a read at that moment aborts the process (8.5, 8.7), and Windows
+  behaviour is UNKNOWN.
+- No busy indicator, no Abandon, no "not answering" light: slice 6.
+- A live edit made while a bind is in flight is not sent (the old image is dropped at once so the push cannot diff the
+  wrong tune); `Bind` sets the new baseline and `compare_on_connect` resolves the difference.
