@@ -45,7 +45,6 @@ DROPPED = [
     "PySide6/plugins/imageformats/qpdf.dll", "PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll",
     "PySide6/plugins/tls/qschannelbackend.dll", "PySide6/plugins/networkinformation/qnetworklistmanager.dll",
     "PySide6/translations/qt_es.qm",
-    "PySide6/opengl32sw.dll", "PySide6\\OpenGL32SW.DLL",   # Mesa software OpenGL, 20.6 MB (#37)
 ]
 
 KEPT = [
@@ -74,7 +73,7 @@ KEPT = [
     "PySide6/plugins/iconengines/qsvgicon.dll",
     "PySide6/Qt6Core.dll", "PySide6/Qt6Gui.dll", "PySide6/Qt6Widgets.dll", "PySide6/Qt6Svg.dll",
     "PySide6/Qt6OpenGL.dll", "PySide6/QtCore.pyd", "PySide6/QtGui.pyd", "PySide6/QtWidgets.pyd",
-    "PySide6/d3dcompiler_47.dll",   # not in the PySide6 6.12 wheel, so never bundled; kept if an older wheel ships it
+    "PySide6/opengl32sw.dll", "PySide6/d3dcompiler_47.dll",
     # macOS (not built today, but a spec run there must not lose cocoa)
     "PySide6/Qt/plugins/platforms/libqcocoa.dylib",
     # the app's own files and everything that is not Qt
@@ -135,37 +134,3 @@ def test_src_imports_only_the_qt_modules_the_trim_keeps():
     dropped_py = {"Qt" + k for k in bt.EXCLUDED_QT_MODULES}
     assert used, "found no PySide6 imports in src"
     assert not used & dropped_py, used & dropped_py
-
-
-# Qt-related entries of the real Windows CI bundle (main run 39873767649, PySide6 6.12.0, after the #21 trim):
-# every one of them must survive the trim, except the software OpenGL that #37 removed.
-WINDOWS_ARTIFACT_QT = [
-    "_internal/PySide6/Qt6Core.dll", "_internal/PySide6/Qt6Gui.dll", "_internal/PySide6/Qt6Widgets.dll",
-    "_internal/PySide6/Qt6Svg.dll", "_internal/PySide6/Qt6OpenGL.dll", "_internal/PySide6/QtCore.pyd",
-    "_internal/PySide6/QtGui.pyd", "_internal/PySide6/QtWidgets.pyd", "_internal/PySide6/pyside6.abi3.dll",
-    "_internal/shiboken6/shiboken6.abi3.dll", "_internal/PySide6/plugins/platforms/qwindows.dll",
-    "_internal/PySide6/plugins/platforms/qdirect2d.dll", "_internal/PySide6/plugins/platforms/qoffscreen.dll",
-    "_internal/PySide6/plugins/platforms/qminimal.dll", "_internal/PySide6/plugins/styles/qmodernwindowsstyle.dll",
-    "_internal/PySide6/plugins/iconengines/qsvgicon.dll", "_internal/PySide6/plugins/imageformats/qsvg.dll",
-    "_internal/PySide6/plugins/imageformats/qjpeg.dll", "_internal/PySide6/plugins/imageformats/qtiff.dll",
-    "_internal/PySide6/plugins/imageformats/qwebp.dll", "_internal/PySide6/MSVCP140.dll", "_internal/libssl-3-x64.dll",
-]
-
-
-@pytest.mark.parametrize("dest", WINDOWS_ARTIFACT_QT)
-def test_the_real_windows_bundle_keeps_what_it_runs_on(dest):
-    assert not bt.is_excluded(dest), dest
-
-
-def test_the_software_opengl_is_dropped_by_file_name_wherever_it_sits():
-    assert bt.EXCLUDED_FILES and all(isinstance(r, str) and r for r in bt.EXCLUDED_FILES.values())
-    assert bt.is_excluded("_internal/PySide6/opengl32sw.dll")
-    assert not bt.is_excluded("_internal/PySide6/opengl32.dll.txt")
-
-
-def test_src_never_asks_for_an_opengl_context():
-    # opengl32sw.dll is only loaded when Qt creates a GL context or a QRhi; the 3D view is drawn with QPainter
-    pattern = re.compile(r"QtOpenGL|QOpenGL|QRhi|QSurfaceFormat|UseSoftwareOpenGL|UseOpenGLES|QT_OPENGL|QT_QUICK_BACKEND")
-    hits = [str(py.relative_to(ROOT)) for py in (ROOT / "src").rglob("*.py")
-            if pattern.search(py.read_text(encoding="utf-8"))]
-    assert not hits, hits

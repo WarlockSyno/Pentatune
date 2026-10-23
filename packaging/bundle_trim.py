@@ -12,9 +12,6 @@ themes (gtk3, xdg desktop portal); the input contexts (compose, ibus); the image
 (svg is used by the app's icons); styles; Qt6Core, Gui, Widgets, DBus, Svg, XcbQpa, WaylandClient and
 Qt6OpenGL (the wayland EGL plugins link it).
 
-Windows only: opengl32sw.dll (Mesa software OpenGL, 20.6 MB), which PyInstaller's PySide6 hook collects
-unconditionally; the app never creates an OpenGL context (#37).
-
 Add an entry with its reason; a name here must not be one the GUI needs.
 """
 from __future__ import annotations
@@ -50,12 +47,6 @@ EXCLUDED_PLUGINS: dict[str, dict[str, str]] = {
     "imageformats": {"qpdf": "PDF rendering plugin, needs QtPdf"},
 }
 
-# Single files (matched on the file name, lower-cased) that nothing in the app loads.
-EXCLUDED_FILES: dict[str, str] = {
-    "opengl32sw.dll": "Mesa software OpenGL for Qt on Windows (20.6 MB), loaded only when a QOpenGLContext or QRhi is created; "
-                      "the app is QtWidgets over the raster backing store and draws its 3D view with QPainter (#37)",
-}
-
 TRANSLATIONS = "Qt's own .qm catalogs (qt_*.qm, qtbase_*.qm): the app never installs a QTranslator, so Qt never loads them"
 
 _LIB_EXT = r"(?:so(?:\.\d+)*|dll|dylib)"
@@ -80,8 +71,6 @@ def is_excluded(dest: str) -> bool:
     """True when the bundle entry named `dest` (its destination path) is dropped."""
     d = _norm(dest)
     base = d.rsplit("/", 1)[-1]
-    if base in EXCLUDED_FILES:
-        return True
     if _QT_LIB.match(base) or _QT_PYMOD.match(d):
         return True
     if _TRANSLATION.match(d):
