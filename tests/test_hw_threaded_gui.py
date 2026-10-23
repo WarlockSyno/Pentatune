@@ -451,3 +451,23 @@ def test_portwatch_does_not_probe_while_the_pick_port_scan_runs_on_the_worker(ro
     assert tw._hw_scans == 0 and tw._connecting is False
     tw.scan_ports(wait=True)                        # and afterwards it probes again
     assert probes[-1] is None and probed == ["COM-NOT-REAL"]
+
+
+def test_threaded_guards_do_not_swallow_the_docstrings_of_the_one_rom_methods():
+    """A guard statement placed before the docstring turns it into a dead string literal and `__doc__` into None."""
+    import ast
+    import inspect
+    import textwrap
+
+    from tsmec.app.main import MainWindow
+
+    for name in ("onerom_connect", "onerom_commit"):
+        doc = getattr(MainWindow, name).__doc__
+        assert doc and doc.startswith(("Connect a One ROM", "Save what the One ROM")), (name, doc)
+    # and nowhere else in the window: no method has a long string literal as anything but its first statement
+    tree = ast.parse(textwrap.dedent(inspect.getsource(MainWindow)))
+    stray = [f"{fn.name}:{stmt.lineno}" for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef)
+             for stmt in fn.body[1:]
+             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+             and len(stmt.value.value) > 40]
+    assert stray == []

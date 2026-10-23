@@ -3091,10 +3091,10 @@ class MainWindow(QMainWindow):
         return True
 
     def onerom_connect(self):
-        if self._hw_unsupported('One ROM'):
-            return False
         """Connect a One ROM over USB through the `onerom` tool; it then works like the Ostrich (live
         updates, compare, read-back verify), without banks or trace."""
+        if self._hw_unsupported('One ROM'):
+            return False
         self.ostrich_disconnect()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -3114,10 +3114,10 @@ class MainWindow(QMainWindow):
         return True
 
     def onerom_commit(self):
-        if self._hw_unsupported('One ROM'):
-            return
         """Save what the One ROM serves now to its flash, so it survives a key-off. It restarts while
         doing so (the ECU sees no ROM for a moment), so the key has to be off."""
+        if self._hw_unsupported('One ROM'):
+            return
         info = self._hw_info()
         if info is None or info.has_banks:
             QMessageBox.information(self, "One ROM", "Connect a One ROM first (Ostrich > Connect a One ROM).")
