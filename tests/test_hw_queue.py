@@ -215,6 +215,104 @@ def test_the_same_emulation_bank_twice_is_one_switch_with_two_waiters():
     assert rec.calls == [] and [e.tickets for e in drain(q)] == [["a", "b"]]
 
 
+# ----- a PANIC is never replaced, dropped or overtaken by a switch that is not one (review finding F1) -----
+def panic(bank=1, check=None):
+    return C.SetEmulationBank(bank, check, panic=True)
+
+
+def test_a_switch_that_is_not_a_panic_cannot_replace_a_queued_panic_and_runs_after_it():
+    q, rec = make()
+    q.submit("panic", panic(1), 1)
+    s = q.submit("resume", C.SetEmulationBank(0), 1)
+    assert s.accepted and not s.merged
+    assert rec.calls == []                                           # the PANIC was not dropped, nor was the Resume
+    assert [(e.cmd.bank, e.tickets) for e in drain(q)] == [(1, ["panic"]), (0, ["resume"])]       # in order
+
+
+def test_a_switch_to_the_same_bank_that_is_not_a_panic_is_not_merged_into_a_panic():
+    q, rec = make()
+    q.submit("panic", panic(1), 1)
+    assert not q.submit("plain", C.SetEmulationBank(1), 1).merged
+    assert [(e.cmd.panic, e.tickets) for e in drain(q)] == [(True, ["panic"]), (False, ["plain"])]
+    q.submit("plain", C.SetEmulationBank(1), 1)
+    assert not q.submit("panic", panic(1), 1).merged                 # and the other way round: the plain one goes
+    assert rec.calls == [("plain", Q.SUPERSEDED)] and [e.tickets for e in drain(q)] == [["panic"]]
+
+
+def test_a_panic_replaces_every_queued_switch_that_is_not_one():
+    q, rec = make()
+    q.submit("ab", C.SetEmulationBank(2), 1)
+    q.submit("panic", panic(1), 1)
+    assert rec.calls == [("ab", Q.SUPERSEDED)]                       # the older intent is told, the car never visits B
+    assert [e.tickets for e in drain(q)] == [["panic"]]
+
+
+def test_a_panic_asked_again_after_a_resume_drops_the_resume_even_when_it_merges_into_the_first_panic():
+    q, rec = make()
+    q.submit("p1", panic(1), 1)
+    q.submit("resume", C.SetEmulationBank(0), 1)
+    s = q.submit("p2", panic(1), 1)                                  # the newest intent is a PANIC, so the car must end on it
+    assert s.merged and rec.calls == [("resume", Q.SUPERSEDED)]
+    assert [(e.cmd.bank, e.tickets) for e in drain(q)] == [(1, ["p1", "p2"])]
+
+
+def test_the_same_panic_twice_is_one_switch_with_two_waiters():
+    q, rec = make()
+    q.submit("a", panic(1), 1)
+    assert q.submit("b", panic(1), 1).merged
+    assert rec.calls == [] and [e.tickets for e in drain(q)] == [["a", "b"]]
+
+
+def test_a_later_panic_with_other_information_replaces_the_earlier_panic():
+    q, rec = make()
+    q.submit("old", panic(1), 1)
+    q.submit("new", panic(1, C.BankCheck(b"image", 4, "it's blank")), 1)
+    assert rec.calls == [("old", Q.SUPERSEDED)]
+    assert [(e.cmd.check is not None, e.tickets) for e in drain(q)] == [(True, ["new"])]
+
+
+def test_switches_that_are_not_panics_still_replace_each_other_behind_a_panic():
+    q, rec = make()
+    q.submit("panic", panic(1), 1)
+    q.submit("ab", C.SetEmulationBank(2), 1)
+    q.submit("resume", C.SetEmulationBank(0), 1)
+    assert rec.calls == [("ab", Q.SUPERSEDED)]
+    assert [(e.cmd.bank, e.tickets) for e in drain(q)] == [(1, ["panic"]), (0, ["resume"])]
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_no_panic_is_ever_superseded_except_by_a_later_panic(seed):
+    """Random switches, takes and session changes. After every submit the switches of the session hold at most one
+    PANIC and it is first (a plain switch is only ever queued behind it); a PANIC that the queue drops as superseded
+    has a PANIC submitted after it, in its session."""
+    rng = random.Random(seed)
+    q, rec = make()
+    session, ident = 1, 0
+    kind = {}                                                             # ticket -> (is a PANIC, session)
+    for _ in range(200):
+        roll = rng.random()
+        if roll < 0.7:
+            ident += 1
+            is_panic = rng.random() < 0.4
+            cmd = panic(rng.choice([1, 1, 3]), rng.choice([None, C.BankCheck(b"x", 1, "")])) if is_panic \
+                else C.SetEmulationBank(rng.choice([0, 2]))
+            kind[ident] = (is_panic, session)
+            q.submit(ident, cmd, session)
+            flags = [e.cmd.panic for e in q.queued() if isinstance(e.cmd, C.SetEmulationBank) and e.session == session]
+            assert flags == sorted(flags, reverse=True) and flags.count(True) <= 1, flags
+        elif roll < 0.9:
+            e = q.take(0)
+            if e is not None:
+                q.done(e)
+        else:
+            session += 1
+            q.set_session(session)
+    for t, reason in rec.calls:
+        is_panic, sess = kind[t]
+        if is_panic and reason == Q.SUPERSEDED and sess == session:      # (older sessions go stale: not the queue's choice)
+            assert any(kind[u][0] and kind[u][1] == sess and u > t for u in kind), f"PANIC {t} dropped by a non-PANIC"
+
+
 def test_trace_start_and_stop_cancel_each_other_while_queued():
     q, rec = make()
     q.submit("start", C.TraceStart(0x8000, 0x80FF), 1)

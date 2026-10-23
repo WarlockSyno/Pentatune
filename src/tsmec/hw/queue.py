@@ -16,7 +16,9 @@ What the queue decides, so the worker does not have to:
   (those tickets become waiters of the new one; a `Bind` of an older generation is a different tune and is
   dropped as superseded). `Disconnect` drops everything queued for its session. A newer `SetEmulationBank` for a
   different bank drops the older one (last intent wins; the older ticket is told it was superseded, it is NOT
-  given the newer bank's success). A `TraceStart` drops a queued `TraceStop` and vice versa. A `TracePoll` (LOW)
+  given the newer bank's success), with one exception: a PANIC (`SetEmulationBank.panic`) is never replaced by a
+  switch that is not one, which is queued behind it and runs after it; a PANIC drops the queued switches that are
+  not PANICs (`_submit_switch`). A `TraceStart` drops a queued `TraceStop` and vice versa. A `TracePoll` (LOW)
   is refused while anything else is queued and dropped when anything else arrives.
 - **Staleness.** Every command carries a `session` id and `Bind`/`Push` a `bind_gen`. Once the queue has seen
   session N, commands for an older session are stale; once it has seen bind_gen G, binds and pushes with a lower
@@ -155,6 +157,9 @@ class CommandQueue:
             low.append(Entry(cmd, prio, session, bind_gen, [ticket]))
             return Submission(True)
 
+        if isinstance(cmd, C.SetEmulationBank):
+            return self._submit_switch(ticket, cmd, session, bind_gen, drops)
+
         # merges: no mutation of anything else, no cap
         target = self._merge_target(cmd, session, bind_gen)
         if target is not None:
@@ -184,21 +189,44 @@ class CommandQueue:
         elif isinstance(cmd, C.Disconnect):
             for lst in self._lists.values():
                 self._drop(lst, lambda e: e.session == session, SUPERSEDED, drops)
-        elif isinstance(cmd, C.SetEmulationBank):
-            self._drop(self._lists[Priority.URGENT],
-                       lambda e: isinstance(e.cmd, C.SetEmulationBank) and e.session == session, SUPERSEDED, drops)
         elif isinstance(cmd, (C.TraceStart, C.TraceStop)):
             opposite = C.TraceStop if isinstance(cmd, C.TraceStart) else C.TraceStart
             self._drop(normal, lambda e: isinstance(e.cmd, opposite) and e.session == session, SUPERSEDED, drops)
         self._lists[prio].append(Entry(cmd, prio, session, bind_gen, waiters))
         return Submission(True)
 
+    def _submit_switch(self, ticket, cmd: C.SetEmulationBank, session, bind_gen, drops) -> Submission:
+        """Queue a bank switch. The rule (design 8.11.2): a PANIC is never replaced, dropped or overtaken by a switch
+        that is not one.
+
+        - A PANIC drops every queued switch of its session that is not a PANIC (the newest intent is the safety
+          action: an A/B or a Back to the working bank asked for before it never runs), and joins an equal queued
+          PANIC as another waiter. A queued PANIC that differs (another bank, or another `check`) is older
+          information and is replaced: some PANIC still runs, with the newer check.
+        - A switch that is not a PANIC replaces the queued switches of its session that are not PANICs (last intent
+          wins) and joins an equal one. It never touches a PANIC and is queued behind it, so a Back to the working
+          bank asked for after a PANIC runs after it, in order.
+        """
+        urgent = self._lists[Priority.URGENT]
+
+        def mine(e: Entry) -> bool:
+            return isinstance(e.cmd, C.SetEmulationBank) and e.session == session
+        if cmd.panic:
+            self._drop(urgent, lambda e: mine(e) and not e.cmd.panic, SUPERSEDED, drops)
+        twin = next((e for e in urgent if mine(e) and e.cmd == cmd), None)
+        if twin is not None:
+            twin.tickets.append(ticket)
+            return Submission(True, merged=True)
+        if cmd.panic:
+            self._drop(urgent, lambda e: mine(e) and e.cmd.panic, SUPERSEDED, drops)
+        else:
+            self._drop(urgent, lambda e: mine(e) and not e.cmd.panic, SUPERSEDED, drops)
+        if self._lists[Priority.LOW]:
+            self._drop(self._lists[Priority.LOW], lambda e: True, SUPERSEDED, drops)
+        urgent.append(Entry(cmd, Priority.URGENT, session, bind_gen, [ticket]))
+        return Submission(True)
+
     def _merge_target(self, cmd, session, bind_gen) -> Entry | None:
-        if isinstance(cmd, C.SetEmulationBank):
-            for e in self._lists[Priority.URGENT]:
-                if e.session == session and e.cmd == cmd:
-                    return e
-            return None
         if not isinstance(cmd, (C.Push, C.GetBanks)):
             return None
         normal = self._lists[Priority.NORMAL]

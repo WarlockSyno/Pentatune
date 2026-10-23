@@ -3211,7 +3211,7 @@ class MainWindow(QMainWindow):
             return
         safe = self._banks()[1]
         if self._threaded:      # first in the queue, and the safe bank is re-checked on the worker in the same command
-            self._switch_async(safe, "PANIC", bool(reason), partial(self._panicked, safe, reason))
+            self._switch_async(safe, "PANIC", bool(reason), partial(self._panicked, safe, reason), panic=True)
             return
         if self._bank_refused(safe, "PANIC", quiet=bool(reason)):
             return
@@ -3229,11 +3229,12 @@ class MainWindow(QMainWindow):
         cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
         return HW.BankCheck(bytes(self.live.image) if self.live else None, cal_len, why)
 
-    def _switch_async(self, bank: int, what: str, quiet: bool, done, check: bool = True):
+    def _switch_async(self, bank: int, what: str, quiet: bool, done, check: bool = True, panic: bool = False):
         """Threaded: ask the worker to switch the car to `bank` (URGENT: ahead of every queued command, behind only
-        the one in flight). `done(result)` runs on the GUI thread when it was done, unless the link changed first."""
+        the one in flight). `done(result)` runs on the GUI thread when it was done, unless the link changed first.
+        `panic` marks the safety switch: the queue never lets another switch replace or overtake it."""
         session = self._hw_session
-        cmd = HW.SetEmulationBank(bank, self._bank_check(bank) if check else None)
+        cmd = HW.SetEmulationBank(bank, self._bank_check(bank) if check else None, panic)
         self._hw_switching += 1
         self._hw_sync_switch_actions()
         self.hw.submit(cmd, on_result=partial(self._switched, session, bank, cmd.check is not None, done),

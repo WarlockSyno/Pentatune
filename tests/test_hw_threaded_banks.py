@@ -47,6 +47,11 @@ def _switch_frames(port, bank):
     return [i for i, f in enumerate(port.frames) if f[:2] == b"BE" and f[2] == bank]
 
 
+def _switch_order(port, start=0):
+    """The banks the car was switched to, in order, from frame `start` on."""
+    return [f[2] for f in port.frames[start:] if f[:2] == b"BE" and f[2] in (WORK, SAFE, B)]
+
+
 def _alarms(events):
     return [t for kind, t in events if kind == "alarm"]
 
@@ -303,6 +308,52 @@ def test_a_panic_asked_for_while_an_a_b_waits_replaces_it_and_the_car_ends_on_th
     assert port.emu == SAFE and not tw.on_b and _switch_frames(port, B) == []
     assert _action(tw, "A/B").isEnabled()
     assert not [t for t in _alarms(events) if "A/B" in t]
+
+
+def test_a_resume_that_gets_past_the_windows_guard_is_ordered_after_the_panic_and_never_replaces_it(tw, ports, events, monkeypatch):
+    """The window refuses a Resume while a switch waits (`_hw_switch_busy`), but that is a counter in GUI-thread state.
+    The queue itself keeps the PANIC: a Resume asked for after it runs after it, so the safety switch happens and the car
+    ends where the later request said (review finding F1: the Resume used to replace the PANIC, the car stayed on bank 0)."""
+    port = _connect(tw, ports)
+    before = len(port.frames)
+    _hold_a_push(tw, port)
+    tw.log.watchdog.panic.emit("Knock 6 degrees")
+    monkeypatch.setattr(tw, "_hw_switch_busy", lambda what: False)      # as if the counter had missed the PANIC
+    tw.ostrich_resume()
+    queued = [e.cmd for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.SetEmulationBank)]
+    assert [(c.bank, c.panic) for c in queued] == [(SAFE, True), (WORK, False)]       # both, the PANIC first
+    _let_go(tw, port, lambda: tw._hw_switching == 0)
+    assert _switch_order(port, before) == [SAFE, WORK]                  # the car visited the safe bank
+    assert port.emu == WORK and not tw.panicked
+    assert "PANIC: car switched to safe bank 1 (Knock 6 degrees)" in _alarms(events)
+    assert ("ostrich", "Car back on the working bank") in events
+
+
+def test_a_raw_switch_to_the_working_bank_queued_after_a_window_panic_does_not_replace_it(tw, ports, events):
+    """The probe of the review: not through the window's guard at all, straight at the service."""
+    port = _connect(tw, ports)
+    before = len(port.frames)
+    _hold_a_push(tw, port)
+    tw.ostrich_panic("overboost")
+    tw.hw.submit(HW.SetEmulationBank(WORK))
+    _let_go(tw, port, lambda: tw.panicked)
+    _drain(tw)
+    assert _switch_order(port, before) == [SAFE, WORK]
+    assert port.emu == WORK
+    assert "PANIC: car switched to safe bank 1 (overboost)" in _alarms(events)
+
+
+def test_the_a_b_before_a_panic_is_dropped_and_plain_switches_behind_it_replace_each_other(tw, ports):
+    port = _connect(tw, ports)
+    before = len(port.frames)
+    _hold_a_push(tw, port)
+    tw.ostrich_ab()
+    tw.ostrich_panic("overboost")
+    tw.hw.submit(HW.SetEmulationBank(WORK))
+    tw.hw.submit(HW.SetEmulationBank(B))                                # the last plain switch wins among the plain ones
+    _let_go(tw, port, lambda: tw.panicked)
+    _drain(tw)
+    assert _switch_order(port, before) == [SAFE, B]
 
 
 def test_going_back_is_never_held_up_by_an_old_verdict_about_the_working_bank(tw, ports):

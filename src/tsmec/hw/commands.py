@@ -145,9 +145,13 @@ class BankCheck:
 @dataclass(frozen=True)
 class SetEmulationBank:
     """Switch the bank the car runs. With `check`, the worker first re-reads the bank (see `BankCheck`): the check and
-    the switch are one command, so nothing can run between them."""
+    the switch are one command, so nothing can run between them.
+
+    `panic` marks the safety switch (the PANIC button, F12, the watchdog). The queue never lets a switch that is not
+    one replace or overtake a queued PANIC (`hw.queue`); it changes nothing about how the worker runs the command."""
     bank: int
     check: BankCheck | None = None
+    panic: bool = False
 
 
 @dataclass(frozen=True)

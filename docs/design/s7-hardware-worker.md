@@ -285,7 +285,8 @@ Rules:
 5. Never merged, never dropped by supersession: `WriteRom`, `WriteBank`, `CopyBank`, `ReadRom`,
    `ReadBank`, `CheckBanks`, `OneRomCommit`, `Connect`, `Disconnect`, and a `SetEmulationBank`
    whose `n` differs from a queued one (the newer replaces the older, but both targets are never
-   both sent: last intent wins; this is the one URGENT merge).
+   both sent: last intent wins; this is the one URGENT merge). Exception, slice 4b review: a PANIC
+   (`SetEmulationBank.panic`) is never replaced by a switch that is not one (8.11.2, 8.11.7).
 6. A `PushError` (partway failure) is never hidden by coalescing: the failure ends the session, so no
    later push runs and "heals" it silently (S12 noted a plain error "self-heals on the next push",
    `ostrich.py:633-643`; the session end removes that path). Pending coalesced pushes are reported
@@ -1125,14 +1126,29 @@ one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable 
   switch frame precedes every frame of the queued work; a tune load after the PANIC was queued leaves it queued and its
   answer is applied.
 - **Same bank twice** (two watchdog alarms before the first switch ran) is one queued switch with two waiters: one
-  switch frame, both reasons logged. **Another bank** replaces the queued one ("last intent wins", 8.2 point 3): a
-  watchdog PANIC after a queued A/B replaces the A/B (OBSERVED: the car never visits bank B, and the dropped A/B says nothing).
-- **Conflicting actions.** A menu Back to the working bank or A/B arriving while a PANIC waits would replace the PANIC
-  in the queue. So while any bank switch is waiting for its answer, those two actions are disabled (and with them F9,
-  INFERRED from Qt as in 8.10.2) and their handlers, run from the palette or a script, refuse with "... not done: a
-  bank switch is still waiting for the Ostrich". PANIC is never disabled. This departs from 2.9, which lists A/B and Back to the working bank as
-  never disabled: the departure is for the span from the request to the answer, which is the op in flight plus the
-  switch.
+  switch frame, both reasons logged. **Another bank** replaces the queued one ("last intent wins", 8.2 point 3) unless
+  the queued one is a PANIC: see the ordering rule below. A watchdog PANIC after a queued A/B replaces the A/B
+  (OBSERVED: the car never visits bank B, and the dropped A/B says nothing).
+- **The PANIC rule of the queue (review finding F1, `SetEmulationBank.panic`).** The command is marked as a PANIC by
+  `ostrich_panic` (F12, the button, the watchdog). In one session the queue holds at most one PANIC, it is the first
+  of the switches, and a switch that is not a PANIC is only ever queued behind it:
+  a PANIC drops every queued switch that is not one (the newest intent is the safety action, so an A/B or a Back to the
+  working bank asked for before it never runs) and joins an equal queued PANIC as another waiter; a queued PANIC that
+  differs (another bank or another `BankCheck`) is older information and is replaced, so some PANIC always runs, with
+  the newer check; a switch that is not a PANIC replaces the queued switches that are not PANICs (last intent wins)
+  and never touches a PANIC. A Back to the working bank asked for AFTER a PANIC is therefore ordered after it, not
+  merged into it and not refused: the safety switch happens first, then the car goes where the later request said.
+  OBSERVED: PANIC, then a Back to the working bank, with the window's guard bypassed or with a raw
+  `SetEmulationBank(work)` submitted to the service: the port saw the safe bank, then the working bank (before the fix
+  the Resume replaced the PANIC and the car stayed on bank 0 without ever visiting the safe bank). The queue
+  property is also checked on random sequences of switches.
+- **Conflicting actions.** The queue is safe by itself, as above. For the user's sake the window still does not let a
+  second switch pile onto one that is waiting: while any bank switch is waiting for its answer, Back to the working bank
+  and A/B are disabled (and with them F9, INFERRED from Qt as in 8.10.2) and their handlers, run from the palette or a
+  script, refuse with "... not done: a bank switch is still waiting for the Ostrich". PANIC is never disabled. This
+  departs from 2.9, which lists A/B and Back to the working bank as never disabled: the departure is for the span
+  from the request to the answer, which is the op in flight plus the switch. This guard is GUI-thread state and is no
+  longer what protects the PANIC.
 - **Precondition on the worker.** `SetEmulationBank` carries an optional `BankCheck(ref, cal_len, why)`. With it the
   worker reads the target bank (`read_bank`) and runs `ostrich.bank_problem` immediately before the switch, in the same
   command, on the thread that owns the device; a bank the car could not run raises `BankRefused`, a `ValueError`, so it
@@ -1220,3 +1236,15 @@ after a bind and its stale answer; the trace (start, timer polls, stop, a quick 
 failures one guard at a time, coalescing of polls, disconnect during a trace); flag-off state untouched.
 `tests/hw_gui_exit_case.py` gained `panic` and `panic-end` (PANIC through the worker, then close or just end): both exit
 0. The slice 4a tests that pinned the refusal of these actions now pin the seven that remain.
+
+#### 8.11.7 Review of slice 4b: findings F1 to F10 and what was decided
+
+An independent review of slice 4b returned merge-with-fixes. One commit per finding (all `Refs #19`); labels as above,
+OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothing ran on hardware or on Windows.
+
+- **F1, PANIC could be replaced in the queue.** The queue replaced a queued PANIC with any later switch to another
+  bank; only the window's `_hw_switching` counter kept a raw `SetEmulationBank(work)` from doing it. Now the command
+  carries `panic` and the queue itself keeps the PANIC. The ordering rule is in 8.11.2: PANIC then Back to the working
+  bank runs both, in that order (it is not refused, and not merged); a later PANIC drops every queued switch that is
+  not one. Tests: `tests/test_hw_queue.py` (the pairs, and a random-sequence property) and
+  `tests/test_hw_threaded_banks.py` (the window with its guard bypassed, and a raw submit).
