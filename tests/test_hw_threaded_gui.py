@@ -21,6 +21,25 @@ from tsmec.hw import commands as HW  # noqa: E402
 JOIN_MS = 5000
 
 
+@pytest.fixture
+def flag_off_window(monkeypatch, tmp_path):
+    """Construct the shared smoke window only after clearing the exported flag."""
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    QSettings.setDefaultFormat(QSettings.IniFormat)
+    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, str(tmp_path / "settings"))
+    app = QApplication.instance() or QApplication([])
+    from tsmec.app.main import MainWindow
+    w = MainWindow()
+    w.review_act.setChecked(False)
+    try:
+        yield (w, app)
+    finally:
+        w.tune.dirty = False
+        w.close()
+
+
 class Ports:
     """Every `FakePort` the worker thread builds for the window, in order.
 
@@ -397,11 +416,10 @@ def test_the_warning_is_hidden_again_when_the_link_is_lost(tw, ports):
     assert tw.hw_banner.isHidden()
 
 
-def test_flag_off_window_has_no_threaded_warning(window, monkeypatch):
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+def test_flag_off_window_has_no_threaded_warning(flag_off_window):
     from PySide6.QtWidgets import QLabel
 
-    w = window[0]
+    w = flag_off_window[0]
     assert not w._threaded and not hasattr(w, "hw_banner")
     assert [lab.text() for lab in w.statusBar().findChildren(QLabel) if "Threaded hardware" in lab.text()] == []
 
@@ -560,9 +578,8 @@ def test_palette_still_runs_the_actions_that_stay_enabled_threaded(tw, ports):
     assert not tw._hw_connected()
 
 
-def test_flag_off_palette_is_untouched(window, monkeypatch):
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
-    w = window[0]
+def test_flag_off_palette_is_untouched(flag_off_window):
+    w = flag_off_window[0]
     assert not w._threaded
     for c in w.commands():
         assert type(c.run).__name__ != "partial", c.title        # no refusal wrapper anywhere

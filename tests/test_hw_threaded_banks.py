@@ -25,6 +25,27 @@ from tsmec.cal.binimage import cal_bytes  # noqa: E402
 from tsmec.hw import commands as HW  # noqa: E402
 
 tw, ports, events, window = G.tw, G.ports, G.events, G.window          # the fixtures, by name
+
+
+@pytest.fixture
+def flag_off_window(monkeypatch, tmp_path):
+    """Construct the shared smoke window only after clearing the exported flag."""
+    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    QSettings.setDefaultFormat(QSettings.IniFormat)
+    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, str(tmp_path / "settings"))
+    app = QApplication.instance() or QApplication([])
+    from tsmec.app.main import MainWindow
+    w = MainWindow()
+    w.review_act.setChecked(False)
+    try:
+        yield (w, app)
+    finally:
+        w.tune.dirty = False
+        w.close()
+
+
 _connect, _edit, _drain, Resolved, _critical = G._connect, G._edit, G._drain, G.Resolved, G._critical
 
 SAFE, WORK, B = 1, 0, 2         # the default banks (settings ost_safe, ost_work, ost_b)
@@ -190,9 +211,8 @@ def test_the_warning_after_a_bind_does_not_send_the_user_to_a_menu_that_is_switc
     assert "Fix it" not in box and not box.endswith("(Ostrich > Banks).\n")
 
 
-def test_the_refusal_texts_of_the_flag_off_window_are_the_old_ones(window, _no_modal_boxes, events, monkeypatch):
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
-    w = window[0]
+def test_the_refusal_texts_of_the_flag_off_window_are_the_old_ones(flag_off_window, _no_modal_boxes, events):
+    w = flag_off_window[0]
     assert not w._threaded
     w._bank_refusal(1, "PANIC", "it's blank", False)
     assert _critical(_no_modal_boxes) == ["PANIC not done: bank 1 can't run (it's blank). Copy the working bank into it "
@@ -770,7 +790,7 @@ def test_a_panic_asked_before_the_bank_check_has_answered_is_checked_on_the_work
     entered, go = check_held
     ports.good_banks = False                                    # blank banks 1 and 2
     assert tw._ostrich_open("")
-    _until(entered.is_set)                                      # bound; the check is in flight, so there is no verdict
+    _until(lambda: entered.is_set() and tw.live is not None)                                      # bound; the check is in flight, so there is no verdict
     port = ports.get(1)
     assert tw._bank_bad == {}
     _no_modal_boxes.clear()
@@ -789,7 +809,7 @@ def test_an_a_b_swap_asked_before_the_bank_check_has_answered_checks_bank_b_too(
     entered, go = check_held
     ports.good_banks = False
     assert tw._ostrich_open("")
-    _until(entered.is_set)
+    _until(lambda: entered.is_set() and tw.live is not None)
     port = ports.get(1)
     _no_modal_boxes.clear()
     tw.ostrich_ab()
@@ -802,7 +822,7 @@ def test_an_a_b_swap_asked_before_the_bank_check_has_answered_checks_bank_b_too(
 def test_a_panic_before_the_verdict_onto_a_runnable_bank_reads_it_then_switches(tw, ports, check_held, _no_modal_boxes):
     entered, go = check_held
     assert tw._ostrich_open("")                                 # good banks (the fixture's default)
-    _until(entered.is_set)
+    _until(lambda: entered.is_set() and tw.live is not None)
     port = ports.get(1)
     before = len(port.frames)
     tw.ostrich_panic()
@@ -816,7 +836,7 @@ def test_a_panic_before_the_verdict_onto_a_runnable_bank_reads_it_then_switches(
 def test_the_window_has_no_verdict_from_a_bind_until_its_bank_check_answers_and_after_a_disconnect(tw, ports, check_held):
     entered, go = check_held
     assert tw._ostrich_open("")
-    _until(entered.is_set)
+    _until(lambda: entered.is_set() and tw.live is not None)
     assert not tw._bank_checked and tw._bank_check(SAFE) is not None and tw._bank_check(B) is not None
     assert tw._bank_check(SAFE).why == ""                       # no earlier verdict to fall back on
     go.set()
@@ -825,7 +845,7 @@ def test_the_window_has_no_verdict_from_a_bind_until_its_bank_check_answers_and_
     tw._bank_bad[SAFE] = "its checksum is bad"
     assert tw._bank_check(SAFE).why == "its checksum is bad"    # a bad one: read again, the verdict stands if unreadable
     tw._bind_async(False)                                       # a new bind: the old verdicts are not the new ones
-    assert not tw._bank_checked and tw._bank_check(SAFE).why == "its checksum is bad"
+    assert not tw._bank_checked and tw._bank_check(SAFE) is None  # the new bind has no image yet
     tw.ostrich_disconnect()
     assert not tw._bank_checked and tw._bank_bad == {}
 
@@ -877,7 +897,7 @@ def test_without_a_verdict_and_without_a_reference_the_worker_still_checks_the_b
     entered, go = check_held
     ports.good_banks = False
     assert tw._ostrich_open("")
-    _until(entered.is_set)
+    _until(lambda: entered.is_set() and tw.live is not None)
     port = ports.get(1)
     _no_modal_boxes.clear()
     _cal_bytes_raises(monkeypatch)
@@ -974,7 +994,7 @@ def test_a_bank_check_that_a_disconnect_overtook_is_not_applied(tw, ports, _no_m
     ports.good_banks = False                                    # so that applying it would show a box
     try:
         assert tw._ostrich_open("")
-        _until(entered.is_set)                                  # the bind's answer has to be delivered first
+        _until(lambda: entered.is_set() and tw.live is not None)                                  # the bind's answer has to be delivered first
         _no_modal_boxes.clear()
         tw.ostrich_disconnect()
         go.set()
@@ -1327,14 +1347,13 @@ def test_panic_while_the_trace_runs_pauses_and_restarts_the_trace_around_the_swi
 
 
 # ======================================================================== flag off
-def test_flag_off_never_enters_the_threaded_paths(window, synth_lf, monkeypatch, _no_modal_boxes):
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+def test_flag_off_never_enters_the_threaded_paths(flag_off_window, synth_lf, monkeypatch, _no_modal_boxes):
     """The slice 4b methods are the only way the threaded paths are entered; with the flag off none of them runs. (The
     inline executor would make most of them behave alike, which is why the characterisation tests cannot see a flag-off
     path that was switched to the threaded one.)"""
     from tsmec.app.main import MainWindow
 
-    w = window[0]
+    w = flag_off_window[0]
     assert not w._threaded
     w._load(str(synth_lf))                                      # a tune, so that a connect binds and a trace can start
     entered = []
@@ -1360,9 +1379,8 @@ def test_flag_off_never_enters_the_threaded_paths(window, synth_lf, monkeypatch,
     assert entered == []
 
 
-def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(window, _no_modal_boxes, monkeypatch):
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
-    w = window[0]
+def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(flag_off_window, _no_modal_boxes):
+    w = flag_off_window[0]
     assert not w._threaded and w._hw_switching == 0
     assert w._ostrich_open("")
     w.ostrich_panic("overboost")
