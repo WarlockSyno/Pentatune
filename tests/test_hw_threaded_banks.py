@@ -304,6 +304,29 @@ def test_two_panics_while_one_waits_are_one_switch_and_both_are_logged(tw, ports
     assert "PANIC: car switched to safe bank 1 (Lean 16.2 AFR)" in alarms
 
 
+def test_a_panic_that_has_to_wait_for_the_running_operation_says_so_at_once(tw, ports, events):
+    """Review finding F6: PANIC queues behind the op in flight (a push, a bind, a bank check). Nothing said so, and a
+    driver looking at the window could not tell a waiting PANIC from a dead button."""
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.statusBar().clearMessage()
+    tw.ostrich_panic("overboost")
+    assert tw.statusBar().currentMessage() == "PANIC queued, waiting for the running operation"
+    _let_go(tw, port, lambda: tw.panicked)
+    assert tw.statusBar().currentMessage() == "PANIC: the car is running safe bank 1 (overboost)"      # and then it says so
+
+
+def test_a_panic_asked_of_an_idle_worker_shows_no_waiting_line(tw, ports):
+    port = _connect(tw, ports)
+    wait_for((tw.hw.executor.idle, tw.hw.result, tw.hw.failed), lambda: not tw.hw.executor.busy)
+    tw.statusBar().clearMessage()
+    seen = []
+    tw.statusBar().messageChanged.connect(seen.append)
+    tw.ostrich_panic()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    assert port.emu == SAFE and not [m for m in seen if "queued" in m]
+
+
 def test_a_second_switch_while_one_is_waiting_cannot_replace_it(tw, ports, events):
     """The queue lets a newer switch to another bank replace a queued one. So the actions that would do it are switched
     off until the answer is in, and their handlers (palette, script) refuse. PANIC itself is never switched off."""

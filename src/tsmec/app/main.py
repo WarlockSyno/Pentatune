@@ -3283,8 +3283,11 @@ class MainWindow(QMainWindow):
         ask = _SwitchAsk(bank, what, quiet, panic, self._hw_session, reason)
         self._hw_asks.append(ask)
         self._hw_sync_switch_actions()
-        self.hw.submit(cmd, on_result=partial(self._switched, ask, cmd.check is not None, done),
-                       on_failure=partial(self._switch_failed, ask))
+        waits = panic and self.hw.executor.busy
+        ticket = self.hw.submit(cmd, on_result=partial(self._switched, ask, cmd.check is not None, done),
+                                on_failure=partial(self._switch_failed, ask))
+        if waits and not ticket.done:       # it goes first, but not before the op in flight: say so, it can be seconds
+            self.statusBar().showMessage("PANIC queued, waiting for the running operation", 15000)
 
     def _switch_settled(self, ask: _SwitchAsk):
         if ask in self._hw_asks:

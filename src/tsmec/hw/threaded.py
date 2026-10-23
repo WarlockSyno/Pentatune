@@ -58,6 +58,13 @@ class ThreadedExecutor(QObject):
         return self._worker
 
     @property
+    def busy(self) -> bool:
+        """An op is in flight or something waits for the worker (False before the first command). A snapshot: it can
+        change the moment after it is read, so it is for a hint to the user, never a decision."""
+        w = self._worker
+        return w is not None and w.queue.busy
+
+    @property
     def current_session(self) -> int:
         """The id the last `Connect` started (0: none yet). Read on the GUI thread, which is where it is set."""
         return self._current_session

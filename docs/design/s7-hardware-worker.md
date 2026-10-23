@@ -1190,6 +1190,10 @@ one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable 
   speaks for it. A switch that is not a PANIC dropped by a disconnect stays silent, as before (it says nothing: the
   user who disconnected knows). OBSERVED for each case with a held fake port, the box with a stub that spins the
   event loop while it is open.
+- **A PANIC that has to wait says so** (review finding F6). It runs after the op in flight, which can be a bulk read
+  of a second or more; when the worker is busy as the PANIC is submitted the status bar shows "PANIC queued, waiting
+  for the running operation" (15 s, replaced by the answer's own line when the switch is done). The busy state is a
+  snapshot (`ThreadedExecutor.busy`); a wrong guess costs a line that the answer replaces at once.
 - **Watchdog.** `panic` still goes to `ostrich_panic(reason)`; a non-empty reason means no modal box for a refusal
   (the box is for a PANIC that was dropped, above), only the event log and the status line. A watchdog PANIC with
   nothing connected stays silent, as inline.
@@ -1295,3 +1299,4 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   nothing. Now the held verdict is refused with the inline texts, or the switch goes with a reference-less check (8.11.3).
 - **F5, the texts pointed at a menu that is off.** With the flag on the refusal and the bank warning said "Fix it in
   Ostrich > Banks" although Banks is disabled. They say what to do instead (8.11.2).
+- **F6, a waiting PANIC looked like a dead button.** A status line says it is queued and why (8.11.2).
