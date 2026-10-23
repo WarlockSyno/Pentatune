@@ -11,6 +11,15 @@ from . import commands as C
 from .imagesync import ImageSync
 
 
+class BankRefused(ValueError):
+    """A bank switch was not done because the bank cannot run the car. A ValueError, so it is not fatal: the device
+    was not touched by the switch and the session goes on. `str()` is the reason alone (`ostrich.bank_problem`)."""
+
+    def __init__(self, bank: int, why: str):
+        super().__init__(why)
+        self.bank, self.why = bank, why
+
+
 class DeviceSession:
     def __init__(self):
         self.device = None                  # Ostrich | OneRom | None
@@ -159,7 +168,17 @@ class DeviceSession:
         return C.Done()
 
     def set_emulation_bank(self, cmd: C.SetEmulationBank) -> C.Done:
-        self._dev().set_emulation_bank(cmd.bank)
+        dev = self._dev()
+        chk = cmd.check
+        if chk is not None:     # the precondition is decided here, on the device's own thread, right before the switch
+            why = chk.why
+            try:
+                why = ostrich.bank_problem(dev.read_bank(cmd.bank), chk.ref, chk.cal_len)
+            except Exception:   # unreadable: the earlier verdict stands (as the window's own re-check always did)
+                pass
+            if why:
+                raise BankRefused(cmd.bank, why)
+        dev.set_emulation_bank(cmd.bank)
         return C.Done()
 
     # ----- trace -----

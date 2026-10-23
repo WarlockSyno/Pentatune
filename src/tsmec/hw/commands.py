@@ -132,8 +132,22 @@ class CopyBank:
 
 
 @dataclass(frozen=True)
+class BankCheck:
+    """A precondition of `SetEmulationBank`, run by the worker immediately before the switch: read the target
+    bank again and refuse the switch unless the car could run it (`ostrich.bank_problem`). `ref` and `cal_len` are
+    what `CheckBanks` takes; `why` is the earlier verdict that made the window ask, which stands if the bank cannot
+    be read (an unread bank is not a reason to switch onto one already known bad)."""
+    ref: bytes | None = None
+    cal_len: int = 0
+    why: str = ""
+
+
+@dataclass(frozen=True)
 class SetEmulationBank:
+    """Switch the bank the car runs. With `check`, the worker first re-reads the bank (see `BankCheck`): the check and
+    the switch are one command, so nothing can run between them."""
     bank: int
+    check: BankCheck | None = None
 
 
 @dataclass(frozen=True)

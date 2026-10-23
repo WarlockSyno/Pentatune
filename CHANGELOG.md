@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4b): `SetEmulationBank` can carry a `BankCheck`: the hardware worker re-reads the target bank and refuses the switch (a non-fatal `BankRefused`, nothing sent) unless the car could run it, in the same command as the switch, so nothing can run between the check and the switch. Nothing in the default window uses it yet.
 - Internal (#19, S7 slice 4a): docs only: the `hw` docstrings and the design document no longer say the threaded worker is wired to nothing; design section 8.10 now lists what slice 4a wires, the disabled actions, the known limitations of `TSMEC_HW_THREADED=1` and the exit codes.
 - Internal (#19, S7 slice 4a): a test for each stale-result guard of the threaded window (connect, bind, push, failure, link_lost), for the refusal of every switched-off action, for the quiet-connect fallback and the pending-connect counter, and for the window never reading `hw.connected`/`hw.info()` while threaded; each fails when its guard is removed. Tests only.
 - Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` closing the window clears the pending-connect state it can no longer hear about (cosmetic: the window is going away).
