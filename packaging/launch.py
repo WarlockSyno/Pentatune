@@ -6,6 +6,7 @@ CLI only and takes the same arguments without the leading `cli` (`pentatune-cli 
 launch prints the CLI usage error instead of opening the GUI. The two are told apart by the name of the executable (it must start with "pentatune-cli"), so one Analysis builds both.
 """
 import os
+import re
 import sys
 
 CLI_EXE_NAME = "pentatune-cli"
@@ -16,7 +17,7 @@ def cli_args(argv, executable):
     name = os.path.basename(str(executable).replace("\\", "/")).lower()
     if name.endswith(".exe"):
         name = name[:-4]
-    if name.startswith(CLI_EXE_NAME):   # also "pentatune-cli (1).exe", the name a browser gives a second download
+    if re.fullmatch(re.escape(CLI_EXE_NAME) + r"( \(\d+\))?", name):   # also "pentatune-cli (1).exe" (a browser's copy)
         return list(argv[1:])
     if len(argv) > 1 and argv[1] == "cli":
         return list(argv[2:])

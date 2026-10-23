@@ -45,7 +45,8 @@ def test_a_renamed_copy_of_the_console_exe_is_still_the_cli():
     # a browser names a second download "pentatune-cli (1).exe"; it must not open the GUI (#38)
     cli_args = _launch().cli_args
     assert cli_args(["x", "check", "a.mpt"], r"C:\Users\me\Downloads\pentatune-cli (1).exe") == ["check", "a.mpt"]
-    assert cli_args(["x"], "/tmp/Pentatune-CLI-old") == []
+    assert cli_args(["x"], "/tmp/Pentatune-CLI (2)") == []
+    assert cli_args(["x"], "/tmp/Pentatune-CLI-old") is None      # only the exact name and a browser copy number
 
 
 def test_a_renamed_copy_of_the_windowed_exe_is_still_the_gui():
@@ -113,3 +114,11 @@ def test_release_pwsh_smoke_steps_reset_lastexitcode_after_the_expected_exit_1()
     for needle in ('throw "cli check exited', 'throw "installed cli check exited'):
         i = text.index(needle)
         assert "$global:LASTEXITCODE = 0" in text[i:i + 400], needle
+
+
+def test_only_the_exact_console_exe_names_run_the_cli():
+    launch = _launch()
+    for name in ("pentatune-cli.exe", "pentatune-cli (1).exe", "PENTATUNE-CLI.EXE", "pentatune-cli"):
+        assert launch.cli_args([name, "check", "x.mpt"], r"C:\\P\\" + name) == ["check", "x.mpt"], name
+    for name in ("pentatune-client.exe", "pentatune-cli-helper.exe", "pentatune.exe"):
+        assert launch.cli_args([name], r"C:\\P\\" + name) is None, name

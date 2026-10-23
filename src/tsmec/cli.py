@@ -119,6 +119,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
     except OSError as e:
+        if e.filename is None and not e.strerror:        # e.g. serial.SerialException: a device step failed
+            print(f"pentatune: error: {e}", file=sys.stderr)
+            return 1
         print(f"pentatune: error: {e.filename or 'I/O'}: {e.strerror or e}", file=sys.stderr)
         return EXIT_IO
 

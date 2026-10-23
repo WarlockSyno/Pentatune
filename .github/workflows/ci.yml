@@ -54,6 +54,9 @@ jobs:
           $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
           Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
+          # Evidence only, never a failure: a startup error box keeps the process alive, and its window has a handle too.
+          $p.Refresh()
+          Write-Host "GUI main window handle: $($p.MainWindowHandle), title: '$($p.MainWindowTitle)'"
           Stop-Process -Id $p.Id -Force
       # ~215 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
       - uses: actions/upload-artifact@v7

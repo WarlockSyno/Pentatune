@@ -61,3 +61,23 @@ def test_help_documents_the_exit_codes(capsys):
     assert "exit status" in out.lower()
     for line in ("0 ", "1 ", "2 "):
         assert line in out.split("xit status", 1)[1]
+
+
+def test_a_device_open_failure_is_exit_1_with_the_message_not_an_io_path_error(monkeypatch, capsys):
+    """serial.SerialException is an OSError with no filename: a failed device step is exit 1 (see the epilog)."""
+    import serial
+
+    from tsmec import cli
+
+    def boom(argv):
+        raise serial.SerialException("could not open port COM9")
+
+    monkeypatch.setattr(cli, "_main", boom)
+    assert cli.main(["log"]) == 1
+    err = capsys.readouterr().err
+    assert "could not open port COM9" in err and "I/O" not in err
+
+
+def test_the_help_epilog_documents_exit_2():
+    from tsmec import cli
+    assert "2  usage error, or a file that cannot be read or written" in cli.EXIT_EPILOG
