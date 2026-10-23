@@ -93,13 +93,18 @@ def test_the_default_executor_is_inline_and_no_thread_exists_until_a_command_is_
 def test_only_main_selects_threaded_machinery_behind_the_flag():
     import tsmec
     root = Path(tsmec.__file__).parent
-    main = (root / "app" / "main.py").read_text(encoding="utf-8")
+    main_py = root / "app" / "main.py"
+    main = main_py.read_text(encoding="utf-8")
     assert "ThreadedExecutor" in main and "TSMEC_HW_THREADED" in main
+    banned = ("ThreadedExecutor", "HardwareWorker", "hw.threaded", "hw.worker", "hw.queue", "TSMEC_HW")
+    only_slice_4a_needs = ("ThreadedExecutor", "hw.threaded", "TSMEC_HW")      # all of it, in main.py only
     for f in root.rglob("*.py"):
-        if "hw" in f.relative_to(root).parts[:1] or f == root / "app" / "main.py":
+        if "hw" in f.relative_to(root).parts[:1]:
             continue
         text = f.read_text(encoding="utf-8")
-        for word in ("HardwareWorker", "hw.threaded", "hw.worker", "hw.queue"):
+        for word in banned:
+            if f == main_py and word in only_slice_4a_needs:
+                continue
             assert word not in text, (f.relative_to(root), word)
 
 

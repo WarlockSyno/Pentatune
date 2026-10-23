@@ -625,7 +625,7 @@ HW_SHUTDOWN_MS = 5000
 _THREADED_OFF = ("Connect a One ROM", "Compare with", "Show where the ECU", "Banks", "PANIC", "Back to the working",
                  "A/B", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
 HW_THREADED_WARNING = "Threaded hardware mode (experimental): PANIC and bank switching are unavailable"
-_REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # `hw.worker.refusal`: the command never ran
+_REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # the command never ran (`refusal` in the hw package)
 _BUSY_KINDS = ("Busy", "Dropped")
 LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
 

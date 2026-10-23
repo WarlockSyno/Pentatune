@@ -129,12 +129,35 @@ def _edit(w, delta):
     w.tune._changed("MPSHFT")
 
 
-def test_flag_off_does_not_construct_threaded_executor(monkeypatch, window):
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+@pytest.mark.parametrize("flag, builds", [("1", 1), (None, 0), ("0", 0), ("", 0), ("true", 0), ("yes", 0)])
+def test_only_flag_1_constructs_the_threaded_executor(flag, builds, monkeypatch, synth_lf):
+    """The executor class is patched BEFORE the window is built: patching afterwards proves nothing."""
     import tsmec.hw.threaded
+    from tsmec.app.main import MainWindow
+    from tsmec.hw.service import InlineExecutor
 
-    monkeypatch.setattr(tsmec.hw.threaded, "ThreadedExecutor", lambda: (_ for _ in ()).throw(AssertionError("constructed")))
-    assert not window[0]._threaded
+    made = []
+    real = tsmec.hw.threaded.ThreadedExecutor
+
+    class Spy(real):
+        def __init__(self, *args, **kwargs):
+            made.append(self)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(tsmec.hw.threaded, "ThreadedExecutor", Spy)
+    if flag is None:
+        monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+    else:
+        monkeypatch.setenv("TSMEC_HW_THREADED", flag)
+    w = MainWindow()
+    try:
+        assert len(made) == builds
+        assert w._threaded is bool(builds)
+        assert isinstance(w.hw.executor, Spy if builds else InlineExecutor)
+    finally:
+        w.tune.dirty = False
+        w.close()
+        assert w.hw.shutdown(JOIN_MS)
 
 
 def test_connect_bind_and_device_calls_are_threaded(tw, ports):
