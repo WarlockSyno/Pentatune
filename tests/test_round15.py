@@ -49,6 +49,7 @@ def test_editstate_image_values_and_take(car_mpt):
     assert "Ostrich: not sent" in w["MPSHFT"].text() and "BIN" not in w["MPSHFT"].text()
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_locks_are_skipped_by_every_writer")
 def test_locks_are_skipped_by_every_writer(car_mpt):
     from tsmec.cal import autotune, curves, fuel, locks, tabletools
     cal = _cal(car_mpt)
@@ -71,6 +72,7 @@ def test_locks_are_skipped_by_every_writer(car_mpt):
     assert at.cal is cal
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_ramp_and_weighted_nudge")
 def test_ramp_and_weighted_nudge(car_mpt):
     from tsmec.cal import cursor, curves, tabletools
     assert tabletools.parse_ramp("0 to 8%") == (0, 8, "pct")
@@ -103,6 +105,7 @@ def test_ramp_and_weighted_nudge(car_mpt):
     assert cursor.interp([(0, 0), (10, 20)], 2.5) == 5 and cursor.interp([(0, 0), (10, 20)], 50) == 20
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_point_hits_respect_throttle_band")
 def test_point_hits_respect_throttle_band(car_mpt):
     from tsmec.cal import cursor, tabletools
     cal = _cal(car_mpt)
@@ -136,6 +139,7 @@ def test_startup_only_flag():
     assert startup.when_read("BAUDLO") is None and "key cycle" in startup.note("MININC")
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_history_partial_restore")
 def test_history_partial_restore(car_mpt):
     from tsmec.cal import history
     cal = _cal(car_mpt)
@@ -174,6 +178,7 @@ def test_help_pane_html(car_mpt):
 
 
 # ---------- editor ----------
+@pytest.mark.synth_twin("test_synth_round15.py::test_curve_editor_rounding_and_decimals")
 def test_curve_editor_rounding_and_decimals(qapp, car_mpt):
     from PySide6.QtWidgets import QTableWidget
     from tsmec.app.widgets import TableEditor
@@ -191,6 +196,7 @@ def test_curve_editor_rounding_and_decimals(qapp, car_mpt):
     assert w._dy == 0 and "." not in w._grid.item(3, 1).text()   # 1 uSec steps: no decimals (was .2f)
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_live_keys_trail_hover_scatter")
 def test_live_keys_trail_hover_scatter(qapp, car_mpt):
     from tsmec.app.livedata import STORE
     from tsmec.app.widgets import TableEditor
@@ -228,6 +234,7 @@ def test_live_keys_trail_hover_scatter(qapp, car_mpt):
     assert not ed._plot.trail
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_correction_view_and_apply_half")
 def test_correction_view_and_apply_half(qapp, car_mpt):
     from tsmec.app.livedata import STORE
     from tsmec.app.widgets import TableEditor
@@ -321,6 +328,7 @@ def test_help_dock_lock_and_key_marks(window, car_mpt):
     assert "🔒" in w.tune.ed._grid.verticalHeaderItem(1).text()
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_log_hits_range_rolling_and_profiles")
 def test_log_hits_range_rolling_and_profiles(window, car_mpt, tmp_path):
     from tsmec.app.livedata import STORE
     from tsmec.cal import tabletools
@@ -352,6 +360,7 @@ def test_log_hits_range_rolling_and_profiles(window, car_mpt, tmp_path):
     assert w.log._chosen() == ["RPM", "MAP"]
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_wot_trigger_saves_a_pull")
 def test_wot_trigger_saves_a_pull(window, car_mpt, tmp_path):
     from tsmec.hwcheck import reports_dir
     w, app = window
@@ -364,6 +373,7 @@ def test_wot_trigger_saves_a_pull(window, car_mpt, tmp_path):
     assert len(pulls[0].read_text().splitlines()) > 20
 
 
+@pytest.mark.synth_twin("test_synth_round15.py::test_history_dialog_partial")
 def test_history_dialog_partial(window, car_mpt):
     from PySide6.QtCore import Qt
     from tsmec.app.panels import HistoryDialog

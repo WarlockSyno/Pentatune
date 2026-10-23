@@ -54,6 +54,8 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 # as6811/aslink are not on PATH, which is the case on the CI runners (measured: 290 on ubuntu-22.04).
 # Windows measured 291 (one more: the POSIX-only directory fsync test in test_review_leftovers), +2 for the two
 # grandchild-holds-the-pipes tests in test_proc_cancel, which skip there (subprocess.run itself waits).
+# A test marked synth_twin is deselected, not skipped, without fixtures (see pytest_collection_modifyitems), so
+# it no longer counts here: porting a test means writing its twin on tests/synth.py and marking the original.
 # Budget history (measured no-fixtures skips on the dev box with ASxxxx; Linux CI = measured + 2, Windows = measured + 5):
 #   274 measured: tests/test_rules.py (14) now deselected, their synth twins run (290 / 293 before).
 #   260 measured: tests/test_cli.py (15 of its 18; faults, channels, bin need the ASM/BIN, the PTTIME/ramp view split into its own fixture-only test) deselected, twins in test_synth_cli.py run.
@@ -61,7 +63,8 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #   222 measured: test_dialogs (11) and 8 of test_cal_review deselected; twins in test_synth_dialogs.py and test_synth_cal_review.py (the Ostrich simulator tests there need the car BIN).
 #   210 measured: + test_features5 watchdog and snapshots (6), test_units pressure/step (2), test_parity lookup/model code/notes/group notes (4); twins in test_synth_features/units/meta.py.
 #   203 measured: + 7 test_app_smoke GUI tests (3 twinned with test_synth_app.py, 4 with new test_synth_app_tools.py).
-CI_SKIP_BUDGET = 208 if sys.platform == "win32" else 205
+#   193 measured: + 10 test_round15 tests (locks, ramp/weighted nudge, hits, partial restore, rounding, live keys, correction view, log hits, WOT trigger); twins in test_synth_round15.py.
+CI_SKIP_BUDGET = 198 if sys.platform == "win32" else 195
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
