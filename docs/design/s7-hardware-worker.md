@@ -1164,15 +1164,31 @@ one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable 
   nests no event loop on the GUI thread. The refusal wording (event log, status bar, the box unless the watchdog asked)
   is the inline wording from one shared helper.
 - **Answers.** Handlers run on the GUI thread (bound methods of the window). The guard is the connection, `_hw_session`,
-  not the bind generation: the bank the car runs belongs to the link, not to the tune. An answer for another session is
-  dropped without a word: after a disconnect the window shows nothing about the switch even if the device did switch
-  (OBSERVED: the simulator was on the safe bank, the label, the status bar and the event log said nothing).
+  not the bind generation: the bank the car runs belongs to the link, not to the tune. An answer for another session
+  changes nothing the window shows or remembers: after a disconnect the label, the bank flags and `panicked` do not
+  say the car is on the safe bank of a link that is gone. Since review finding F2 it is not silent for a PANIC:
+  an answer of success for a gone link adds an alarm line and a 15 s status line, "PANIC: the car WAS switched to safe
+  bank 1 (reason), but the connection to the Ostrich was closed before the answer arrived" (OBSERVED: the simulator was
+  on the safe bank and the log and the status bar said so; before the fix they said nothing).
+  The window keeps one `_SwitchAsk` per switch it asked for and has not heard back about (`_hw_asks`; its length is
+  `_hw_switching`), so it knows what each answer is for.
 - **Failures.** A refusal updates the cached verdict and shows the refusal texts. Any other failure is the existing
   "Ostrich error: ..." box and a disconnect. A switch that never ran because the link was lost first (its ticket
   `Cancelled` by the session clearing) adds an alarm line and a 15 s status line, "PANIC NOT done: the link to the
   Ostrich was lost before it could be sent", beside the one box for the loss.
-- **Watchdog.** `panic` still goes to `ostrich_panic(reason)`; a non-empty reason means no modal box, only the event log
-  and the status line. A watchdog PANIC with nothing connected stays silent, as inline.
+  A PANIC that never ran for any other reason is loud too (review finding F2; it used to be reported nowhere).
+  A disconnect or a reconnect drops a queued PANIC as `Superseded`, and a PANIC that was refused or failed for a link
+  the window had dropped meanwhile arrives for another session: each adds the alarm line and the status line, "PANIC
+  NOT done: ... ", saying why, and when the watchdog asked a critical box "PANIC was NOT done." with the reason,
+  once per connection (the box is modal; the set of connections that had one is recorded before it opens, so the
+  ones that arrive while it is open add nothing). The user's own PANIC gets the two lines and no box. The one case that
+  stays quiet is a PANIC that the queue replaced with a newer PANIC while that one is still waiting: the newer
+  speaks for it. A switch that is not a PANIC dropped by a disconnect stays silent, as before (it says nothing: the
+  user who disconnected knows). OBSERVED for each case with a held fake port, the box with a stub that spins the
+  event loop while it is open.
+- **Watchdog.** `panic` still goes to `ostrich_panic(reason)`; a non-empty reason means no modal box for a refusal
+  (the box is for a PANIC that was dropped, above), only the event log and the status line. A watchdog PANIC with
+  nothing connected stays silent, as inline.
 
 #### 8.11.3 The bank check after a bind
 
@@ -1248,3 +1264,6 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   bank runs both, in that order (it is not refused, and not merged); a later PANIC drops every queued switch that is
   not one. Tests: `tests/test_hw_queue.py` (the pairs, and a random-sequence property) and
   `tests/test_hw_threaded_banks.py` (the window with its guard bypassed, and a raw submit).
+- **F2, a PANIC that did not happen was reported nowhere.** Dropped by a disconnect or a reconnect, refused or failed
+  for a link the window had dropped, or answered after the connection changed: the window now says so (8.11.2,
+  Answers and Failures). The tests that pinned the silence were changed on purpose.

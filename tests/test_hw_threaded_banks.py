@@ -383,19 +383,63 @@ def test_switching_without_a_connection_asks_for_one_or_says_nothing(tw, sent, _
     assert sent == [] and tw._hw_switching == 0
 
 
-def test_the_answers_of_a_switch_that_belong_to_another_link_change_nothing(tw, ports, _no_modal_boxes, events):
+def _ask(tw, session=None, what="PANIC", quiet=False, panic=True, bank=SAFE, reason=""):
+    """A bank switch the window is waiting for, registered the way `_switch_async` does (for calling the handlers)."""
+    from tsmec.app.main import _SwitchAsk
+
+    ask = _SwitchAsk(bank, what, quiet, panic, tw._hw_session + 1 if session is None else session, reason)
+    tw._hw_asks.append(ask)
+    return ask
+
+
+def test_the_answers_of_a_switch_that_is_not_a_panic_for_another_link_change_nothing(tw, ports, _no_modal_boxes, events):
     """`_switched` and `_switch_failed` called directly, each with the session of a link that is gone (the end to end
-    tests reach these guards together with others)."""
+    tests reach these guards together with others). A switch that is not a PANIC says nothing about a gone link."""
     _connect(tw, ports)
-    old = tw._hw_session + 1
     tw._bank_bad[SAFE] = "it's blank"
-    tw._hw_switching = 3
-    tw._switch_failed(old, SAFE, "PANIC", False, HW.HwFailure("cable out", "SerialException"))
-    tw._switch_failed(old, SAFE, "PANIC", False, HW.HwFailure("its checksum is bad", "BankRefused", fatal=False))
-    tw._switched(old, SAFE, True, lambda _r: pytest.fail("applied the answer of another link"), HW.Done())
+    tw._switch_failed(_ask(tw, what="A/B swap", panic=False), HW.HwFailure("cable out", "SerialException"))
+    tw._switch_failed(_ask(tw, what="A/B swap", panic=False), HW.HwFailure("its checksum is bad", "BankRefused", fatal=False))
+    tw._switch_failed(_ask(tw, what="A/B swap", panic=False), HW.HwFailure("replaced", "Superseded", fatal=False))
+    tw._switched(_ask(tw, what="A/B swap", panic=False), True, lambda _r: pytest.fail("applied the answer of another link"), HW.Done())
     assert _no_modal_boxes == [] and tw._hw_connected() and tw._bank_bad[SAFE] == "it's blank"
     assert tw._hw_switching == 0                        # but each one was an answer, so each one was counted
     assert _alarms(events) == []
+
+
+def test_every_answer_to_a_panic_for_another_link_is_reported_and_none_is_applied(tw, ports, _no_modal_boxes, events):
+    """Review finding F2. A PANIC that did not happen (or happened on a link the window has dropped) is never silent:
+    an alarm line and a status line saying so, and for the watchdog's one critical box per connection."""
+    _connect(tw, ports)
+    tw._bank_bad[SAFE] = "it's blank"
+    old = tw._hw_session + 1
+    cases = [("SerialException", "cable out"), ("BankRefused", "its checksum is bad"), ("Superseded", "replaced")]
+    for kind, text in cases:
+        tw.statusBar().clearMessage()
+        before = len(_alarms(events))
+        tw._switch_failed(_ask(tw, old, quiet=False), HW.HwFailure(text, kind, fatal=kind == "SerialException"))
+        new = _alarms(events)[before:]
+        assert len(new) == 1 and new[0].startswith("PANIC NOT done: "), (kind, new)
+        assert tw.statusBar().currentMessage() == new[0]
+    tw.statusBar().clearMessage()
+    tw._switched(_ask(tw, old, quiet=False, reason="overboost"), True, lambda _r: pytest.fail("applied the answer of another link"), HW.Done())
+    assert _alarms(events)[-1].startswith("PANIC: the car WAS switched to safe bank 1 (overboost)")
+    assert tw.statusBar().currentMessage() == _alarms(events)[-1]
+    assert _no_modal_boxes == [] and tw._hw_connected() and tw._bank_bad[SAFE] == "it's blank" and not tw.panicked
+    assert tw._hw_switching == 0                        # each one was an answer, so each one was counted
+
+
+def test_the_watchdogs_panic_that_did_not_happen_gets_one_critical_box_per_connection(tw, ports, _no_modal_boxes, monkeypatch):
+    _connect(tw, ports)
+    old = tw._hw_session + 1
+    boxes = G._record_boxes(monkeypatch, lambda: [tw._switch_failed(_ask(tw, old, quiet=True, reason="Knock 6"),
+                                                                    HW.HwFailure("replaced", "Superseded", fatal=False))
+                                                 for _ in range(3)])     # more of them arrive while the box is open
+    tw._switch_failed(_ask(tw, old, quiet=True, reason="Overboost"), HW.HwFailure("replaced", "Superseded", fatal=False))
+    assert len(boxes) == 1 and boxes[0].startswith("PANIC was NOT done.") and "Overboost" in boxes[0]
+    tw._switch_failed(_ask(tw, old + 1, quiet=True), HW.HwFailure("replaced", "Superseded", fatal=False))
+    assert len(boxes) == 2                              # another connection: another box
+    tw._switch_failed(_ask(tw, old + 2, quiet=False), HW.HwFailure("replaced", "Superseded", fatal=False))
+    assert len(boxes) == 2                              # a PANIC the user asked for is not boxed (they are looking)
 
 
 def test_the_switch_actions_are_enabled_again_after_a_failed_switch(tw, ports, _no_modal_boxes):
@@ -426,21 +470,68 @@ def test_panic_survives_a_tune_load_that_drops_the_pushes_around_it(tw, ports, s
     assert "PANIC: car switched to safe bank 1 (overboost)" in _alarms(events)
 
 
-def test_a_disconnect_drops_a_queued_panic_and_nothing_is_reported_for_it(tw, ports, events, _no_modal_boxes):
+@pytest.mark.parametrize("reason", ["overboost", ""])
+def test_a_disconnect_that_drops_a_queued_panic_says_so_loudly(tw, ports, events, _no_modal_boxes, reason):
+    """Review finding F2: the PANIC was asked for and never ran. The watchdog's gets a critical box, the user's an alarm
+    line and a status line; both say it did not run and why."""
     port = _connect(tw, ports)
     _hold_a_push(tw, port)
-    tw.ostrich_panic("overboost")
+    tw.ostrich_panic(reason)
     tw.ostrich_disconnect()
     assert tw._hw_session == 0
     port.release()
     _drain(tw)
     assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)
-    assert _alarms(events) == [] and _no_modal_boxes == [] and tw._hw_switching == 0
+    (line,) = [t for t in _alarms(events) if "NOT done" in t]
+    assert line.startswith("PANIC NOT done: ") and "closed" in line
+    assert tw.statusBar().currentMessage() == line
+    boxes = _critical(_no_modal_boxes)
+    assert len(boxes) == (1 if reason else 0)
+    assert all(b.startswith("PANIC was NOT done.") and reason in b for b in boxes)
+    assert tw._hw_switching == 0
 
 
-def test_the_answer_to_a_panic_that_a_disconnect_overtook_is_not_applied(tw, ports, events, _no_modal_boxes):
+def test_an_a_b_dropped_by_a_disconnect_stays_silent(tw, ports, events, _no_modal_boxes):
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_ab()
+    tw.ostrich_disconnect()
+    port.release()
+    _drain(tw)
+    assert [t for t in _alarms(events) if "NOT done" in t] == [] and _no_modal_boxes == [] and tw._hw_switching == 0
+
+
+def test_a_panic_replaced_by_a_later_panic_is_not_a_panic_that_did_not_happen(tw, ports, events, _no_modal_boxes):
+    """Two PANICs that differ (the second carries a re-check) are two queue entries: the later replaces the earlier. The
+    car goes to the safe bank, so the earlier one is covered and says nothing."""
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.log.watchdog.panic.emit("Knock 6 degrees")
+    tw._bank_bad[SAFE] = "its checksum is bad"                  # the next PANIC carries a re-check: another command
+    tw.log.watchdog.panic.emit("Overboost")
+    _let_go(tw, port, lambda: tw.panicked and tw._hw_switching == 0)
+    assert port.emu == SAFE and len(_switch_frames(port, SAFE)) == 1
+    assert [t for t in _alarms(events) if "NOT done" in t] == [] and _critical(_no_modal_boxes) == []
+    assert "PANIC: car switched to safe bank 1 (Overboost)" in _alarms(events)
+
+
+def test_a_panic_that_failed_after_the_window_dropped_the_link_is_reported(tw, ports, events, _no_modal_boxes):
+    port = _connect(tw, ports)
+    port.hold()
+    tw.ostrich_panic("overboost")
+    assert port.reached.wait(BACKSTOP)                          # the switch frame is out, the ack is awaited
+    tw.ostrich_disconnect()
+    port.pull()                                                 # the cable goes: the switch fails on a link nobody watches
+    _drain(tw)
+    (line,) = [t for t in _alarms(events) if "NOT done" in t]
+    assert line.startswith("PANIC NOT done: ") and "emulate bank 1" in line
+    assert len(_critical(_no_modal_boxes)) == 1 and _critical(_no_modal_boxes)[0].startswith("PANIC was NOT done.")
+
+
+def test_the_answer_to_a_panic_that_a_disconnect_overtook_is_reported_but_not_applied(tw, ports, events, _no_modal_boxes):
     """The switch itself was sent (the device is on the safe bank); the window has dropped that link. Nothing it shows
-    or remembers may say the car is on the safe bank of a connection that is gone."""
+    or remembers may say the car is on the safe bank of a connection that is gone, but the user is told the PANIC ran
+    (review finding F2: it used to be reported nowhere)."""
     port = _connect(tw, ports)
     port.hold()
     tw.ostrich_panic("overboost")
@@ -450,8 +541,10 @@ def test_the_answer_to_a_panic_that_a_disconnect_overtook_is_not_applied(tw, por
     port.release()
     _drain(tw)
     assert port.emu == SAFE                                     # the device did switch ...
-    assert not tw.panicked and tw.statusBar().currentMessage() == "" and _alarms(events) == []     # ... the window ignores it
-    assert "PANIC" not in tw.ost_label.text() and _no_modal_boxes == []
+    assert not tw.panicked and "PANIC" not in tw.ost_label.text()       # ... the window does not show that link as panicked ...
+    (line,) = [t for t in _alarms(events) if t.startswith("PANIC")]
+    assert line.startswith("PANIC: the car WAS switched to safe bank 1 (overboost)") and "closed" in line    # ... but says so
+    assert tw.statusBar().currentMessage() == line and _no_modal_boxes == []
 
 
 def test_a_panic_that_never_ran_because_the_link_was_lost_is_logged_as_not_done(tw, ports, events, _no_modal_boxes):

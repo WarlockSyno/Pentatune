@@ -4,6 +4,7 @@ from __future__ import annotations
 import atexit
 import os
 import sys
+from dataclasses import dataclass
 from html import escape
 import threading
 from functools import partial
@@ -627,6 +628,18 @@ _THREADED_OFF = ("Connect a One ROM", "Compare with", "Banks", "Copy the working
 HW_THREADED_WARNING = ("Threaded hardware mode (experimental): Banks, Copy to bank B, Compare, BIN read/write and One ROM "
                        "are unavailable")
 _REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # the command never ran (`refusal` in the hw package)
+
+
+@dataclass(eq=False)
+class _SwitchAsk:
+    """One bank switch the threaded window asked the worker for and has not heard back about yet. Compared by
+    identity; the order of `MainWindow._hw_asks` is the order of the requests."""
+    bank: int
+    what: str               # "PANIC", "A/B swap", "Back to the working bank": the words of every message about it
+    quiet: bool             # the watchdog asked: no modal box for a refusal
+    panic: bool
+    session: int            # the connection it was meant for
+    reason: str = ""        # the watchdog's reason
 _BUSY_KINDS = ("Busy", "Dropped")
 LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
 
@@ -1841,7 +1854,8 @@ class MainWindow(QMainWindow):
         self._hw_info_now = None             # threaded: the DeviceInfo of the Connected result, None when not connected
         self._hw_gen = 0                     # bumped by connect, bind and disconnect: older results are stale
         self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
-        self._hw_switching = 0               # threaded: bank switches submitted and not answered yet (Resume and A/B wait for them)
+        self._hw_asks: list[_SwitchAsk] = []  # threaded: bank switches submitted and not answered yet (Resume and A/B wait for them)
+        self._panic_boxed: set[int] = set()  # threaded: the connections (worker sessions) whose lost PANIC has been put in a box
         self._last_polled = None             # threaded: coalesced trace polls all get one TraceHits; it is applied once
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
         self._hw_off_actions: list = []      # threaded: the menu actions switched off until slice 5
@@ -2687,6 +2701,11 @@ class MainWindow(QMainWindow):
     def _hw_connected(self) -> bool:
         return self._hw_info_now is not None if self._threaded else self.hw.connected
 
+    @property
+    def _hw_switching(self) -> int:
+        """Threaded: how many bank switches were asked for and not answered yet."""
+        return len(self._hw_asks)
+
     def _hw_info(self):
         """The connected device's `DeviceInfo`, None when not connected. Threaded: the copy from the Connected
         result, never a read of the worker's device."""
@@ -3211,7 +3230,7 @@ class MainWindow(QMainWindow):
             return
         safe = self._banks()[1]
         if self._threaded:      # first in the queue, and the safe bank is re-checked on the worker in the same command
-            self._switch_async(safe, "PANIC", bool(reason), partial(self._panicked, safe, reason), panic=True)
+            self._switch_async(safe, "PANIC", bool(reason), partial(self._panicked, safe, reason), panic=True, reason=reason)
             return
         if self._bank_refused(safe, "PANIC", quiet=bool(reason)):
             return
@@ -3229,20 +3248,30 @@ class MainWindow(QMainWindow):
         cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
         return HW.BankCheck(bytes(self.live.image) if self.live else None, cal_len, why)
 
-    def _switch_async(self, bank: int, what: str, quiet: bool, done, check: bool = True, panic: bool = False):
+    def _switch_async(self, bank: int, what: str, quiet: bool, done, check: bool = True, panic: bool = False,
+                      reason: str = ""):
         """Threaded: ask the worker to switch the car to `bank` (URGENT: ahead of every queued command, behind only
         the one in flight). `done(result)` runs on the GUI thread when it was done, unless the link changed first.
         `panic` marks the safety switch: the queue never lets another switch replace or overtake it."""
-        session = self._hw_session
         cmd = HW.SetEmulationBank(bank, self._bank_check(bank) if check else None, panic)
-        self._hw_switching += 1
+        ask = _SwitchAsk(bank, what, quiet, panic, self._hw_session, reason)
+        self._hw_asks.append(ask)
         self._hw_sync_switch_actions()
-        self.hw.submit(cmd, on_result=partial(self._switched, session, bank, cmd.check is not None, done),
-                       on_failure=partial(self._switch_failed, session, bank, what, quiet))
+        self.hw.submit(cmd, on_result=partial(self._switched, ask, cmd.check is not None, done),
+                       on_failure=partial(self._switch_failed, ask))
 
-    def _switch_settled(self):
-        self._hw_switching -= 1
+    def _switch_settled(self, ask: _SwitchAsk):
+        if ask in self._hw_asks:
+            self._hw_asks.remove(ask)
         self._hw_sync_switch_actions()
+
+    def _switch_covered(self, ask: _SwitchAsk) -> bool:
+        """A switch that the queue replaced with a newer one is covered while a newer request of the same connection is
+        still waiting: that one reports for it. A PANIC is covered only by a later PANIC."""
+        if ask not in self._hw_asks:
+            return False
+        later = self._hw_asks[self._hw_asks.index(ask) + 1:]
+        return any(a.session == ask.session and (a.panic or not ask.panic) for a in later)
 
     def _hw_sync_switch_actions(self):
         """A second switch would replace one still waiting in the queue ("last intent wins"), so Back to the working
@@ -3261,29 +3290,59 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(msg, 15000)
         return True
 
-    def _switched(self, session: int, bank: int, checked: bool, done, result):
-        self._switch_settled()
-        if session != self._hw_session:     # disconnected (or reconnected) since: this is not the link it was meant for
+    def _switched(self, ask: _SwitchAsk, checked: bool, done, result):
+        self._switch_settled(ask)
+        if ask.session != self._hw_session:     # disconnected (or reconnected) since: this is not the link it was meant for
+            if ask.panic:                       # but the car WAS switched: a PANIC that ran is never unreported
+                self._switch_report(f"{ask.what}: the car WAS switched to safe bank {ask.bank}"
+                                    + (f" ({ask.reason})" if ask.reason else "")
+                                    + ", but the connection to the Ostrich was closed before the answer arrived "
+                                    "(the window no longer shows that link)")
             return
         if checked:
-            self._bank_bad[bank] = None     # read again on the worker and found able to run
+            self._bank_bad[ask.bank] = None     # read again on the worker and found able to run
         done(result)
 
-    def _switch_failed(self, session: int, bank: int, what: str, quiet: bool, failure):
-        self._switch_settled()
+    def _switch_failed(self, ask: _SwitchAsk, failure):
+        covered = self._switch_covered(ask)
+        self._switch_settled(ask)
         if failure.kind == "Cancelled":     # the link was lost before it ran; the box for the loss does not say so
-            from . import eventlog
-            msg = f"{what} NOT done: the link to the Ostrich was lost before it could be sent"
-            eventlog.add("alarm", msg)
-            self.statusBar().showMessage(msg, 15000)
+            self._switch_not_done(ask, "the link to the Ostrich was lost before it could be sent", box=False)
             return
-        if session != self._hw_session or failure.kind in _REFUSAL_KINDS:
+        if failure.kind in _REFUSAL_KINDS:  # Superseded, Closed: it never ran
+            if ask.panic and not covered:   # not replaced by a newer PANIC that will speak for it: a disconnect took it
+                self._switch_not_done(ask, "the connection to the Ostrich was closed (a disconnect or a reconnect) before it "
+                                      "could be sent", box=failure.kind != "Closed")
+            return
+        if ask.session != self._hw_session:     # it ran, and failed, on a link the window has dropped
+            if ask.panic:
+                why = (f"bank {ask.bank} can't run ({failure.message})" if failure.kind == "BankRefused"
+                       else f"it failed ({failure.message})")
+                self._switch_not_done(ask, f"{why}; the connection to the Ostrich had been closed since it was asked for")
             return
         if failure.kind == "BankRefused":   # the worker read the bank again and the car could not run it
-            self._bank_bad[bank] = failure.message
-            self._bank_refusal(bank, what, failure.message, quiet)
+            self._bank_bad[ask.bank] = failure.message
+            self._bank_refusal(ask.bank, ask.what, failure.message, ask.quiet)
             return
         self._ostrich_failed(failure, disconnect_first=True)
+
+    def _switch_report(self, msg: str):
+        """An alarm line and a status line: for a PANIC that did not happen (or did, unseen), silence is the one wrong answer."""
+        from . import eventlog
+        eventlog.add("alarm", msg)
+        self.statusBar().showMessage(msg, 15000)
+
+    def _switch_not_done(self, ask: _SwitchAsk, why: str, box: bool = True):
+        """A bank switch that was asked for did not happen: say so. The watchdog's PANIC (nobody asked for it at the
+        keyboard) also gets one critical box per connection: a drive can raise the same alarm many times and a modal box
+        for each would be worse than the problem. `box=False` where the loss of the link already has its box."""
+        self._switch_report(f"{ask.what} NOT done: {why}")
+        if box and ask.panic and ask.quiet and ask.session not in self._panic_boxed:
+            self._panic_boxed.add(ask.session)      # before the box: it is modal, and more of these arrive while it is open
+            QMessageBox.critical(self, "Ostrich", "PANIC was NOT done.\n\nThe watchdog asked to switch the car to the safe bank "
+                                 f"({ask.reason}), but {why}.\n\nThe car may still be on the bank it was on. Check it, and "
+                                 "switch it yourself if it must go to the safe bank.\n\nThis message appears once per "
+                                 "connection; the event log notes every request.")
 
     def _panicked(self, safe: int, reason: str, _result):
         self.panicked = True

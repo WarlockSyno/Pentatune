@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4b review F2): with `TSMEC_HW_THREADED=1` a PANIC that did not happen is never silent: dropped by a disconnect or a reconnect, refused or failed for a connection the window had already dropped, or switched on a connection that was closed before the answer arrived, it adds an event-log alarm and a status line saying so and why, and the watchdog's also gets one critical box per connection.
 - Internal (#19, S7 slice 4b review F1): a PANIC can no longer be dropped from the hardware queue by a later switch: `SetEmulationBank` carries `panic`, a switch that is not a PANIC queues behind a queued PANIC (a Back to the working bank asked for after a PANIC runs after it, in order) instead of replacing it, and a PANIC still drops the A/B or Back to the working bank queued before it. Only with `TSMEC_HW_THREADED=1`.
 - Internal (#19, S7 slice 4b): docs only: design section 8.11 lists what slice 4b wires with the flag on (which actions run on the worker and which stay refused), how the bank switches and the trace are guarded, and the limitations that remain; 8.6 and 8.10 point to it.
 - Internal (#19, S7 slice 4b): tests for each guard of the threaded trace and bank switches, found by mutation: the A/B precondition on the worker, the answers and failures of a switch for another link, the reason the worker found, and a spy test that the flag-off window never enters a threaded path.
