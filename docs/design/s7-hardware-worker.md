@@ -904,10 +904,10 @@ terminate hook), or switch the carrier to a daemon thread using the same `run_lo
 ### 8.6 Left for later slices
 
 Driver cancel seams (slice 3) are built, and slice 4a (8.10) wired Connect, Disconnect, Bind and the live push from the
-window with `DeviceInfo`-only reads of the device and the flag that selects the executor. Still to file: trace and
-bank switches from the window (4b), the bulk operations and One ROM (5), `Progress` signals from the block loops, the
-busy UI, the complete `closeEvent` policy, the "not answering" light (6). `ScanPorts` runs as a worker command through
-`run_blocking` (4a).
+window with `DeviceInfo`-only reads of the device and the flag that selects the executor, and slice 4b (8.11) wired the
+trace and the bank switches. Still to file: the bulk operations and One ROM (5), `Progress` signals from the block
+loops, the busy UI, the complete `closeEvent` policy, the "not answering" light (6). `ScanPorts` runs as a worker
+command through `run_blocking` (4a).
 
 ### 8.7 Review of slice 2 and the recommendation for Q9
 
@@ -989,6 +989,9 @@ this slice) the window runs connect, disconnect, bind and live pushes on the har
 when the main window is built (`MainWindow._threaded`). Nothing was run on hardware or on Windows. Labels as above:
 OBSERVED is a test or a run on Linux (Python 3.13, PySide6 6.12, offscreen), INFERRED is reasoning, UNKNOWN is not
 settled here.
+
+Slice 4b (8.11) later wired the trace, PANIC, Back to the working bank, A/B and the bank check after a bind. Where 8.10.2
+to 8.10.4 name those as refused or unavailable, they describe the end of slice 4a; 8.11.1 is the table that holds now.
 
 #### 8.10.1 What is wired
 
@@ -1085,3 +1088,135 @@ Until then use the default (inline) mode for any session where the watchdog's au
 - No busy indicator, no Abandon, no "not answering" light: slice 6.
 - A live edit made while a bind is in flight is not sent (the old image is dropped at once so the push cannot diff the
   wrong tune); `Bind` sets the new baseline and `compare_on_connect` resolves the difference.
+
+
+### 8.11 Slice 4b as built (the trace and the bank switches, `TSMEC_HW_THREADED=1`, experimental)
+
+Status: built and tested with fakes only; the flag is still off by default and every flag-off path is the slice 1 code
+(the characterisation tests of `tests/test_hw_characterisation.py` are unchanged). Nothing was run on hardware or on
+Windows. Labels as in 8.10: OBSERVED is a test or a run on Linux (Python 3.13, PySide6 6.12, offscreen), INFERRED is
+reasoning, UNKNOWN is not settled here. The owner's defaults of section 6 hold: PANIC and the other bank switches are
+URGENT (first in the queue, no preemption of the op in flight), conflicting actions are disabled in the UI, and nothing
+reconnects by itself.
+
+#### 8.11.1 Flag-on actions
+
+| Action | Flag on | How |
+|---|---|---|
+| Connect, Connect on another port, Live update on every edit, Send changes now, Disconnect, Find devices now | worker | slice 4a |
+| Show where the ECU is reading (trace) | worker | `TraceStart` / `TraceStop` (NORMAL), a 200 ms `TracePoll` (LOW), 8.11.4 |
+| PANIC: F12, the toolbar button, the watchdog's automatic panic | worker | `SetEmulationBank` (URGENT) with the safe bank checked on the worker, 8.11.2 |
+| Back to the working bank | worker | `SetEmulationBank` (URGENT), no check |
+| A/B swap (F9) | worker | `SetEmulationBank` (URGENT), bank B checked on the worker when the car goes to it |
+| The bank check after a bind | worker | `CheckBanks` (NORMAL), 8.11.3 |
+| Banks..., Copy the working bank to bank B, Compare with the open tune, Write BIN, Read BIN, Connect a One ROM, One ROM save | refused | slice 5; disabled in the menu, and the handler says why when it is run another way (8.10.2) |
+
+Copy to bank B is a `CopyBank` (a bank read, a bank write and a verify), not a bank switch, so it stays with the bulk
+commands of slice 5. The permanent status-bar warning and its tooltip now name only the seven refused entries; the
+one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable any more).
+
+#### 8.11.2 Bank switches
+
+- **Queue:** `SetEmulationBank` is URGENT. It is taken before every queued NORMAL or LOW entry, it waits for the op in
+  flight (one op, at most), it is exempt from the cap of 16, and `HardwareWorker.abort()` does not touch it. It is
+  dropped as stale only when its session is not the current one (a disconnect or a newer connect), never because a
+  tune was loaded (a bind makes older `Push` and `Bind` commands stale, not a bank switch). OBSERVED: a PANIC queued
+  behind a push in flight, with a `ReadRom`, a `CheckBanks` and a second push queued after it, runs second, and the
+  switch frame precedes every frame of the queued work; a tune load after the PANIC was queued leaves it queued and its
+  answer is applied.
+- **Same bank twice** (two watchdog alarms before the first switch ran) is one queued switch with two waiters: one
+  switch frame, both reasons logged. **Another bank** replaces the queued one ("last intent wins", 8.2 point 3): a
+  watchdog PANIC after a queued A/B replaces the A/B (OBSERVED: the car never visits bank B, and the dropped A/B says nothing).
+- **Conflicting actions.** A menu Back to the working bank or A/B arriving while a PANIC waits would replace the PANIC
+  in the queue. So while any bank switch is waiting for its answer, those two actions are disabled (and with them F9,
+  INFERRED from Qt as in 8.10.2) and their handlers, run from the palette or a script, refuse with "... not done: a
+  bank switch is still waiting for the Ostrich". PANIC is never disabled. This departs from 2.9, which lists A/B and Back to the working bank as
+  never disabled: the departure is for the span from the request to the answer, which is the op in flight plus the
+  switch.
+- **Precondition on the worker.** `SetEmulationBank` carries an optional `BankCheck(ref, cal_len, why)`. With it the
+  worker reads the target bank (`read_bank`) and runs `ostrich.bank_problem` immediately before the switch, in the same
+  command, on the thread that owns the device; a bank the car could not run raises `BankRefused`, a `ValueError`, so it
+  is a non-fatal failure: nothing was sent to switch, the link stays up. The window decides only WHETHER to ask for the
+  re-read, from its cached verdict (8.11.3): a bank whose last check found a problem is re-read, any other bank is
+  switched to without a read, as `_bank_refused` always did (design 2.6: the happy PANIC path does no read). A bank that
+  cannot be read keeps the earlier verdict, again as before. This is the TOCTOU rule of 2.6 applied to PANIC: the
+  window's `run_blocking(CheckBanks)` followed by a separate switch would judge the bank, wait for the worker in a
+  nested event loop behind every queued NORMAL command, and leave a gap in which other commands run. OBSERVED: with the
+  window's verdict 'blank' and the bank fixed on the device while the worker is busy, the switch goes through (the read
+  happens when the worker gets to the command); with the bank still bad it is refused and the device is not touched;
+  the bank read and the switch are adjacent in the frames the port saw, with a queued bulk write after them; PANIC
+  nests no event loop on the GUI thread. The refusal wording (event log, status bar, the box unless the watchdog asked)
+  is the inline wording from one shared helper.
+- **Answers.** Handlers run on the GUI thread (bound methods of the window). The guard is the connection, `_hw_session`,
+  not the bind generation: the bank the car runs belongs to the link, not to the tune. An answer for another session is
+  dropped without a word: after a disconnect the window shows nothing about the switch even if the device did switch
+  (OBSERVED: the simulator was on the safe bank, the label, the status bar and the event log said nothing).
+- **Failures.** A refusal updates the cached verdict and shows the refusal texts. Any other failure is the existing
+  "Ostrich error: ..." box and a disconnect. A switch that never ran because the link was lost first (its ticket
+  `Cancelled` by the session clearing) adds an alarm line and a 15 s status line, "PANIC NOT done: the link to the
+  Ostrich was lost before it could be sent", beside the one box for the loss.
+- **Watchdog.** `panic` still goes to `ostrich_panic(reason)`; a non-empty reason means no modal box, only the event log
+  and the status line. A watchdog PANIC with nothing connected stays silent, as inline.
+
+#### 8.11.3 The bank check after a bind
+
+`_after_bind` starts a `CheckBanks` (the safe bank and bank B, against the working bank) on the worker instead of the
+blocking `check_banks`. This was listed under slice 5 in 8.10.4; it moved into 4b because PANIC without a verdict would
+switch onto a bank nobody looked at (8.10.3). The answer replaces `_bank_bad` and warns with the inline text; until it
+arrives the previous verdicts stand, a disconnect clears them, and a bank nobody has checked is allowed, as an unread
+bank is inline. The shared half of `check_banks` is one helper. An answer from an older bind generation, or from before
+a disconnect, is dropped.
+
+#### 8.11.4 The trace
+
+- `ostrich_trace(True)` runs `TraceStart` on the worker and the 200 ms timer starts when the Ostrich has answered, only
+  if the link is still the one asked and the menu item is still checked. `ostrich_trace(False)` stops the timer at once
+  and runs `TraceStop`; its answer clears the marks.
+- The trace menu item is disabled from the click to the answer. The queue lets a `TraceStop` cancel a queued
+  `TraceStart` and vice versa; a quick on, off, on would otherwise start the Ostrich twice (the second `T` while it
+  streams is UNKNOWN on hardware).
+- **Polls** are LOW and are never queued behind other work: the queue refuses one while anything else waits (`Dropped`,
+  silent in the window), merges the rest into one queued poll (many waiters, one device read), and drops a queued poll
+  when other work arrives. So one poll in flight plus one queued is the most there is, and the window paints the answer
+  once (the merged waiters all hear the same `TraceHits`). OBSERVED with a held worker and ten ticks.
+- **Guards.** Start, stop and their failures: the session. A poll's answer and failure: the bind generation (the hits
+  are read against the tune's `TraceMap`), the timer being active (a poll in flight when the trace is switched off paints
+  nothing; only the clearing arrives), and the identity of the answer. A poll that never ran (`Dropped`, `Superseded`,
+  `Cancelled`, `Closed`, `Busy`) is not a fault; any other failure stops the timer, unchecks the item and takes the
+  existing error box and disconnect, disconnecting first.
+- **Disconnect with a trace running:** the window stops the timer and clears the marks at once; the worker's `Disconnect`
+  sends the soft stop (`t`) before it closes the port (OBSERVED).
+- **A bank switch while tracing:** the driver pauses a streaming trace around any other command (`_untraced`), so PANIC
+  stops the trace, switches and starts it again. OBSERVED in the simulator; the time this adds on a real Ostrich is
+  UNKNOWN.
+
+#### 8.11.5 Limitations that remain with the flag on
+
+- PANIC waits for the op in flight: a push, the ROM read of a bind, or the two bank reads of a `CheckBanks`. Healthy that
+  is about a second (INFERRED from 7); with a stuck port it is the driver timeouts (section 1), and then the port cannot
+  take the switch anyway. Preempting it is open question 5 and is not done.
+- Between a bind and the answer of its bank check, and for a bank the check could not read, the window has no verdict and
+  allows the switch (as inline does for an unread bank). A verdict that is out of date because the bank was changed
+  after the check is not noticed until the next check: a good verdict means no re-read.
+- A tune load while the trace runs does not restart it: the Ostrich keeps tracing the range of the old tune while the
+  window resolves the hits against the new map (inline does the same).
+- A watchdog PANIC that arrives while the window has no connection (between a disconnect and the answer of the next
+  connect) finds nothing connected and does nothing. Inline mode blocks the window for the whole connect, so a request
+  raised meanwhile waits and (INFERRED, not run) is handled once the connect is done; threaded, the window stays live and the request is
+  dropped. The link was closed on purpose or lost, and a closed Ostrich cannot be switched, so nothing is lost that
+  could have been done, but it is a difference.
+- The Banks dialog (`_running_check` followed by `write_bank`), Copy to bank B, Compare, the BIN operations and the One
+  ROM: slice 5. The busy indicator, Abandon and the "not answering" light: slice 6. The hardware check dialog still does
+  its Ostrich I/O inline (8.10.4).
+
+#### 8.11.6 Tests
+
+`tests/test_hw_bank_check.py` pins `BankCheck` on the inline service and on the real worker. `tests/test_hw_threaded_banks.py`
+drives the threaded window with `FakePort` (held reads) and waits on signals and Events only: PANIC, Back to the working
+bank and A/B through the window; the worker-side re-read (fixed since, still bad, nothing read on the happy path, no
+nested event loop); PANIC first in the queue, merged, replacing an A/B, surviving a tune load, dropped by a disconnect;
+the answers that a disconnect overtook; the watchdog signal, F12, F9 and the toolbar button end to end; the bank check
+after a bind and its stale answer; the trace (start, timer polls, stop, a quick second click, the stale answers and
+failures one guard at a time, coalescing of polls, disconnect during a trace); flag-off state untouched.
+`tests/hw_gui_exit_case.py` gained `panic` and `panic-end` (PANIC through the worker, then close or just end): both exit
+0. The slice 4a tests that pinned the refusal of these actions now pin the seven that remain.
