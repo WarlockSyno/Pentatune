@@ -23,10 +23,12 @@ def _run(case: str, tmp_path):
                           encoding="utf-8", errors="replace", timeout=BACKSTOP_S)
 
 
-@pytest.mark.parametrize("case", ["close", "close-raises", "quit", "delete", "end"])
+@pytest.mark.parametrize("case", ["close", "close-raises", "quit", "delete", "end", "panic", "panic-end"])
 def test_the_process_exits_cleanly(case, tmp_path):
     p = _run(case, tmp_path)
     assert "connected" in p.stdout and "script end" in p.stdout, (p.stdout, p.stderr[-800:])
     assert p.returncode == 0, (case, p.returncode, p.stderr[-800:])
     if case == "close-raises":      # the failure path really ran: the exception came out of closeEvent
         assert "injected: _save_window failed" in p.stdout, (p.stdout, p.stderr[-800:])
+    if case.startswith("panic"):    # the bank switch really ran on the worker before the way out
+        assert "panicked" in p.stdout, (p.stdout, p.stderr[-800:])

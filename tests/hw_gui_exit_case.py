@@ -9,6 +9,8 @@ CASE: close         the window is closed (closeEvent), then the script ends
       quit          QApplication.quit() through the event loop, the window never closed
       delete        deleteLater() on the window, never closed
       end           the script just ends after the connect
+      panic         PANIC through the worker (S7 slice 4b), then the window is closed
+      panic-end     PANIC through the worker, then the script just ends (the window is never closed)
 """
 import os
 import sys
@@ -31,7 +33,13 @@ def main(case: str) -> None:
     assert w._threaded and w._ostrich_open("")
     wait_for((w.hw.result, w.hw.failed), lambda: w._hw_connected())
     print("connected", flush=True)
-    if case == "close":
+    if case in ("panic", "panic-end"):
+        w.ostrich_panic("exit case")
+        wait_for((w.hw.result, w.hw.failed), lambda: w.panicked)
+        print("panicked", flush=True)
+        if case == "panic":
+            w.close()
+    elif case == "close":
         w.close()
     elif case == "close-raises":
         def boom():
@@ -49,7 +57,7 @@ def main(case: str) -> None:
         app.processEvents()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()
-    elif case != "end":
+    elif case not in ("end", "panic-end"):
         raise SystemExit(f"unknown case {case!r}")
     print("script end", flush=True)
 

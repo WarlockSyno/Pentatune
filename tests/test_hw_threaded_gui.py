@@ -28,12 +28,17 @@ class Ports:
     before `get(n)` has seen the n-th constructor finish (a bounded wait on a Condition, no sleeping). `hold_new`
     makes each port built from now on block its first read (the connect stays in flight until `release()`);
     `fail_new` makes it a pulled cable (the connect fails). `close()` releases every port, built or still to be
-    built, so no test can leave the worker blocked in a read: a worker still running at exit aborts the process."""
+    built, so no test can leave the worker blocked in a read: a worker still running at exit aborts the process.
+
+    `good_banks` (the default) gives each port a runnable copy of the working bank in banks 1 and 2, the safe bank
+    and bank B, so the bank check that follows a bind (slice 4b) finds nothing to warn about; a test that wants
+    blank banks, as the characterisation tests have, sets it to False before it connects."""
 
     def __init__(self):
         self.made: list[FakePort] = []
         self.hold_new = False
         self.fail_new = False
+        self.good_banks = True
         self._closing = False
         self._cond = threading.Condition()
 
@@ -43,6 +48,9 @@ class Ports:
         class Port(FakePort):
             def __init__(self, *args, **kwargs):
                 super().__init__(*args, **kwargs)
+                if tracker.good_banks:
+                    for n in (1, 2):
+                        self.banks[n][:] = self.banks[0]
                 with tracker._cond:
                     if tracker.fail_new:
                         self.pull()
@@ -114,10 +122,13 @@ def tw(monkeypatch, synth_lf, _no_modal_boxes, ports):
 
 
 def _connect(w, ports, n: int = 1):
-    """Connect to the simulator and wait for the bind; returns the n-th port the worker built."""
+    """Connect to the simulator and wait for the bind and the bank check that follows it; returns the n-th port the
+    worker built. The bank check is the last thing the bind starts, so a test that holds the port next holds its own
+    command and not a bank read."""
     assert w._ostrich_open("")
     wait_for((w.hw.result, w.hw.failed), lambda: w.live is not None)
     assert w._connecting is False
+    _drain(w)
     return ports.get(n)
 
 
@@ -360,7 +371,8 @@ def test_link_lost_is_wired_and_acts_only_for_the_current_session(tw, ports, _no
     assert len(_no_modal_boxes) == 1
 
 
-BANNER = "Threaded hardware mode (experimental): PANIC and bank switching are unavailable"
+BANNER = ("Threaded hardware mode (experimental): Banks, Copy to bank B, Compare, BIN read/write and One ROM "
+          "are unavailable")
 
 
 def _critical(boxes):
@@ -391,30 +403,6 @@ def test_flag_off_window_has_no_threaded_warning(window):
     w = window[0]
     assert not w._threaded and not hasattr(w, "hw_banner")
     assert [lab.text() for lab in w.statusBar().findChildren(QLabel) if "Threaded hardware" in lab.text()] == []
-
-
-def test_watchdog_panic_cannot_be_done_threaded_and_says_so_in_a_box_once_per_connection(tw, ports, _no_modal_boxes):
-    from tsmec.app import eventlog
-
-    port = _connect(tw, ports)
-    sent = len(port.frames)
-
-    def alarms():
-        return [t for _when, kind, t in eventlog.LOG.events if kind == "alarm" and "PANIC" in t]
-    before = len(alarms())
-    tw.log.watchdog.panic.emit("Overboost 23.1 psi")
-    tw.log.watchdog.panic.emit("Lean 16.2 AFR with 12 psi of boost")        # the second one: no second box
-    boxes = _critical(_no_modal_boxes)
-    assert len(boxes) == 1
-    assert "PANIC was NOT done" in boxes[0] and "Overboost 23.1 psi" in boxes[0]
-    assert "TSMEC_HW_THREADED" in boxes[0]
-    assert len(alarms()) - before == 2                  # every request is still logged, and the status line says it
-    assert "not available" in tw.statusBar().currentMessage()
-    assert len(port.frames) == sent and tw._hw_connected()      # nothing was sent, the link stays up
-    tw.ostrich_disconnect()
-    _connect(tw, ports, 2)
-    tw.log.watchdog.panic.emit("Knock 6 degrees")
-    assert len(_critical(_no_modal_boxes)) == 2         # a new connection hears about it once more
 
 
 def test_watchdog_panic_with_nothing_connected_stays_quiet_threaded(tw, _no_modal_boxes):
@@ -540,7 +528,7 @@ def _switched_off(w):
 
 def test_palette_entries_of_the_switched_off_actions_say_why_instead_of_doing_nothing(tw):
     off = _switched_off(tw)
-    assert len(off) == 11 and not any(a.isEnabled() for a in off)
+    assert len(off) == 7 and not any(a.isEnabled() for a in off)
     commands = tw.commands()
     for a in off:
         text = a.text().replace("&", "")
@@ -786,11 +774,7 @@ def test_every_switched_off_action_is_disabled_and_its_handler_refuses(tw, ports
     handlers = {
         "Connect a One ROM": tw.onerom_connect,
         "Compare with": tw.ostrich_compare,
-        "Show where the ECU": lambda: tw.ostrich_trace(True),
         "Banks": tw.ostrich_banks,
-        "PANIC": tw.ostrich_panic,
-        "Back to the working": tw.ostrich_resume,
-        "A/B": tw.ostrich_ab,
         "Copy the working": tw.ostrich_copy_b,
         "Write BIN": tw.ostrich_write_bin,
         "Read BIN": tw.ostrich_read_bin,
@@ -801,7 +785,7 @@ def test_every_switched_off_action_is_disabled_and_its_handler_refuses(tw, ports
     frames = len(port.frames)
     for action in off:
         key = next(k for k in handlers if action.text().startswith(k))
-        # the menu item (and with it its shortcut: F12, F9) and the toolbar button are disabled
+        # the menu item (and with it its shortcut) and the toolbar button are disabled
         assert not action.isEnabled(), action.text()
         widget = tw.toolbar.widgetForAction(action)
         assert widget is None or not widget.isEnabled(), action.text()
@@ -811,14 +795,6 @@ def test_every_switched_off_action_is_disabled_and_its_handler_refuses(tw, ports
         assert "not available with the threaded hardware worker" in tw.statusBar().currentMessage(), action.text()
     assert submitted == [] and no_dialogs == [] and len(port.frames) == frames
     assert tw._hw_connected() and tw.live is not None
-    assert {a.text().split(":")[0] for a in off if a.shortcut().toString()} >= {"PANIC", "A/B"}      # F12, F9
-    assert tw.trace_act.isChecked() is False
-
-
-def test_the_toolbar_panic_button_is_disabled(tw):
-    (panic,) = [a for a in _switched_off(tw) if a.text().startswith("PANIC")]
-    button = tw.toolbar.widgetForAction(panic)
-    assert button is not None and not button.isEnabled() and panic.shortcut().toString() == "F12"
 
 
 def test_the_window_never_reads_the_device_through_the_service_when_threaded(tw, ports, monkeypatch):

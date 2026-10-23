@@ -621,10 +621,11 @@ class _Pump(QObject):
 SIM = "Simulated data"
 HW_THREADED_ENV = "TSMEC_HW_THREADED"     # "1": run Ostrich traffic on the hardware worker thread (S7 slice 4a)
 HW_SHUTDOWN_MS = 5000
-# Ostrich menu entries that need the bulk commands, the trace or the bank switches (S7 slices 4b, 5): off when threaded
-_THREADED_OFF = ("Connect a One ROM", "Compare with", "Show where the ECU", "Banks", "PANIC", "Back to the working",
-                 "A/B", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
-HW_THREADED_WARNING = "Threaded hardware mode (experimental): PANIC and bank switching are unavailable"
+# Ostrich menu entries that need the bulk commands (S7 slice 5): off when threaded. The trace, PANIC, Back to the
+# working bank and A/B run on the worker since slice 4b.
+_THREADED_OFF = ("Connect a One ROM", "Compare with", "Banks", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
+HW_THREADED_WARNING = ("Threaded hardware mode (experimental): Banks, Copy to bank B, Compare, BIN read/write and One ROM "
+                       "are unavailable")
 _REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # the command never ran (`refusal` in the hw package)
 _BUSY_KINDS = ("Busy", "Dropped")
 LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
@@ -1840,9 +1841,10 @@ class MainWindow(QMainWindow):
         self._hw_info_now = None             # threaded: the DeviceInfo of the Connected result, None when not connected
         self._hw_gen = 0                     # bumped by connect, bind and disconnect: older results are stale
         self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
-        self._hw_panic_told = False          # threaded: the watchdog's refused PANIC has been put in a box on this connection
+        self._hw_switching = 0               # threaded: bank switches submitted and not answered yet (Resume and A/B wait for them)
+        self._last_polled = None             # threaded: coalesced trace polls all get one TraceHits; it is applied once
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
-        self._hw_off_actions: list = []      # threaded: the menu actions switched off until slices 4b and 5
+        self._hw_off_actions: list = []      # threaded: the menu actions switched off until slice 5
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
@@ -1859,13 +1861,14 @@ class MainWindow(QMainWindow):
         self.health.setToolTip("Show or hide the safety checks")
         self.health.clicked.connect(self.toggle_checks)
         if self._threaded:
-            # PANIC, A/B and the bank switches are refused on this path until slice 4b (design 8.10): say so for as
-            # long as a device is connected, in a place the 15 s status messages cannot cover
+            # The Banks dialog, Copy to bank B, Compare, BIN read/write and the One ROM are refused on this path until
+            # slice 5 (design 8.11): say so for as long as a device is connected, in a place the 15 s status messages
+            # cannot cover
             self.hw_banner = QLabel(HW_THREADED_WARNING)
             self.hw_banner.setStyleSheet("color:white;background:#b03030;font-weight:bold;padding:1px 8px")
-            self.hw_banner.setToolTip("TSMEC_HW_THREADED=1 is set. The watchdog's automatic PANIC, the PANIC button (F12), "
-                                      "A/B (F9), Banks, Copy to bank B and Back to the working bank do nothing in this "
-                                      "mode. Restart without TSMEC_HW_THREADED to get them back.")
+            self.hw_banner.setToolTip("TSMEC_HW_THREADED=1 is set. Banks, Copy to bank B, Compare with the open tune, Write "
+                                      "BIN, Read BIN and the One ROM do nothing in this mode. Restart without "
+                                      "TSMEC_HW_THREADED to get them back.")
             self.hw_banner.setVisible(False)
             self.statusBar().addPermanentWidget(self.hw_banner)
         for wdg in (self.health, self.tuning_badge, self.ecu_light, self.wb_light, self.ost_light, self.ost_label):
@@ -2052,8 +2055,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         act(m, "Banks...", self.ostrich_banks)
         panic = act(m, "PANIC: switch the car to the safe bank", self._menu_panic, "F12")
-        act(m, "Back to the working bank", self.ostrich_resume)
-        act(m, "A/B: swap the car between the working bank and bank B", self.ostrich_ab, "F9")
+        self.resume_act = act(m, "Back to the working bank", self.ostrich_resume)
+        self.ab_act = act(m, "A/B: swap the car between the working bank and bank B", self.ostrich_ab, "F9")
         act(m, "Copy the working bank to bank B...", self._menu_copy_b)
         m.addSeparator()
         act(m, "Write BIN to Ostrich...", self.ostrich_write_bin)
@@ -2167,7 +2170,7 @@ class MainWindow(QMainWindow):
         for c in menu:
             if c.action in self._hw_off_actions:       # threaded: the palette lists them; running one must say why
                 what = c.action.text().replace("&", "")
-                c.run = partial(self._hw_unsupported, f'"{what}"', what.startswith("PANIC"))
+                c.run = partial(self._hw_unsupported, f'"{what}"')
         cmds += menu
         cmds += [ui10.Command(f"Tab > {self.tabs.tabText(i)}", "Action", lambda i=i: self.tabs.setCurrentIndex(i))
                  for i in range(self.tabs.count()) if self.tabs.isTabVisible(i)]
@@ -2689,13 +2692,13 @@ class MainWindow(QMainWindow):
         result, never a read of the worker's device."""
         return self._hw_info_now if self._threaded else self.hw.info()
 
-    def _hw_unsupported(self, what: str, alarm: bool = False) -> bool:
-        """Threaded mode only: say that `what` is not available yet (S7 slices 4b and 5) and return True."""
+    def _hw_unsupported(self, what: str) -> bool:
+        """Threaded mode only: say that `what` is not available yet (S7 slice 5) and return True."""
         if not self._threaded:
             return False
         from . import eventlog
         msg = f"{what} is not available with the threaded hardware worker yet (TSMEC_HW_THREADED); nothing done"
-        eventlog.add("alarm" if alarm else "ostrich", msg)
+        eventlog.add("ostrich", msg)
         self.statusBar().showMessage(msg, 15000)
         return True
 
@@ -2946,7 +2949,9 @@ class MainWindow(QMainWindow):
                                 "land at the wrong address. Open the matching tune, or write a BIN built from this one.")
         elif not self.live.in_sync() and ask:
             self.compare_on_connect()
-        if not self._threaded:      # the bank check is a bulk read: slice 5
+        if self._threaded:          # the bank check is two bank reads: on the worker, the verdicts arrive later
+            self._check_banks_async()
+        else:
             self.check_banks()
         self._ost_values()
         self._ost_status()
@@ -2967,6 +2972,30 @@ class MainWindow(QMainWindow):
             res = self.hw.run_blocking(HW.CheckBanks(banks, bytes(self.live.image), cal_len))
         finally:
             QApplication.restoreOverrideCursor()
+        return self._apply_bank_verdicts(res, banks, safe)
+
+    def _check_banks_async(self):
+        """Threaded: the bank check of `check_banks`, on the worker. The verdicts replace `_bank_bad` when they
+        arrive; until then the last ones stand, and a bank nobody has checked is allowed (as an unread one is)."""
+        from ..cal import binimage
+        info = self._hw_info()
+        if info is None or not self.live or not info.has_banks:
+            self._bank_bad = {}
+            return
+        work, safe = self._banks()
+        cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
+        banks = tuple(sorted({safe, self._bank_b()} - {work}))
+        self.hw.submit(HW.CheckBanks(banks, bytes(self.live.image), cal_len),
+                       on_result=partial(self._banks_checked, self._hw_gen, banks, safe),
+                       on_failure=partial(self._hw_failed, self._hw_gen))
+
+    def _banks_checked(self, gen: int, banks: tuple, safe: int, res):
+        if gen != self._hw_gen:     # a newer bind or a disconnect overtook it (a newer bind checks again)
+            return
+        self._bank_bad = {}
+        self._apply_bank_verdicts(res, banks, safe)
+
+    def _apply_bank_verdicts(self, res, banks: tuple, safe: int) -> dict[int, str | None]:
         for n in banks:
             self._bank_bad[n] = res.verdicts[n]      # None when unread: switching stays allowed
             if n in res.errors:
@@ -2996,13 +3025,17 @@ class MainWindow(QMainWindow):
         self._bank_bad[n] = why
         if not why:
             return False
+        self._bank_refusal(n, what, why, quiet)
+        return True
+
+    def _bank_refusal(self, n: int, what: str, why: str, quiet: bool):
+        """Say that the switch to bank `n` was not done because the car could not run it."""
         from . import eventlog
         eventlog.add("alarm", f"{what} NOT done: bank {n} can't run ({why})")
         self.statusBar().showMessage(f"{what} not done: bank {n} {why}. Fix it in Ostrich > Banks.", 15000)
         if not quiet:
             QMessageBox.critical(self, "Ostrich", f"{what} not done: bank {n} can't run ({why}). Copy the working "
                                  "bank into it (Ostrich > Banks) first.")
-        return True
 
     def _ost_values(self):
         """Refresh what the Ostrich holds, per table, for the "where does this edit live" marks."""
@@ -3170,10 +3203,6 @@ class MainWindow(QMainWindow):
             self._bind_ostrich()
 
     def ostrich_panic(self, reason: str = ""):
-        if self._hw_unsupported("PANIC", alarm=True):
-            if reason:
-                self._hw_panic_refused(reason)
-            return
         if not self._hw_connected():
             if not reason:
                 QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
@@ -3181,23 +3210,79 @@ class MainWindow(QMainWindow):
         if self._no_banks("PANIC", quiet=bool(reason)):
             return
         safe = self._banks()[1]
+        if self._threaded:      # first in the queue, and the safe bank is re-checked on the worker in the same command
+            self._switch_async(safe, "PANIC", bool(reason), partial(self._panicked, safe, reason))
+            return
         if self._bank_refused(safe, "PANIC", quiet=bool(reason)):
             return
         self.hw.submit(HW.SetEmulationBank(safe), on_result=partial(self._panicked, safe, reason),
                        on_failure=self._ostrich_failed)
 
-    def _hw_panic_refused(self, reason: str):
-        """Threaded: the watchdog asked for PANIC and it cannot be done yet (slice 4b). A log line and a status
-        message are too easy to miss for a safety action that did not happen, so say so in a box, once per
-        connection (a drive can raise the same alarm many times; the log and status line still note each)."""
-        if self._hw_panic_told or not self._hw_connected():
+    # ----- threaded bank switches (S7 slice 4b) -----
+    def _bank_check(self, n: int):
+        """The precondition the worker runs before it switches the car to bank `n`, or None. Only a bank whose last
+        check found a problem is read again, so the happy path reads nothing (as `_bank_refused` always did)."""
+        why = getattr(self, "_bank_bad", {}).get(n)
+        if not why:
+            return None
+        from ..cal import binimage
+        cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
+        return HW.BankCheck(bytes(self.live.image) if self.live else None, cal_len, why)
+
+    def _switch_async(self, bank: int, what: str, quiet: bool, done, check: bool = True):
+        """Threaded: ask the worker to switch the car to `bank` (URGENT: ahead of every queued command, behind only
+        the one in flight). `done(result)` runs on the GUI thread when it was done, unless the link changed first."""
+        session = self._hw_session
+        cmd = HW.SetEmulationBank(bank, self._bank_check(bank) if check else None)
+        self._hw_switching += 1
+        self._hw_sync_switch_actions()
+        self.hw.submit(cmd, on_result=partial(self._switched, session, bank, cmd.check is not None, done),
+                       on_failure=partial(self._switch_failed, session, bank, what, quiet))
+
+    def _switch_settled(self):
+        self._hw_switching -= 1
+        self._hw_sync_switch_actions()
+
+    def _hw_sync_switch_actions(self):
+        """A second switch would replace one still waiting in the queue ("last intent wins"), so Back to the working
+        bank and A/B stay off until every switch has been answered. PANIC never waits."""
+        free = not self._hw_switching
+        self.resume_act.setEnabled(free)
+        self.ab_act.setEnabled(free)
+
+    def _hw_switch_busy(self, what: str) -> bool:
+        """Said by the handlers of the actions switched off above, for a caller that is not the menu (palette, script)."""
+        if not self._hw_switching:
+            return False
+        from . import eventlog
+        msg = f"{what} not done: a bank switch is still waiting for the Ostrich"
+        eventlog.add("ostrich", msg)
+        self.statusBar().showMessage(msg, 15000)
+        return True
+
+    def _switched(self, session: int, bank: int, checked: bool, done, result):
+        self._switch_settled()
+        if session != self._hw_session:     # disconnected (or reconnected) since: this is not the link it was meant for
             return
-        self._hw_panic_told = True
-        QMessageBox.critical(self, "Ostrich", "PANIC was NOT done.\n\nThe watchdog asked to switch the car to the safe bank "
-                             f"({reason}), but PANIC is not available in the threaded hardware mode (TSMEC_HW_THREADED, "
-                             "experimental). Nothing was sent to the Ostrich. This message appears once per connection; "
-                             "the event log notes every request.\n\nRestart Pentatune without TSMEC_HW_THREADED to get "
-                             "PANIC and bank switching back.")
+        if checked:
+            self._bank_bad[bank] = None     # read again on the worker and found able to run
+        done(result)
+
+    def _switch_failed(self, session: int, bank: int, what: str, quiet: bool, failure):
+        self._switch_settled()
+        if failure.kind == "Cancelled":     # the link was lost before it ran; the box for the loss does not say so
+            from . import eventlog
+            msg = f"{what} NOT done: the link to the Ostrich was lost before it could be sent"
+            eventlog.add("alarm", msg)
+            self.statusBar().showMessage(msg, 15000)
+            return
+        if session != self._hw_session or failure.kind in _REFUSAL_KINDS:
+            return
+        if failure.kind == "BankRefused":   # the worker read the bank again and the car could not run it
+            self._bank_bad[bank] = failure.message
+            self._bank_refusal(bank, what, failure.message, quiet)
+            return
+        self._ostrich_failed(failure, disconnect_first=True)
 
     def _panicked(self, safe: int, reason: str, _result):
         self.panicked = True
@@ -3208,9 +3293,11 @@ class MainWindow(QMainWindow):
                                      + (f" ({reason})" if reason else ""), 15000)
 
     def ostrich_resume(self):
-        if self._hw_unsupported('Back to the working bank'):
-            return
         if not self._hw_connected() or self._no_banks("Back to the working bank"):
+            return
+        if self._threaded:
+            if not self._hw_switch_busy("Back to the working bank"):
+                self._switch_async(self._banks()[0], "Back to the working bank", False, self._resumed, check=False)
             return
         self.hw.submit(HW.SetEmulationBank(self._banks()[0]), on_result=self._resumed, on_failure=self._ostrich_failed)
 
@@ -3226,8 +3313,6 @@ class MainWindow(QMainWindow):
 
     def ostrich_ab(self):
         """Swap the car between the working bank (A) and bank B, to feel the difference back to back."""
-        if self._hw_unsupported("A/B swap"):
-            return
         if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
@@ -3235,6 +3320,10 @@ class MainWindow(QMainWindow):
             return
         work, b = self._banks()[0], self._bank_b()
         to_b = not self.on_b
+        if self._threaded:
+            if not self._hw_switch_busy("A/B swap"):
+                self._switch_async(b if to_b else work, "A/B swap", False, partial(self._swapped, to_b, b, work), check=to_b)
+            return
         if to_b and self._bank_refused(b, "A/B swap", quiet=False):
             return
         self.hw.submit(HW.SetEmulationBank(b if to_b else work), on_result=partial(self._swapped, to_b, b, work),
@@ -3284,11 +3373,6 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Bank B ({b}) now holds this version. F9 swaps the car between A and B.", 8000)
 
     def ostrich_trace(self, on: bool):
-        if self._threaded:
-            self.trace_act.setChecked(False)
-            if on:
-                self._hw_unsupported("The trace")
-            return
         info = self._hw_info()
         if on and info is not None and not info.can_trace:
             self.trace_act.setChecked(False)
@@ -3299,6 +3383,9 @@ class MainWindow(QMainWindow):
             self.trace_act.setChecked(False)
             if on:
                 QMessageBox.information(self, "Ostrich", "Connect the Ostrich with a tune open first.")
+            return
+        if self._threaded:
+            self._trace_async(on)
             return
         if on:
             self.hw.submit(HW.TraceStart(self.trace_map.lo, self.trace_map.hi),
@@ -3313,7 +3400,71 @@ class MainWindow(QMainWindow):
         self._ostrich_failed(failure)     # disconnects, which also clears the trace
 
     def _trace_tick(self):
+        if self._threaded:
+            gen = self._hw_gen
+            self.hw.submit(HW.TracePoll(), on_result=partial(self._trace_polled, gen),
+                           on_failure=partial(self._trace_poll_failed, gen))
+            return
         self.hw.submit(HW.TracePoll(), on_result=self._trace_hits, on_failure=self._trace_failed)
+
+    # ----- threaded trace (S7 slice 4b) -----
+    def _trace_async(self, on: bool):
+        """Threaded: TraceStart / TraceStop on the worker. The menu item stays off until the answer is in, so a quick
+        second click cannot queue a start behind a start (the queue lets a TraceStop cancel a queued TraceStart, and
+        the Ostrich would then be started twice). The 200 ms polls start when the answer to the start is."""
+        session = self._hw_session
+        self.trace_act.setEnabled(False)
+        if on:
+            self.hw.submit(HW.TraceStart(self.trace_map.lo, self.trace_map.hi),
+                           on_result=partial(self._trace_started, session), on_failure=partial(self._trace_cmd_failed, session))
+        else:
+            self.trace_timer.stop()
+            self.hw.submit(HW.TraceStop(), on_result=partial(self._trace_stopped, session),
+                           on_failure=partial(self._trace_cmd_failed, session))
+
+    def _trace_started(self, session: int, _result):
+        self.trace_act.setEnabled(True)
+        if session != self._hw_session or not self.trace_act.isChecked():
+            return      # disconnected since, or switched off again before the Ostrich answered: no polls
+        self.trace_timer.start(200)
+
+    def _trace_stopped(self, session: int, _result):
+        self.trace_act.setEnabled(True)
+        if session != self._hw_session:
+            return
+        self.tune.set_trace({})
+
+    def _trace_cmd_failed(self, session: int, failure):
+        self.trace_act.setEnabled(True)
+        if session != self._hw_session:
+            return
+        if failure.kind in _BUSY_KINDS:     # refused for a full queue: the Ostrich was not asked
+            self.trace_act.setChecked(False)
+            self.statusBar().showMessage(failure.message, 8000)
+            return
+        self._trace_dead(failure)
+
+    def _trace_polled(self, gen: int, result):
+        """A poll's answer. Dropped when a disconnect or a new bind overtook it, when the trace was switched off
+        meanwhile, and when it is the one answer that every poll merged into the queued one hears."""
+        if gen != self._hw_gen or not self.trace_timer.isActive() or result is self._last_polled:
+            return
+        self._last_polled = result
+        self._trace_hits(result)
+
+    def _trace_poll_failed(self, gen: int, failure):
+        if gen != self._hw_gen:
+            return
+        self._trace_dead(failure)
+
+    def _trace_dead(self, failure):
+        """A trace command failed. A poll that never ran (dropped for other work, replaced, session ended) is not a
+        fault; anything else ends the link, as it does when not threaded."""
+        if failure.kind in _REFUSAL_KINDS or failure.kind in _BUSY_KINDS:
+            return
+        self.trace_timer.stop()
+        self.trace_act.setChecked(False)
+        self._ostrich_failed(failure, disconnect_first=True)
 
     def _trace_hits(self, result):
         if result.hits:
@@ -3441,7 +3592,7 @@ class MainWindow(QMainWindow):
         if self._threaded:
             self._hw_gen += 1       # every result still in flight is stale
             self._hw_session = 0
-            self._hw_panic_told = False
+            self._bank_bad = {}     # whatever the next device holds is not what this one did
             if self._hw_info_now is not None or self._connects_pending:
                 self._hw_info_now = None
                 self.hw.submit(HW.Disconnect(), on_result=self._disconnected)    # also drops a queued Connect

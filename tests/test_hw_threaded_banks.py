@@ -1,0 +1,786 @@
+"""S7 slice 4b GUI tests: the trace and the bank switches (PANIC, back to the working bank, A/B) on the hardware
+worker, behind TSMEC_HW_THREADED=1. Synthetic tune, `FakePort`, no hardware, no private fixtures.
+
+Waiting is on signals and Events with a bounded failure backstop, never on a clock. A test reads what the worker
+produced (a fake port's frames, its bank) only after the GUI thread has received a result that was sent after it.
+The window, `ports` and `events` fixtures and the helpers are the slice 4a file's.
+"""
+from __future__ import annotations
+
+import os
+import threading
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import test_hw_threaded_gui as G  # noqa: E402
+from PySide6.QtCore import QTimer  # noqa: E402
+from hwfakes import BACKSTOP  # noqa: E402
+from hwqt import run_zero_timers, wait_for  # noqa: E402
+from tsmec import ostrich as ost  # noqa: E402
+from tsmec.hw import commands as HW  # noqa: E402
+
+tw, ports, events, window = G.tw, G.ports, G.events, G.window          # the fixtures, by name
+_connect, _edit, _drain, Resolved, _critical = G._connect, G._edit, G._drain, G.Resolved, G._critical
+
+SAFE, WORK, B = 1, 0, 2         # the default banks (settings ost_safe, ost_work, ost_b)
+
+
+@pytest.fixture
+def sent(tw, monkeypatch):
+    """Every (command, ticket) the window submits to the service, in order."""
+    log = []
+    real = tw.hw.submit
+
+    def spy(cmd, *args, **kwargs):
+        ticket = real(cmd, *args, **kwargs)
+        log.append((cmd, ticket))
+        return ticket
+    monkeypatch.setattr(tw.hw, "submit", spy)
+    return log
+
+
+def _switch_frames(port, bank):
+    """Indices of the frames that switched the car to `bank` ('B', 'E', bank, checksum)."""
+    return [i for i, f in enumerate(port.frames) if f[:2] == b"BE" and f[2] == bank]
+
+
+def _alarms(events):
+    return [t for kind, t in events if kind == "alarm"]
+
+
+def _hold_a_push(tw, port, delta=1):
+    """A live push in flight, blocked in its first read. The window and the worker stay free to be asked things."""
+    port.hold()
+    _edit(tw, delta)
+    assert port.reached.wait(BACKSTOP)
+
+
+def _let_go(tw, port, pred):
+    port.release()
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), pred)
+
+
+def _until(pred):
+    """Run the GUI event loop until `pred()` holds, for a condition that no signal announces (the worker entered a
+    stub). A zero-interval timer only gives the loop something to wake for; the wait ends at `wait_for`'s backstop."""
+    tick = QTimer()
+    tick.setInterval(0)
+    tick.start()
+    try:
+        wait_for((tick.timeout,), pred)
+    finally:
+        tick.stop()
+
+
+def _action(tw, text):
+    (a,) = [a for a in tw.ostrich_menu.actions() if a.text().startswith(text)]
+    return a
+
+
+# ======================================================================== PANIC, back to the working bank, A/B
+def test_panic_waits_for_the_op_in_flight_then_switches_and_lands_on_the_gui_thread(tw, ports, events, monkeypatch):
+    port = _connect(tw, ports)
+    where = []
+    real = tw._panicked
+    monkeypatch.setattr(tw, "_panicked", lambda *a: where.append(threading.get_ident()) or real(*a))
+    _hold_a_push(tw, port)
+    start = len(port.frames)
+    tw.ostrich_panic("overboost")
+    assert run_zero_timers(50) == 50            # the window is free while the worker is stuck ...
+    assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)    # ... and PANIC has not preempted the op
+    _let_go(tw, port, lambda: tw.panicked)
+    assert port.emu == SAFE and where == [threading.get_ident()]
+    sw = _switch_frames(port, SAFE)
+    assert len(sw) == 1 and sw[0] > start - 1 and sw[0] == len(port.frames) - 1       # after every frame of the push
+    assert all(f[:1] in (b"W", b"R", b"B") for f in port.frames[start:])
+    assert port.thread_ids.isdisjoint({threading.get_ident()})
+    assert "PANIC, car on safe bank 1; edits go to bank 0" in tw.ost_label.text() and "overboost" in tw.ost_label.text()
+    assert tw.statusBar().currentMessage() == "PANIC: the car is running safe bank 1 (overboost)"
+    assert "PANIC: car switched to safe bank 1 (overboost)" in _alarms(events)
+
+
+def test_back_to_the_working_bank_and_a_b_run_on_the_worker_too(tw, ports, events):
+    port = _connect(tw, ports)
+    tw.ostrich_panic("knock")
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    tw.ostrich_resume()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: not tw.panicked)
+    assert port.emu == WORK and "back on the working bank" in tw.ost_label.text()
+    assert ("ostrich", "Car back on the working bank") in events
+    tw.ostrich_ab()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.on_b)
+    assert port.emu == B and "car on bank B (2): F9 swaps back" in tw.ost_label.text()
+    assert ("ostrich", "A/B: car on bank B (2)") in events
+    tw.ostrich_ab()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: not tw.on_b)
+    assert port.emu == WORK and "car on the working bank (A)" in tw.ost_label.text()
+    assert port.thread_ids.isdisjoint({threading.get_ident()})
+
+
+def test_a_b_waits_in_the_queue_like_panic_and_runs_once_the_op_in_flight_is_done(tw, ports):
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_ab()
+    assert run_zero_timers(20) == 20 and port.emu == WORK and not tw.on_b
+    _let_go(tw, port, lambda: tw.on_b)
+    assert port.emu == B
+
+
+# ----- the precondition is decided on the worker -----
+def _blank_banks_connect(tw, ports):
+    ports.good_banks = False
+    return _connect(tw, ports)
+
+
+def test_the_bank_check_after_a_bind_runs_on_the_worker_and_warns_with_the_inline_wording(tw, ports, _no_modal_boxes, events):
+    port = _blank_banks_connect(tw, ports)
+    assert tw._bank_bad == {SAFE: "it's blank", B: "it's blank"}
+    (box,) = [t for k, t in _no_modal_boxes if k == "warning"]
+    assert "The car couldn't run these banks, so PANIC / F9 won't switch to them until they're fixed" in box
+    assert "bank 1 (safe): it's blank" in box and "bank 2 (B): it's blank" in box
+    assert ("fault", "Bank check: bank 1 (safe): it's blank; bank 2 (B): it's blank") in events
+    assert port.thread_ids.isdisjoint({threading.get_ident()})
+
+
+def test_a_runnable_safe_bank_needs_no_read_before_the_switch(tw, ports):
+    port = _connect(tw, ports)
+    assert tw._bank_bad == {SAFE: None, B: None}
+    before = len(port.frames)
+    tw.ostrich_panic()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    assert [f[:2] for f in port.frames[before:]] == [b"BE"]       # the switch frame and nothing else: no bank read
+
+
+def test_panic_is_refused_on_the_worker_when_the_safe_bank_cannot_run_and_the_device_is_left_alone(tw, ports, _no_modal_boxes, events):
+    port = _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    tw.ostrich_panic()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
+    assert _critical(_no_modal_boxes) == ["PANIC not done: bank 1 can't run (it's blank). Copy the working bank into it "
+                                          "(Ostrich > Banks) first."]
+    assert tw.statusBar().currentMessage() == "PANIC not done: bank 1 it's blank. Fix it in Ostrich > Banks."
+    assert "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
+    assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)
+    assert tw._hw_connected() and tw._bank_bad[SAFE] == "it's blank"       # a refusal is not a fault: the link stays up
+    assert tw._hw_switching == 0
+
+
+def test_the_watchdog_refusal_is_quiet_but_logged(tw, ports, _no_modal_boxes, events):
+    port = _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    tw.log.watchdog.panic.emit("Knock 6 degrees")
+    wait_for((tw.hw.result, tw.hw.failed), lambda: "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events))
+    assert _critical(_no_modal_boxes) == [] and port.emu == WORK
+    assert tw.statusBar().currentMessage().startswith("PANIC not done: bank 1 it's blank")
+
+
+def test_a_b_to_a_bad_bank_b_is_refused_with_its_own_wording_and_stays_on_a(tw, ports, _no_modal_boxes):
+    port = _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    tw.ostrich_ab()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
+    assert _critical(_no_modal_boxes)[0].startswith("A/B swap not done: bank 2 can't run (it's blank)")
+    assert port.emu == WORK and not tw.on_b and not _switch_frames(port, B)
+
+
+def test_the_safe_bank_is_read_again_on_the_worker_when_the_switch_runs_not_when_it_is_asked_for(tw, ports, monkeypatch):
+    """The window's verdict says 'blank'. While the worker is busy somebody fixes the bank. The switch must go through:
+    the worker reads the bank when it gets to the command. A check on the GUI thread (`run_blocking`) would have
+    judged the bank before the fix, and would wait for the busy worker in a nested loop; the stub fails that at once."""
+    port = _blank_banks_connect(tw, ports)
+    monkeypatch.setattr(tw.hw, "run_blocking", lambda cmd: pytest.fail("PANIC nested an event loop on the GUI thread"))
+    good = bytes(port.banks[WORK])                      # the push in flight is half written (its checksum goes last)
+    _hold_a_push(tw, port)
+    tw.ostrich_panic("overboost")
+    assert tw._bank_bad[SAFE] == "it's blank" and port.emu == WORK
+    port.banks[SAFE][:] = good                          # fixed (the worker is blocked in an unrelated read)
+    _let_go(tw, port, lambda: tw.panicked)
+    assert port.emu == SAFE and tw._bank_bad[SAFE] is None
+    sw = _switch_frames(port, SAFE)
+    assert len(sw) == 1 and any(f[:2] == b"ZR" for f in port.frames[sw[0] - 12:sw[0]])      # the bank was read just before
+
+
+def test_a_bank_that_is_still_bad_when_the_worker_gets_to_it_is_refused_after_the_wait(tw, ports, _no_modal_boxes, monkeypatch):
+    port = _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    _hold_a_push(tw, port)
+    tw.ostrich_panic()
+    _let_go(tw, port, lambda: bool(_critical(_no_modal_boxes)))
+    assert port.emu == WORK and not tw.panicked and "can't run (it's blank)" in _critical(_no_modal_boxes)[0]
+
+
+# ----- first in the queue, never dropped or merged away while the session lives -----
+def test_panic_jumps_the_queue_ahead_of_bulk_work_that_is_waiting_but_not_the_op_in_flight(tw, ports, sent):
+    port = _connect(tw, ports)
+    done = Resolved(tw.hw)
+    _hold_a_push(tw, port)
+    start = len(port.frames)
+    tw.hw.submit(HW.ReadRom())                                  # bulk work, queued behind the push (slice 5's commands)
+    tw.hw.submit(HW.CheckBanks((SAFE,), None, 0))
+    _edit(tw, 2)                                                # and a second push
+    tw.ostrich_panic("overboost")
+    queue = tw.hw.executor.worker.queue
+    assert [type(e.cmd).__name__ for e in queue.queued()][0] == "SetEmulationBank"          # first of what waits
+    port.release()
+    done.wait(5)
+    order = [type(t.cmd).__name__ for t in done.tickets]
+    assert order == ["Push", "SetEmulationBank", "ReadRom", "CheckBanks", "Push"], order
+    frames = port.frames[start:]
+    first_other = next(i for i, f in enumerate(frames) if f[:2] == b"ZR")                 # the bulk read starts ...
+    assert frames.index(next(f for f in frames if f[:2] == b"BE" and f[2] == SAFE)) < first_other     # ... after the switch
+    assert tw.panicked
+
+
+def test_two_panics_while_one_waits_are_one_switch_and_both_are_logged(tw, ports, events):
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.log.watchdog.panic.emit("Overboost 23.1 psi")
+    tw.log.watchdog.panic.emit("Lean 16.2 AFR")
+    (entry,) = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.SetEmulationBank)]
+    assert len(entry.tickets) == 2                              # merged: a waiter each, nothing lost
+    _let_go(tw, port, lambda: tw._hw_switching == 0)
+    assert len(_switch_frames(port, SAFE)) == 1
+    alarms = _alarms(events)
+    assert "PANIC: car switched to safe bank 1 (Overboost 23.1 psi)" in alarms
+    assert "PANIC: car switched to safe bank 1 (Lean 16.2 AFR)" in alarms
+
+
+def test_a_second_switch_while_one_is_waiting_cannot_replace_it(tw, ports, events):
+    """The queue lets a newer switch to another bank replace a queued one. So the actions that would do it are switched
+    off until the answer is in, and their handlers (palette, script) refuse. PANIC itself is never switched off."""
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_panic("overboost")
+    panic, resume, ab = _action(tw, "PANIC"), _action(tw, "Back to the working"), _action(tw, "A/B")
+    assert panic.isEnabled() and not resume.isEnabled() and not ab.isEnabled()
+    tw.statusBar().clearMessage()
+    tw.ostrich_resume()
+    assert tw.statusBar().currentMessage() == "Back to the working bank not done: a bank switch is still waiting for the Ostrich"
+    tw.ostrich_ab()
+    assert tw.statusBar().currentMessage() == "A/B swap not done: a bank switch is still waiting for the Ostrich"
+    assert ("ostrich", "A/B swap not done: a bank switch is still waiting for the Ostrich") in events
+    switches = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.SetEmulationBank)]
+    assert [e.cmd.bank for e in switches] == [SAFE]             # the PANIC is still the only switch, and still queued
+    _let_go(tw, port, lambda: tw.panicked)
+    assert port.emu == SAFE and resume.isEnabled() and ab.isEnabled() and panic.isEnabled()
+    assert not tw.on_b
+
+
+def test_a_panic_asked_for_while_an_a_b_waits_replaces_it_and_the_car_ends_on_the_safe_bank(tw, ports, events):
+    """PANIC is never switched off, so it can arrive while a menu switch waits. The queue keeps the newer intent: the
+    A/B is dropped without a word (it never ran), the PANIC runs, and the car never visits bank B."""
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_ab()
+    tw.log.watchdog.panic.emit("Knock 6 degrees")
+    assert [e.cmd.bank for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.SetEmulationBank)] == [SAFE]
+    _let_go(tw, port, lambda: tw.panicked and tw._hw_switching == 0)
+    assert port.emu == SAFE and not tw.on_b and _switch_frames(port, B) == []
+    assert _action(tw, "A/B").isEnabled()
+    assert not [t for t in _alarms(events) if "A/B" in t]
+
+
+def test_going_back_is_never_held_up_by_an_old_verdict_about_the_working_bank(tw, ports):
+    """Only the bank the car is about to be switched ONTO is checked, and only PANIC and A/B-to-B go onto a bank."""
+    port = _connect(tw, ports)
+    tw.ostrich_panic()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    tw._bank_bad[WORK] = "its checksum is bad"
+    before = len(port.frames)
+    tw.ostrich_resume()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: not tw.panicked)
+    assert port.emu == WORK and [f[:2] for f in port.frames[before:]] == [b"BE"]            # no bank read first
+    tw.ostrich_ab()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.on_b)
+    tw._bank_bad[WORK] = "its checksum is bad"
+    before = len(port.frames)
+    tw.ostrich_ab()                                             # back to A
+    wait_for((tw.hw.result, tw.hw.failed), lambda: not tw.on_b)
+    assert port.emu == WORK and [f[:2] for f in port.frames[before:]] == [b"BE"]
+
+
+def test_switching_without_a_connection_asks_for_one_or_says_nothing(tw, sent, _no_modal_boxes):
+    tw.ostrich_resume()
+    tw.ostrich_ab()
+    tw.ostrich_panic()
+    assert _no_modal_boxes == [("information", "Connect the Ostrich first.")] * 2        # A/B and a manual PANIC; resume is silent
+    assert sent == [] and tw._hw_switching == 0
+
+
+def test_the_switch_actions_are_enabled_again_after_a_failed_switch(tw, ports, _no_modal_boxes):
+    port = _connect(tw, ports)
+    port.hold()
+    tw.ostrich_ab()
+    assert port.reached.wait(BACKSTOP)
+    assert not _action(tw, "A/B").isEnabled()
+    port.pull()
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: not tw._hw_connected() and tw._hw_switching == 0)
+    assert _action(tw, "A/B").isEnabled() and _action(tw, "Back to the working").isEnabled()
+    assert len(_critical(_no_modal_boxes)) == 1
+
+
+def test_panic_survives_a_tune_load_that_drops_the_pushes_around_it(tw, ports, synth_lf, events, monkeypatch):
+    """A bind makes older binds and pushes stale (bind generation). The car's bank belongs to the link, not the tune:
+    the PANIC still runs, and its answer is still applied."""
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_panic("overboost")
+    monkeypatch.setattr(tw, "compare_on_connect", lambda *args, **kwargs: None)
+    gen = tw._hw_gen
+    tw._load(str(synth_lf))
+    assert tw._hw_gen != gen and tw.live is None
+    _let_go(tw, port, lambda: tw.panicked)
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
+    assert port.emu == SAFE and "PANIC, car on safe bank 1" in tw.ost_label.text()
+    assert "PANIC: car switched to safe bank 1 (overboost)" in _alarms(events)
+
+
+def test_a_disconnect_drops_a_queued_panic_and_nothing_is_reported_for_it(tw, ports, events, _no_modal_boxes):
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_panic("overboost")
+    tw.ostrich_disconnect()
+    assert tw._hw_session == 0
+    port.release()
+    _drain(tw)
+    assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)
+    assert _alarms(events) == [] and _no_modal_boxes == [] and tw._hw_switching == 0
+
+
+def test_the_answer_to_a_panic_that_a_disconnect_overtook_is_not_applied(tw, ports, events, _no_modal_boxes):
+    """The switch itself was sent (the device is on the safe bank); the window has dropped that link. Nothing it shows
+    or remembers may say the car is on the safe bank of a connection that is gone."""
+    port = _connect(tw, ports)
+    port.hold()
+    tw.ostrich_panic("overboost")
+    assert port.reached.wait(BACKSTOP)                          # the switch frame is out, the ack is awaited
+    tw.ostrich_disconnect()
+    tw.statusBar().clearMessage()
+    port.release()
+    _drain(tw)
+    assert port.emu == SAFE                                     # the device did switch ...
+    assert not tw.panicked and tw.statusBar().currentMessage() == "" and _alarms(events) == []     # ... the window ignores it
+    assert "PANIC" not in tw.ost_label.text() and _no_modal_boxes == []
+
+
+def test_a_panic_that_never_ran_because_the_link_was_lost_is_logged_as_not_done(tw, ports, events, _no_modal_boxes):
+    port = _connect(tw, ports)
+    _hold_a_push(tw, port)
+    tw.ostrich_panic("overboost")
+    port.pull()                                                 # the push fails, the session ends, the PANIC is cancelled
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost),
+             lambda: "PANIC NOT done: the link to the Ostrich was lost before it could be sent" in _alarms(events))
+    assert len(_critical(_no_modal_boxes)) == 1                 # one box, for the loss; the PANIC adds a log line and a status
+    assert not tw._hw_connected() and not tw.panicked and tw._hw_switching == 0
+    assert tw.statusBar().currentMessage() == "PANIC NOT done: the link to the Ostrich was lost before it could be sent"
+
+
+def test_a_panic_that_fails_on_the_device_shows_the_driver_text_once_and_drops_the_link(tw, ports, _no_modal_boxes):
+    port = _connect(tw, ports)
+    port.hold()
+    tw.ostrich_panic("overboost")
+    assert port.reached.wait(BACKSTOP)
+    port.pull()
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: not tw._hw_connected())
+    (box,) = _critical(_no_modal_boxes)
+    assert box.startswith("Ostrich error: emulate bank 1: expected 1 bytes, got 0 (timeout)")
+    assert box.endswith("Live updates are off until you reconnect.") and not tw.panicked
+
+
+# ----- the watchdog, F12, F9 and the toolbar button end to end -----
+def test_the_watchdog_panic_signal_switches_the_car_end_to_end(tw, ports, events, _no_modal_boxes):
+    port = _connect(tw, ports)
+    tw.log.watchdog.panic.emit("Overboost 23.1 psi")
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    assert port.emu == SAFE and _no_modal_boxes == []           # automatic: no modal box in the driver's face
+    assert tw.statusBar().currentMessage() == "PANIC: the car is running safe bank 1 (Overboost 23.1 psi)"
+    assert "PANIC: car switched to safe bank 1 (Overboost 23.1 psi)" in _alarms(events)
+    assert "PANIC" in tw.ost_label.text() and tw.ost_label.styleSheet() == "color:#d64545;font-weight:bold"
+
+
+def test_f12_f9_and_the_toolbar_button_are_live_and_do_the_work(tw, ports):
+    port = _connect(tw, ports)
+    panic, ab = _action(tw, "PANIC"), _action(tw, "A/B")
+    assert panic.shortcut().toString() == "F12" and ab.shortcut().toString() == "F9"
+    button = tw.toolbar.widgetForAction(panic)
+    assert panic.isEnabled() and button is not None and button.isEnabled()
+    assert ab.isEnabled() and _action(tw, "Back to the working").isEnabled()
+    panic.trigger()                                             # what F12 and the button do
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    assert port.emu == SAFE
+    _action(tw, "Back to the working").trigger()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: not tw.panicked)
+    ab.trigger()                                                # F9
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.on_b)
+    assert port.emu == B
+
+
+def test_panic_with_nothing_connected_is_quiet_for_the_watchdog_and_asks_for_a_connection_otherwise(tw, _no_modal_boxes):
+    tw.log.watchdog.panic.emit("Knock")
+    assert _no_modal_boxes == []
+    tw.ostrich_panic()
+    assert _no_modal_boxes == [("information", "Connect the Ostrich first.")]
+
+
+def test_the_warning_no_longer_talks_about_panic_and_the_actions_that_work_are_not_switched_off(tw, ports):
+    _connect(tw, ports)
+    words = tw.hw_banner.text() + " " + tw.hw_banner.toolTip()
+    for gone in ("PANIC", "A/B", "trace", "Back to the working"):
+        assert gone not in words, gone
+    for still in ("Banks", "Copy to bank B", "Compare", "BIN", "One ROM"):
+        assert still in words, still
+    off = [a.text() for a in G._switched_off(tw)]
+    assert len(off) == 7 and not any(t.startswith(("PANIC", "A/B", "Back to the working", "Show where")) for t in off)
+    assert not any(c.title.startswith(("Ostrich > PANIC", "Ostrich > A/B")) and type(c.run).__name__ == "partial"
+                   for c in tw.commands())
+
+
+# ======================================================================== the bank check after a bind: stale results
+def test_a_bank_check_that_a_disconnect_overtook_is_not_applied(tw, ports, _no_modal_boxes, monkeypatch):
+    from tsmec.hw import session
+
+    entered, go = threading.Event(), threading.Event()
+    real = session._HANDLERS[HW.CheckBanks]
+
+    def slow(self, cmd):                                        # on the worker: hold the check until the GUI says so
+        entered.set()
+        assert go.wait(BACKSTOP)
+        return real(self, cmd)
+    monkeypatch.setitem(session._HANDLERS, HW.CheckBanks, slow)
+    ports.good_banks = False                                    # so that applying it would show a box
+    try:
+        assert tw._ostrich_open("")
+        _until(entered.is_set)                                  # the bind's answer has to be delivered first
+        _no_modal_boxes.clear()
+        tw.ostrich_disconnect()
+        go.set()
+        _drain(tw)
+    finally:
+        go.set()
+    assert [k for k, _ in _no_modal_boxes] == [] and tw._bank_bad == {}
+
+
+def test_banks_checked_ignores_an_older_generation_and_replaces_the_verdicts_for_the_current_one(tw, ports):
+    _connect(tw, ports)
+    res = HW.BankVerdicts({SAFE: "its checksum is bad", B: None}, {})
+    tw._banks_checked(tw._hw_gen - 1, (SAFE, B), SAFE, res)
+    assert tw._bank_bad == {SAFE: None, B: None}
+    tw._banks_checked(tw._hw_gen, (SAFE, B), SAFE, res)
+    assert tw._bank_bad == {SAFE: "its checksum is bad", B: None}
+
+
+def test_no_bank_check_without_banks_and_the_old_verdicts_do_not_outlive_the_link(tw, ports):
+    _connect(tw, ports)
+    tw._bank_bad = {SAFE: "it's blank"}
+    tw.ostrich_disconnect()
+    assert tw._bank_bad == {}
+    _connect(tw, ports, 2)
+    assert tw._bank_bad == {SAFE: None, B: None}
+    import dataclasses
+    tw._hw_info_now = dataclasses.replace(tw._hw_info_now, has_banks=False)
+    tw._check_banks_async()
+    assert tw._bank_bad == {}
+
+
+# ======================================================================== the trace
+def _addr_of(tw, name="MPSHFT"):
+    d = tw.tune.cal.by_name[name].data[0]
+    return {id(x): a for a, x in ost.cal_layout(tw.tune.cal)}[id(d)]
+
+
+@pytest.fixture
+def marks(tw, monkeypatch):
+    """What the window paints as 'the ECU is reading here': every `set_trace` call, with the thread it ran on."""
+    got = []
+    monkeypatch.setattr(tw.tune, "set_trace", lambda m: got.append((dict(m), threading.get_ident())))
+    return got
+
+
+def _trace_on(tw, quiet_timer=True):
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    assert not tw.trace_act.isEnabled()                         # off until the Ostrich has answered
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.trace_timer.isActive())
+    assert tw.trace_act.isEnabled()
+    if quiet_timer:
+        tw.trace_timer.setInterval(3_600_000)                   # the test ticks by hand: no poll behind its back
+
+
+def test_trace_starts_polls_and_stops_on_the_worker(tw, ports, marks):
+    port = _connect(tw, ports)
+    marks.clear()
+    port.hits += [_addr_of(tw)] * 16                            # the worker is idle and no trace runs: nothing reads this yet
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(marks))        # the 200 ms timer polls by itself
+    assert port.trace is not None
+    (active, thread) = marks[0]
+    assert active and thread == threading.get_ident()           # painted on the GUI thread
+    assert port.thread_ids.isdisjoint({threading.get_ident()})
+    tw.ostrich_trace(False)
+    assert not tw.trace_timer.isActive() and not tw.trace_act.isEnabled()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: marks[-1][0] == {})
+    assert port.trace is None and tw.trace_act.isEnabled()
+
+
+def test_trace_needs_an_ostrich_with_a_trace_and_a_tune(tw, ports, _no_modal_boxes):
+    import dataclasses
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)                                      # nothing connected
+    assert not tw.trace_act.isChecked() and _no_modal_boxes[-1] == ("information", "Connect the Ostrich with a tune open first.")
+    _connect(tw, ports)
+    tw._hw_info_now = dataclasses.replace(tw._hw_info_now, name="One ROM", can_trace=False)
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    assert not tw.trace_act.isChecked() and _no_modal_boxes[-1][1].startswith("A One ROM can't show where the ECU is reading")
+
+
+def test_the_trace_menu_item_waits_for_the_answer_so_a_start_cannot_pile_up_behind_a_start(tw, ports, sent):
+    port = _connect(tw, ports)
+    sent.clear()
+    port.hold()
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    assert port.reached.wait(BACKSTOP) and not tw.trace_act.isEnabled()
+    tw.trace_act.trigger()                                      # a disabled action does nothing: no second command
+    assert [type(c).__name__ for c, _t in sent] == ["TraceStart"]
+    port.release()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.trace_timer.isActive())
+    assert tw.trace_act.isEnabled() and tw.trace_act.isChecked()
+
+
+def test_switching_the_trace_off_before_the_start_is_answered_never_starts_the_polls(tw, ports, marks):
+    port = _connect(tw, ports)
+    port.hold()
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    assert port.reached.wait(BACKSTOP)
+    tw.trace_act.setChecked(False)                              # the menu item is off for clicks, but a script can do this
+    port.release()
+    _drain(tw)
+    assert not tw.trace_timer.isActive()
+
+
+def test_a_start_that_a_disconnect_overtook_does_not_start_the_polls(tw, ports):
+    port = _connect(tw, ports)
+    port.hold()
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    assert port.reached.wait(BACKSTOP)
+    tw.ostrich_disconnect()
+    port.release()
+    _drain(tw)
+    assert not tw.trace_timer.isActive() and not tw.trace_act.isChecked() and tw.trace_act.isEnabled()
+
+
+def test_trace_handlers_drop_what_belongs_to_another_link_or_state(tw, ports, marks):
+    """Each guard on its own, called directly (the end to end tests above reach most of them through two at once)."""
+    _connect(tw, ports)
+    _trace_on(tw)
+    marks.clear()
+    hits = HW.TraceHits((_addr_of(tw),) * 4)
+    tw._trace_polled(tw._hw_gen - 1, hits)                      # a poll of an older link or tune
+    assert marks == []
+    tw.trace_timer.stop()
+    tw._trace_polled(tw._hw_gen, hits)                          # a poll that arrives after the trace was switched off
+    assert marks == []
+    tw.trace_timer.start(3_600_000)
+    tw._trace_polled(tw._hw_gen, hits)
+    tw._trace_polled(tw._hw_gen, hits)                          # the same answer again (a merged waiter): once
+    assert len(marks) == 1
+    tw.trace_timer.stop()
+    tw.trace_act.setChecked(True)
+    tw.trace_act.setEnabled(False)
+    tw._trace_started(tw._hw_session + 1, HW.Done())            # a start answered for another link
+    assert not tw.trace_timer.isActive() and tw.trace_act.isEnabled()
+    tw.trace_act.setChecked(False)
+    tw._trace_started(tw._hw_session, HW.Done())                # a start answered after the item was switched off
+    assert not tw.trace_timer.isActive()
+    tw._trace_stopped(tw._hw_session + 1, HW.Done())
+    assert len(marks) == 1                                      # a stop answered for another link clears nothing
+    tw._trace_stopped(tw._hw_session, HW.Done())
+    assert marks[-1][0] == {}
+
+
+def test_a_stale_trace_failure_shows_nothing(tw, ports, _no_modal_boxes):
+    _connect(tw, ports)
+    bad = HW.HwFailure("device said no", "OstrichError")
+    tw._trace_poll_failed(tw._hw_gen - 1, bad)
+    tw._trace_cmd_failed(tw._hw_session + 1, bad)
+    assert _no_modal_boxes == [] and tw._hw_connected()
+    tw.trace_act.setChecked(True)
+    tw.trace_act.setEnabled(False)
+    tw._trace_cmd_failed(tw._hw_session, HW.HwFailure("Hardware busy: nothing was sent.", "Busy", fatal=False))
+    assert not tw.trace_act.isChecked() and tw.trace_act.isEnabled() and _no_modal_boxes == []     # not asked: say so
+    assert tw.statusBar().currentMessage() == "Hardware busy: nothing was sent."
+    tw.trace_act.setChecked(True)
+    tw._trace_cmd_failed(tw._hw_session, HW.HwFailure("A newer command replaced this one.", "Superseded", fatal=False))
+    assert tw.trace_act.isChecked() and _no_modal_boxes == []        # a command that never ran is not a fault
+    tw.trace_act.setChecked(False)
+    for kind in ("Dropped", "Superseded", "Cancelled", "Closed", "Busy"):      # a poll that never ran is not a fault
+        tw._trace_poll_failed(tw._hw_gen, HW.HwFailure("never sent", kind, fatal=False))
+    assert _no_modal_boxes == [] and tw._hw_connected()
+
+
+def test_a_failing_poll_ends_the_trace_and_the_link_with_one_box(tw, ports, _no_modal_boxes, monkeypatch):
+    _connect(tw, ports)
+    _trace_on(tw)
+    monkeypatch.setattr(ost.Ostrich, "trace_hits", lambda self, *a: (_ for _ in ()).throw(ost.OstrichError("lost")))
+    tw._trace_tick()
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: not tw._hw_connected())
+    assert not tw.trace_timer.isActive() and not tw.trace_act.isChecked()
+    (box,) = _critical(_no_modal_boxes)
+    assert box == "Ostrich error: lost\n\nLive updates are off until you reconnect."
+
+
+def test_a_failing_start_ends_the_link_and_gives_the_menu_item_back(tw, ports, _no_modal_boxes):
+    port = _connect(tw, ports)
+    port.hold()
+    tw.trace_act.setChecked(True)
+    tw.ostrich_trace(True)
+    assert port.reached.wait(BACKSTOP)
+    port.pull()
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: not tw._hw_connected())
+    assert not tw.trace_act.isChecked() and tw.trace_act.isEnabled() and not tw.trace_timer.isActive()
+    assert len(_critical(_no_modal_boxes)) == 1
+
+
+def test_polls_that_pile_up_behind_a_busy_worker_are_one_queued_poll_and_one_answer(tw, ports, marks, monkeypatch):
+    port = _connect(tw, ports)
+    _trace_on(tw)
+    marks.clear()
+    polled = []
+    addr = _addr_of(tw)
+    monkeypatch.setattr(ost.Ostrich, "trace_hits", lambda self, *a: polled.append(threading.get_ident()) or [addr] * 4)
+    _hold_a_push(tw, port)
+    for _ in range(10):
+        tw._trace_tick()
+    (entry,) = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.TracePoll)]
+    assert len(entry.tickets) == 10                             # ten ticks, one queued poll, a waiter each
+    _let_go(tw, port, lambda: bool(marks))
+    _drain(tw)
+    assert len(polled) == 1 and len(marks) == 1                 # the device was asked once, the window painted once
+    assert polled[0] == tw.hw.executor.worker.thread_ident
+
+
+def test_a_poll_in_flight_and_a_queued_one_are_the_most_there_ever_is(tw, ports, marks, monkeypatch):
+    _connect(tw, ports)
+    _trace_on(tw)
+    polled, inside, gate = [], threading.Event(), threading.Event()
+
+    def held(self, *a):
+        polled.append(1)
+        if len(polled) == 1:
+            inside.set()
+            assert gate.wait(BACKSTOP)
+        return []
+    monkeypatch.setattr(ost.Ostrich, "trace_hits", held)
+    tw._trace_tick()
+    assert inside.wait(BACKSTOP)                                # the first poll is in flight, blocked inside the device call
+    for _ in range(5):
+        tw._trace_tick()
+    queued = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.TracePoll)]
+    assert len(queued) == 1 and len(queued[0].tickets) == 5
+    gate.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: len(polled) == 2 and tw.hw.executor.worker.queue.queued() == [])
+    _drain(tw)                                                  # (a sentinel would have replaced a queued poll: not before)
+    assert len(polled) == 2                                     # the one in flight and the one behind it
+
+
+def test_a_poll_is_dropped_quietly_while_other_work_waits(tw, ports, marks, monkeypatch):
+    port = _connect(tw, ports)
+    _trace_on(tw)
+    marks.clear()
+    called = []
+    monkeypatch.setattr(ost.Ostrich, "trace_hits", lambda self, *a: called.append(1) or [])
+    done = Resolved(tw.hw)
+    _hold_a_push(tw, port)
+    _edit(tw, 2)                                                # a second push waits behind the first
+    tw.statusBar().clearMessage()
+    tw._trace_tick()
+    done.wait(1)                                                # the poll is refused at once: 'Dropped'
+    (poll,) = [t for t in done.tickets if isinstance(t.cmd, HW.TracePoll)]
+    assert poll.failure.kind == "Dropped"
+    assert tw.statusBar().currentMessage() == "" and tw._hw_connected() and marks == []
+    _let_go(tw, port, lambda: tw.live.in_sync())
+    _drain(tw)
+    assert called == []
+
+
+def test_a_poll_in_flight_when_the_trace_is_switched_off_paints_nothing(tw, ports, marks, monkeypatch):
+    port = _connect(tw, ports)
+    _trace_on(tw)
+    marks.clear()
+    addr = _addr_of(tw)
+    inside, gate = threading.Event(), threading.Event()
+
+    def held(self, *a):
+        inside.set()
+        assert gate.wait(BACKSTOP)
+        return [addr] * 4
+    monkeypatch.setattr(ost.Ostrich, "trace_hits", held)
+    tw._trace_tick()
+    assert inside.wait(BACKSTOP)
+    tw.ostrich_trace(False)                                     # off: the timer stops now, the stop waits behind the poll
+    gate.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(marks) and tw.trace_act.isEnabled())
+    assert [m for m, _t in marks] == [{}]                       # only the clearing, never the late hits
+    assert port.trace is None
+
+
+def test_a_poll_answer_that_a_disconnect_overtook_is_not_painted(tw, ports, marks, monkeypatch):
+    port = _connect(tw, ports)
+    _trace_on(tw)
+    addr = _addr_of(tw)
+    inside, gate = threading.Event(), threading.Event()
+
+    def held(self, *a):
+        inside.set()
+        assert gate.wait(BACKSTOP)
+        return [addr] * 4
+    monkeypatch.setattr(ost.Ostrich, "trace_hits", held)
+    tw._trace_tick()
+    assert inside.wait(BACKSTOP)
+    tw.ostrich_disconnect()
+    n = len(marks)                                              # the disconnect itself cleared the marks
+    gate.set()
+    _drain(tw)
+    assert len(marks) == n and marks[-1][0] == {} and not tw.trace_timer.isActive()
+    assert port.trace is None and port.closed                   # and the worker stopped the trace and closed the port
+
+
+def test_disconnecting_with_a_trace_running_stops_it_on_the_device_and_clears_the_marks(tw, ports, marks):
+    port = _connect(tw, ports)
+    _trace_on(tw)
+    tw.ostrich_disconnect()
+    assert not tw.trace_timer.isActive() and not tw.trace_act.isChecked() and marks[-1][0] == {}
+    _drain(tw)
+    assert port.trace is None and port.closed and b"t" in port.frames       # the soft stop went out before the close
+    assert tw.hw.executor.worker.queue.queued() == []
+
+
+def test_panic_while_the_trace_runs_pauses_and_restarts_the_trace_around_the_switch(tw, ports, marks):
+    """The driver pauses a streaming trace around any other command (`_untraced`); the PANIC must still get through."""
+    port = _connect(tw, ports)
+    _trace_on(tw)
+    tw.ostrich_panic("overboost")
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    assert port.emu == SAFE and port.trace is not None and tw.trace_timer.isActive()
+
+
+# ======================================================================== flag off
+def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(window, _no_modal_boxes):
+    w = window[0]
+    assert not w._threaded and w._hw_switching == 0
+    assert w._ostrich_open("")
+    w.ostrich_panic("overboost")
+    w.ostrich_ab()
+    w.ostrich_resume()
+    w.trace_act.setChecked(True)
+    w.ostrich_trace(True)
+    assert w._hw_switching == 0 and w.resume_act.isEnabled() and w.ab_act.isEnabled() and w.trace_act.isEnabled()
+    w.ostrich_trace(False)
+    w.ostrich_disconnect()
