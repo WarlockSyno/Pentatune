@@ -185,6 +185,7 @@ def test_ci_starts_the_windowed_exe_on_the_real_windows_platform():
     assert step["if"] == "runner.os == 'Windows'" and step["shell"] == "pwsh"
     assert "env" not in step and "$env:QT_QPA_PLATFORM" not in step["run"]
     assert "HasExited" in step["run"] and "Stop-Process" in step["run"]
+    assert "MainWindowTitle" in step["run"] and "throw" in step["run"]      # waits for the real main window
     assert steps.index(step) > steps.index(next(s for s in steps if "tsmec.spec" in str(s.get("run", ""))))
 
 

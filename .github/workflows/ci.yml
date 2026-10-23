@@ -49,15 +49,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # pentatune.exe is the windowed (GUI-subsystem) exe: only start it, and kill it after 8 s. QT_QPA_PLATFORM is
-          # deliberately not set, so qwindows loads; the offscreen platform (release.yml smoke, check_all) never would.
+          # pentatune.exe is the windowed (GUI-subsystem) exe: start it and wait (up to 60 s) for its main window, whose
+          # title is "Pentatune <version>"; a startup error box has another title. QT_QPA_PLATFORM is deliberately not
+          # set, so qwindows loads; the offscreen platform (release.yml smoke, check_all) never would.
           $p = Start-Process -FilePath dist\pentatune\pentatune.exe -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
-          # Evidence only, never a failure: a startup error box keeps the process alive, and its window has a handle too.
-          $p.Refresh()
-          Write-Host "GUI main window handle: $($p.MainWindowHandle), title: '$($p.MainWindowTitle)'"
+          $title = ""
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
+            $p.Refresh()
+            $title = $p.MainWindowTitle
+            if ($title -like "Pentatune [0-9]*") { break }
+          }
+          Write-Host "GUI main window handle: $($p.MainWindowHandle), title: '$title' after $($i + 1) s"
           Stop-Process -Id $p.Id -Force
+          if ($title -notlike "Pentatune [0-9]*") { throw "no Pentatune main window within 60 s (title: '$title')" }
       # ~215 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
