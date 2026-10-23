@@ -501,6 +501,7 @@ class BanksDialog(QDialog):
         """`hw`: the HardwareService (a device that is already open is wrapped in one)."""
         super().__init__(parent)
         self.hw = hw if isinstance(hw, HardwareService) else HardwareService.for_device(hw, self)
+        self._threaded = hasattr(self.hw.executor, "current_session")
         self.setWindowTitle("Ostrich banks")
         s = _settings()
         lay = QVBoxLayout(self)
@@ -548,7 +549,11 @@ class BanksDialog(QDialog):
         try:
             fn()
         except Exception as e:
-            QMessageBox.critical(self, "Ostrich", str(e))
+            failure = getattr(e, "failure", None)
+            if failure is not None and failure.kind == "BankRefused":
+                QMessageBox.warning(self, "Banks", failure.message)
+            else:
+                QMessageBox.critical(self, "Ostrich", str(e))
             return False
         finally:
             QApplication.restoreOverrideCursor()
@@ -588,7 +593,7 @@ class BanksDialog(QDialog):
         if QMessageBox.question(self, "Banks", f"Replace the safe bank ({dst}) with a copy of bank {src}?") \
                 != QMessageBox.Yes:
             return
-        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(dst, img))):
+        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(dst, img, forbid_running_bank=self._threaded))):
             QMessageBox.information(self, "Banks", f"Bank {self.work.value()} copied to bank {self.safe.value()}.")
 
     def _load(self):
@@ -603,7 +608,7 @@ class BanksDialog(QDialog):
             return
         if not self._running_check(self.safe.value()):
             return
-        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(self.safe.value(), img))):
+        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(self.safe.value(), img, forbid_running_bank=self._threaded))):
             QMessageBox.information(self, "Banks", f"{Path(path).name} written to bank {self.safe.value()}.")
 
     def _ok(self):

@@ -98,6 +98,7 @@ class WriteRom:
     """Write a whole 32K image to the working bank and verify it."""
     image: bytes
     work_bank: int
+    forbid_running_bank: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,12 +124,14 @@ class ReadBank:
 class WriteBank:
     bank: int
     image: bytes
+    forbid_running_bank: bool = False
 
 
 @dataclass(frozen=True)
 class CopyBank:
     src: int
     dst: int
+    forbid_running_bank: bool = False
 
 
 @dataclass(frozen=True)

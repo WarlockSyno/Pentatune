@@ -753,17 +753,12 @@ def test_panic_with_nothing_connected_is_quiet_for_the_watchdog_and_asks_for_a_c
     assert _no_modal_boxes == [("information", "Connect the Ostrich first.")]
 
 
-def test_the_warning_no_longer_talks_about_panic_and_the_actions_that_work_are_not_switched_off(tw, ports):
+def test_slice5_bulk_actions_are_no_longer_switched_off(tw, ports):
     _connect(tw, ports)
-    words = tw.hw_banner.text() + " " + tw.hw_banner.toolTip()
-    for gone in ("PANIC", "A/B", "trace", "Back to the working"):
-        assert gone not in words, gone
-    for still in ("Banks", "Copy to bank B", "Compare", "BIN", "One ROM"):
-        assert still in words, still
-    off = [a.text() for a in G._switched_off(tw)]
-    assert len(off) == 7 and not any(t.startswith(("PANIC", "A/B", "Back to the working", "Show where")) for t in off)
-    assert not any(c.title.startswith(("Ostrich > PANIC", "Ostrich > A/B")) and type(c.run).__name__ == "partial"
-                   for c in tw.commands())
+    assert not hasattr(tw, "hw_banner")
+    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working",
+                "Write BIN", "Read BIN", "One ROM: save")
+    assert all(a.isEnabled() for a in tw.ostrich_menu.actions() if a.text().startswith(prefixes))
 
 
 # ----- a bank nobody has checked yet (review finding F3) -----
@@ -775,7 +770,7 @@ def check_held(monkeypatch):
     entered, go = threading.Event(), threading.Event()
     real = session._HANDLERS[HW.CheckBanks]
 
-    def slow(self, cmd):                                        # on the worker
+    def slow(self, cmd):
         entered.set()
         assert go.wait(BACKSTOP)
         return real(self, cmd)

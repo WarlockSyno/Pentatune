@@ -624,9 +624,7 @@ HW_THREADED_ENV = "TSMEC_HW_THREADED"     # "1": run Ostrich traffic on the hard
 HW_SHUTDOWN_MS = 5000
 # Ostrich menu entries that need the bulk commands (S7 slice 5): off when threaded. The trace, PANIC, Back to the
 # working bank and A/B run on the worker since slice 4b.
-_THREADED_OFF = ("Connect a One ROM", "Compare with", "Banks", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
-HW_THREADED_WARNING = ("Threaded hardware mode (experimental): Banks, Copy to bank B, Compare, BIN read/write and One ROM "
-                       "are unavailable")
+_THREADED_OFF = ()
 # Banks (and with it the fix for a bad bank) is switched off with the flag on (S7 slice 5): the refusal texts say so
 _BANKS_OFF = "Banks is switched off with TSMEC_HW_THREADED: restart Pentatune without it, then "
 _BANKS_OFF_SHORT = "Banks is off with TSMEC_HW_THREADED: restart Pentatune without it, then "
@@ -1848,6 +1846,7 @@ class MainWindow(QMainWindow):
             executor = ThreadedExecutor()
             self.hw = HardwareService(self, executor=executor)
             executor.link_lost.connect(self._hw_link_lost)
+            self.hw.progress.connect(self._hw_progressed)
             # A worker QThread still running at exit aborts the process (design 8.5, 8.7). closeEvent joins it, but a
             # window that is never closed (QApplication.quit(), deleteLater(), a script that just ends) would not:
             # join it at exit as well. The complete protocol is slice 6 (open question 9).
@@ -1881,17 +1880,6 @@ class MainWindow(QMainWindow):
         self.health.setFlat(True)
         self.health.setToolTip("Show or hide the safety checks")
         self.health.clicked.connect(self.toggle_checks)
-        if self._threaded:
-            # The Banks dialog, Copy to bank B, Compare, BIN read/write and the One ROM are refused on this path until
-            # slice 5 (design 8.11): say so for as long as a device is connected, in a place the 15 s status messages
-            # cannot cover
-            self.hw_banner = QLabel(HW_THREADED_WARNING)
-            self.hw_banner.setStyleSheet("color:white;background:#b03030;font-weight:bold;padding:1px 8px")
-            self.hw_banner.setToolTip("TSMEC_HW_THREADED=1 is set. Banks, Copy to bank B, Compare with the open tune, Write "
-                                      "BIN, Read BIN and the One ROM do nothing in this mode. Restart without "
-                                      "TSMEC_HW_THREADED to get them back.")
-            self.hw_banner.setVisible(False)
-            self.statusBar().addPermanentWidget(self.hw_banner)
         for wdg in (self.health, self.tuning_badge, self.ecu_light, self.wb_light, self.ost_light, self.ost_label):
             self.statusBar().addPermanentWidget(wdg)
         self.lights_timer = QTimer(self)
@@ -2085,12 +2073,6 @@ class MainWindow(QMainWindow):
         act(m, "One ROM: save live changes to its flash (key off)...", self.onerom_commit)
         m.addSeparator()
         act(m, "Disconnect", self.ostrich_disconnect)
-        if self._threaded:
-            for a in m.actions():
-                if a.text().startswith(_THREADED_OFF):
-                    a.setEnabled(False)
-                    a.setToolTip("Not available with the threaded hardware worker yet (TSMEC_HW_THREADED)")
-                    self._hw_off_actions.append(a)
         m = self.menuBar().addMenu("&Build")
         act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
         m = self.menuBar().addMenu("&Help")
@@ -2719,14 +2701,12 @@ class MainWindow(QMainWindow):
         return self._hw_info_now if self._threaded else self.hw.info()
 
     def _hw_unsupported(self, what: str) -> bool:
-        """Threaded mode only: say that `what` is not available yet (S7 slice 5) and return True."""
-        if not self._threaded:
-            return False
-        from . import eventlog
-        msg = f"{what} is not available with the threaded hardware worker yet (TSMEC_HW_THREADED); nothing done"
-        eventlog.add("ostrich", msg)
-        self.statusBar().showMessage(msg, 15000)
-        return True
+        """Compatibility hook retained for callers from the slice-4 experimental path."""
+        return False
+
+    def _hw_progressed(self, ticket, done: int, total: int, text: str) -> None:
+        """Keep the latest worker progress available without adding the slice-6 busy widget."""
+        self._last_hw_progress = (ticket, done, total, text, threading.get_ident())
 
     def _busy_ports(self) -> dict[str, str]:
         """Links open right now: their roles don't move and their ports are never probed."""
@@ -2866,12 +2846,43 @@ class MainWindow(QMainWindow):
         self._connects_pending -= 1
         self._connecting = self._connects_pending > 0
 
+    def _onerom_open_async(self):
+        """Threaded: open a One ROM on the worker, then use the same bind/result guards as Ostrich."""
+        self.ostrich_disconnect()
+        self._hw_gen += 1
+        gen = self._hw_gen
+        self._connects_pending += 1
+        self._connecting = True
+        self.hw.submit(HW.ConnectOneRom(), on_result=partial(self._onerom_connected, gen),
+                       on_failure=partial(self._onerom_connect_failed, gen))
+        self._hw_session = self.hw.executor.current_session
+        return True
+
+    def _onerom_connected(self, gen: int, result):
+        self._connect_settled()
+        if gen != self._hw_gen:
+            return
+        self._hw_info_now = result.info
+        self._ost_port = ""
+        self.ost_label.setText(f"{result.info.name} {result.info.version}: connected")
+        from . import eventlog
+        from .keepawake import AWAKE
+        eventlog.add("connect", f"One ROM {result.info.version} connected over USB")
+        AWAKE.hold("ostrich")
+        if self.tune.cal:
+            self._bind_ostrich()
+
+    def _onerom_connect_failed(self, gen: int, failure):
+        self._connect_settled()
+        if gen != self._hw_gen or failure.kind in _REFUSAL_KINDS:
+            return
+        QMessageBox.critical(self, "One ROM", f"Couldn't connect: {failure}")
+
     def _connected(self, gen: int, port: str, result):
         self._connect_settled()
         if gen != self._hw_gen:         # a disconnect or a newer connect overtook it; that one closes this link
             return
         self._hw_info_now = result.info
-        self.hw_banner.setVisible(True)
         self._ost_port = port
         if port:
             self._remember_ostrich(port)
@@ -3081,21 +3092,26 @@ class MainWindow(QMainWindow):
 
     def ostrich_compare(self) -> list[str] | None:
         """Read the Ostrich again (read-only) and compare it with the open tune, table by table."""
-        if self._hw_unsupported("Compare"):
-            return None
         from ..cal import editstate
         from ..ostrich import ROM_SIZE
         if not self.live:
             QMessageBox.information(self, "Ostrich", "Open a tune and connect the Ostrich first.")
             return None
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        gen = self._hw_gen
+        if not self._threaded:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            self.live.image = bytearray(self.hw.run_blocking(HW.ReadRom(self._banks()[0], ROM_SIZE, refresh=True)).image)
+            image = self.hw.run_blocking(HW.ReadRom(self._banks()[0], ROM_SIZE, refresh=True)).image
         except Exception as e:
-            QApplication.restoreOverrideCursor()
-            self._ostrich_failed(e)
+            if not self._threaded:
+                QApplication.restoreOverrideCursor()
+            self._ostrich_failed(e, disconnect_first=self._threaded)
             return None
-        QApplication.restoreOverrideCursor()
+        if not self._threaded:
+            QApplication.restoreOverrideCursor()
+        if gen != self._hw_gen or self.live is None:
+            return None
+        self.live.image = bytearray(image)
         names = sorted(editstate.differing(self.tune.cal, editstate.image_values(self.tune.cal, bytes(self.live.image))))
         self._ost_values()
         self._ost_status()
@@ -3169,8 +3185,8 @@ class MainWindow(QMainWindow):
     def onerom_connect(self):
         """Connect a One ROM over USB through the `onerom` tool; it then works like the Ostrich (live
         updates, compare, read-back verify), without banks or trace."""
-        if self._hw_unsupported('One ROM'):
-            return False
+        if self._threaded:
+            return self._onerom_open_async()
         self.ostrich_disconnect()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -3192,17 +3208,19 @@ class MainWindow(QMainWindow):
     def onerom_commit(self):
         """Save what the One ROM serves now to its flash, so it survives a key-off. It restarts while
         doing so (the ECU sees no ROM for a moment), so the key has to be off."""
-        if self._hw_unsupported('One ROM'):
-            return
         info = self._hw_info()
         if info is None or info.has_banks:
             QMessageBox.information(self, "One ROM", "Connect a One ROM first (Ostrich > Connect a One ROM).")
             return
         from ..ostrich import bank_problem
+        gen, session = self._hw_gen, self._hw_session
         try:
             img = self.hw.run_blocking(HW.ReadRom()).image
         except Exception as e:
-            self._ostrich_failed(e)
+            self._ostrich_failed(e, disconnect_first=self._threaded)
+            return
+        if gen != self._hw_gen or session != self._hw_session or self._hw_info() is None:
+            self.statusBar().showMessage("One ROM save cancelled: the connection or tune changed", 8000)
             return
         why = bank_problem(img)
         if why:
@@ -3212,14 +3230,24 @@ class MainWindow(QMainWindow):
                                 "so the ECU sees no ROM for a moment. Save the image it serves now to its flash?") \
                 != QMessageBox.Yes:
             return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        # The modal question is a real second phase. Do not commit a stale proposal after a tune load,
+        # disconnect, or reconnect was serviced by the nested GUI event loop.
+        if gen != self._hw_gen or session != self._hw_session or self._hw_info() is None:
+            self.statusBar().showMessage("One ROM save cancelled: the connection or tune changed", 8000)
+            return
+        if not self._threaded:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             ok = self.hw.run_blocking(HW.OneRomCommit(img)).ok     # saved, back up and serving, read back
         except Exception as e:
-            QApplication.restoreOverrideCursor()
-            self._ostrich_failed(e)
+            if not self._threaded:
+                QApplication.restoreOverrideCursor()
+            self._ostrich_failed(e, disconnect_first=self._threaded)
             return
-        QApplication.restoreOverrideCursor()
+        if not self._threaded:
+            QApplication.restoreOverrideCursor()
+        if gen != self._hw_gen or session != self._hw_session:
+            return
         from . import eventlog
         eventlog.add("write", "One ROM: live image saved to its flash" + ("" if ok else " (read-back differs!)"))
         if not ok:
@@ -3228,8 +3256,6 @@ class MainWindow(QMainWindow):
         self._ost_status("saved to flash" if ok else "read-back differs")
 
     def ostrich_banks(self):
-        if self._hw_unsupported('Banks'):
-            return
         if self._no_banks("Banks"):
             return
         if not self._hw_connected():
@@ -3451,8 +3477,6 @@ class MainWindow(QMainWindow):
 
     def ostrich_copy_b(self, confirm: bool = True):
         """Copy the working bank to bank B, so B keeps this version while you change A."""
-        if self._hw_unsupported("Copy to bank B"):
-            return
         if self._no_banks("Copy to bank B"):
             return
         if not self._hw_connected():
@@ -3474,10 +3498,14 @@ class MainWindow(QMainWindow):
             self.ostrich_push(manual=True)      # B gets what the tune holds now
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            self.hw.run_blocking(HW.CopyBank(work, b))
+            self.hw.run_blocking(HW.CopyBank(work, b, forbid_running_bank=self._threaded))
         except Exception as e:
             QApplication.restoreOverrideCursor()
-            self._ostrich_failed(e)
+            failure = getattr(e, "failure", None)
+            if failure is not None and failure.kind == "BankRefused":
+                QMessageBox.warning(self, "Banks", f"Copy not done: {failure.message}.")
+            else:
+                self._ostrich_failed(e, disconnect_first=self._threaded)
             return
         QApplication.restoreOverrideCursor()
         getattr(self, "_bank_bad", {}).pop(b, None)     # verified copy of the working bank
@@ -3650,8 +3678,6 @@ class MainWindow(QMainWindow):
             self.ostrich_disconnect()
 
     def ostrich_write_bin(self):
-        if self._hw_unsupported('Write BIN'):
-            return
         if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
@@ -3665,14 +3691,20 @@ class MainWindow(QMainWindow):
         work = self._banks()[0]
         if not self.preflight(f"Write to Ostrich bank {work}", img):
             return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        gen = self._hw_gen
+        if not self._threaded:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            self.hw.run_blocking(HW.WriteRom(img, work))
+            self.hw.run_blocking(HW.WriteRom(img, work, forbid_running_bank=False))
         except Exception as e:
-            QApplication.restoreOverrideCursor()
-            self._ostrich_failed(e)
+            if not self._threaded:
+                QApplication.restoreOverrideCursor()
+            self._ostrich_failed(e, disconnect_first=self._threaded)
             return
-        QApplication.restoreOverrideCursor()
+        if not self._threaded:
+            QApplication.restoreOverrideCursor()
+        if gen != self._hw_gen:
+            return
         self.statusBar().showMessage(f"Wrote and verified {Path(path).name} on the Ostrich", 6000)
         from . import eventlog
         eventlog.add("write", f"Wrote and verified {Path(path).name} on the Ostrich")
@@ -3685,18 +3717,19 @@ class MainWindow(QMainWindow):
             self._bind_ostrich()
 
     def ostrich_read_bin(self):
-        if self._hw_unsupported('Read BIN'):
-            return
         if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
         path, _ = QFileDialog.getSaveFileName(self, "Save Ostrich ROM as", "ostrich.bin", "ROM image (*.bin)")
         if not path:
             return
+        gen = self._hw_gen
         try:
             img = self.hw.run_blocking(HW.ReadRom(self._banks()[0])).image
         except Exception as e:
-            self._ostrich_failed(e)
+            self._ostrich_failed(e, disconnect_first=self._threaded)
+            return
+        if gen != self._hw_gen:
             return
         try:
             atomic_write(path, img)
@@ -3719,7 +3752,6 @@ class MainWindow(QMainWindow):
             if self._hw_info_now is not None or self._connects_pending:
                 self._hw_info_now = None
                 self.hw.submit(HW.Disconnect(), on_result=self._disconnected)    # also drops a queued Connect
-            self.hw_banner.setVisible(False)
         elif self._hw_connected():
             self._disconnected(self.hw.run_blocking(HW.Disconnect()))   # stops any trace, closes the link, drops the device
         from .keepawake import AWAKE

@@ -90,6 +90,7 @@ class HardwareWorker(QThread):
     link_lost = Signal(int, object, object)  # session id, the HwFailure, the Disconnected facts (or None)
     busy_changed = Signal(bool, str, bool)  # busy, label (the command's class name), cancellable
     idle = Signal()                         # the queue ran dry
+    progress = Signal(object, int, int, str)  # ticket, completed, total, human label
 
     def __init__(self, session: DeviceSession | None = None, parent=None, cap: int = Q.CAP):
         super().__init__(parent)
@@ -182,7 +183,8 @@ class HardwareWorker(QThread):
             if starts and self.device_session.device is not None:
                 self._close_device()            # a connect over an open link: release the old one first
                 self.session_id = None
-            result = self.device_session.execute(cmd)
+            result = self.device_session.execute(
+                cmd, progress=lambda done, total, text: self._progress(entry, done, total, text))
         except BaseException as e:              # BaseException: slice 3's OperationCancelled is one
             log.debug("hardware command %s failed", type(cmd).__name__, exc_info=True)
             failure = HwFailure.from_exception(e)
@@ -219,6 +221,10 @@ class HardwareWorker(QThread):
             self.busy_changed.emit(False, "", False)
             if not self.queue.busy:
                 self.idle.emit()
+
+    def _progress(self, entry: Q.Entry, done: float, total: int, text: str) -> None:
+        for ticket in entry.tickets:
+            self.progress.emit(ticket, int(done), int(total), text)
 
     def crashed(self, entry: Q.Entry) -> None:
         """The loop itself failed on `entry` (a bug here, not a device error): do not leave its tickets pending."""

@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 5): with `TSMEC_HW_THREADED=1`, bulk ROM operations, the Banks dialog and the One ROM two-phase save run through the worker; block progress is relayed to the GUI thread, with the default path unchanged.
 - Internal (#19, S7 slice 4b review F8): the flag-off tests explicitly clear `TSMEC_HW_THREADED`, so an exported threaded flag cannot change their inline characterisation.
 - Internal (#19, S7 slice 4b review F4): when building the worker-side bank re-check raises, threaded mode now carries `BankCheck(None, 0, why)` instead of raising; the worker still reads the bank and refuses a blank or corrupt target with the normal message.
 - Internal (#19, S7 slice 4b mutation survivors M37 and M08): a threaded-window test refuses a valid-checksum bank with a different firmware build against the working bank; a queue test refuses a trace poll while an urgent bank switch is queued.

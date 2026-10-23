@@ -398,22 +398,21 @@ def _critical(boxes):
     return [text for kind, text in boxes if kind == "critical"]
 
 
-def test_threaded_window_keeps_a_visible_warning_for_as_long_as_a_device_is_connected(tw, ports):
-    assert tw.hw_banner.isHidden()                      # nothing connected: nothing to warn about
+def test_threaded_bulk_actions_are_not_hidden_by_a_slice4_warning(tw, ports):
     _connect(tw, ports)
-    assert not tw.hw_banner.isHidden() and tw.hw_banner.text() == BANNER
-    assert tw.hw_banner.parent() is tw.statusBar()      # a permanent status-bar widget: the 15 s messages cannot cover it
+    assert not hasattr(tw, "hw_banner")
+    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working",
+                "Write BIN", "Read BIN", "One ROM: save")
+    assert all(a.isEnabled() for a in tw.ostrich_menu.actions() if a.text().startswith(prefixes))
     tw.ostrich_disconnect()
-    assert tw.hw_banner.isHidden()
     _connect(tw, ports, 2)
-    assert not tw.hw_banner.isHidden()
 
 
-def test_the_warning_is_hidden_again_when_the_link_is_lost(tw, ports):
+def test_threaded_link_loss_has_no_stale_slice4_warning_widget(tw, ports):
     _connect(tw, ports)
-    assert not tw.hw_banner.isHidden()
+    assert not hasattr(tw, "hw_banner")
     tw.hw.executor.link_lost.emit(tw.hw.executor.current_session, HW.HwFailure("cable out", "SerialException"), None)
-    assert tw.hw_banner.isHidden()
+    assert not hasattr(tw, "hw_banner")
 
 
 def test_flag_off_window_has_no_threaded_warning(flag_off_window):
@@ -545,29 +544,21 @@ def _switched_off(w):
     return [a for a in w.ostrich_menu.actions() if a.text().startswith(_THREADED_OFF)]
 
 
-def test_palette_entries_of_the_switched_off_actions_say_why_instead_of_doing_nothing(tw):
-    off = _switched_off(tw)
-    assert len(off) == 7 and not any(a.isEnabled() for a in off)
-    commands = tw.commands()
-    for a in off:
-        text = a.text().replace("&", "")
-        (cmd,) = [c for c in commands if c.title.startswith(f"Ostrich > {text}")]
-        tw.statusBar().clearMessage()
-        cmd.run()
-        shown = tw.statusBar().currentMessage()
-        assert text in shown and "not available with the threaded hardware worker" in shown, (text, shown)
+def test_palette_entries_of_the_slice5_actions_are_live(tw):
+    assert _switched_off(tw) == []
+    titles = [c.title for c in tw.commands()]
+    assert any(t.startswith("Ostrich > Banks") for t in titles)
 
 
-def test_palette_runs_the_refusal_through_the_real_box(tw):
+def test_palette_runs_a_slice5_action_without_the_old_refusal(tw):
     from PySide6.QtCore import Qt
 
-    tw.statusBar().clearMessage()
     tw.command_palette()
     tw.palette_box.edit.setText("Ostrich Banks")
     rows = [tw.palette_box.list.item(i).data(Qt.UserRole).title for i in range(tw.palette_box.list.count())]
     tw.palette_box.list.setCurrentRow(next(i for i, t in enumerate(rows) if t.startswith("Ostrich > Banks")))
     tw.palette_box.run_current()
-    assert "not available with the threaded hardware worker" in tw.statusBar().currentMessage()
+    assert "not available with the threaded hardware worker" not in tw.statusBar().currentMessage()
     assert tw.palette_box.isHidden()
 
 
@@ -784,36 +775,13 @@ def no_dialogs(monkeypatch):
     return opened
 
 
-def test_every_switched_off_action_is_disabled_and_its_handler_refuses(tw, ports, monkeypatch, no_dialogs):
-    port = _connect(tw, ports)
-    submitted = []
-    real_submit, real_blocking = tw.hw.submit, tw.hw.run_blocking
-    monkeypatch.setattr(tw.hw, "submit", lambda cmd, *a, **k: submitted.append(cmd) or real_submit(cmd, *a, **k))
-    monkeypatch.setattr(tw.hw, "run_blocking", lambda cmd: submitted.append(cmd) or real_blocking(cmd))
-    handlers = {
-        "Connect a One ROM": tw.onerom_connect,
-        "Compare with": tw.ostrich_compare,
-        "Banks": tw.ostrich_banks,
-        "Copy the working": tw.ostrich_copy_b,
-        "Write BIN": tw.ostrich_write_bin,
-        "Read BIN": tw.ostrich_read_bin,
-        "One ROM: save": tw.onerom_commit,
-    }
-    off = _switched_off(tw)
-    assert len(off) == len(handlers)
-    frames = len(port.frames)
-    for action in off:
-        key = next(k for k in handlers if action.text().startswith(k))
-        # the menu item (and with it its shortcut) and the toolbar button are disabled
-        assert not action.isEnabled(), action.text()
-        widget = tw.toolbar.widgetForAction(action)
-        assert widget is None or not widget.isEnabled(), action.text()
-        # and calling the handler anyway (the palette, a script, an old shortcut) does nothing but say so
-        tw.statusBar().clearMessage()
-        handlers[key]()
-        assert "not available with the threaded hardware worker" in tw.statusBar().currentMessage(), action.text()
-    assert submitted == [] and no_dialogs == [] and len(port.frames) == frames
-    assert tw._hw_connected() and tw.live is not None
+def test_every_slice5_action_is_enabled_and_no_handler_refuses(tw):
+    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working",
+                "Write BIN", "Read BIN", "One ROM: save")
+    actions = [a for a in tw.ostrich_menu.actions() if a.text().startswith(prefixes)]
+    assert len(actions) == 7
+    assert all(a.isEnabled() for a in actions)
+    assert all(not tw._hw_unsupported(a.text()) for a in actions)
 
 
 def test_the_window_never_reads_the_device_through_the_service_when_threaded(tw, ports, monkeypatch):

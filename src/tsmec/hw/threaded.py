@@ -122,6 +122,7 @@ class ThreadedExecutor(QObject):
             w.link_lost.connect(self.link_lost, q)
             w.busy_changed.connect(self.busy_changed, q)
             w.idle.connect(self.idle, q)
+            w.progress.connect(self._progressed, q)
             self._worker = w
             w.start()
         return w
@@ -129,6 +130,11 @@ class ThreadedExecutor(QObject):
     def _settle_closed(self, ticket) -> None:
         if not ticket.done:
             ticket.failure, ticket.done = refusal(Q.CLOSED), True
+
+    @Slot(object, int, int, str)
+    def _progressed(self, ticket, done: int, total: int, text: str) -> None:
+        if not self._closed and self._service is not None:
+            self._service.progress.emit(ticket, done, total, text)
 
     @Slot(object)
     def _resolved(self, ticket) -> None:

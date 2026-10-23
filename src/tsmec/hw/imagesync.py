@@ -112,10 +112,19 @@ def push_runs(dev, image: bytearray, want: bytes, account: Callable[[int], None]
 class ImageSync:
     """The device and what it holds. Built by reading the whole ROM; pushes need only the tune's bytes."""
 
-    def __init__(self, dev):
+    def __init__(self, dev, progress: Callable | None = None):
         self.dev = dev
         self.chkfix = checksum.MP_TUNER_FIX     # MP Tuner's correction byte, free in every T-SMEC build
-        self.image = bytearray(dev.read_rom(ROM_SIZE))
+        if progress is None:
+            image = dev.read_rom(ROM_SIZE)
+        else:
+            try:
+                image = dev.read_rom(ROM_SIZE, progress=progress)
+            except TypeError as e:
+                if "unexpected keyword argument" not in str(e) or "progress" not in str(e):
+                    raise
+                image = dev.read_rom(ROM_SIZE)
+        self.image = bytearray(image)
         self.bytes_sent = 0
 
     def firmware_ok(self) -> bool:

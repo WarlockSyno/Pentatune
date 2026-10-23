@@ -355,20 +355,23 @@ class Ostrich:
     # ----- bulk -----
     @_op
     @_untraced
-    def read_rom(self, size: int = ROM_SIZE) -> bytes:
+    def read_rom(self, size: int = ROM_SIZE, progress=None) -> bytes:
         out = bytearray()
-        for addr in range(0x10000 - size, 0x10000, BLOCK):
+        total = size // BLOCK
+        for i, addr in enumerate(range(0x10000 - size, 0x10000, BLOCK), 1):
             req = bytes([ord("Z"), ord("R"), BLOCK >> 8, addr >> 16, (addr >> 8) & 0xFF])
             self._pwrite(req + bytes([_cs(req)]))
             data = self._read(BLOCK + 1, f"read {addr:#06x}")
             if _cs(data[:-1]) != data[-1]:
                 raise OstrichError(f"read {addr:#06x}: checksum mismatch")
             out += data[:-1]
+            if progress:
+                progress(i, total, f"block {i} of {total}")
         return bytes(out)
 
     @_op
     @_untraced
-    def write_rom(self, image: bytes, verify: bool = True) -> None:
+    def write_rom(self, image: bytes, verify: bool = True, progress=None) -> None:
         size = len(image)
         if size % BLOCK or size > 0x10000:
             raise OstrichError(f"image size {size} is not a whole number of 4K blocks")
@@ -379,6 +382,8 @@ class Ostrich:
             for i, off in enumerate(range(0, size, BLOCK), 1):
                 started = i
                 self._write_block_once_more(base + off, image[off:off + BLOCK], i, total)
+                if progress:
+                    progress(i, total, f"block {i} of {total}")
         except Exception:
             raise
         except OperationCancelled as e:     # abort(): never retried; say what the Ostrich may hold now
@@ -544,33 +549,33 @@ class Ostrich:
 
     @_op
     @_untraced
-    def write_bank(self, n: int, image: bytes, verify: bool = True) -> None:
+    def write_bank(self, n: int, image: bytes, verify: bool = True, progress=None) -> None:
         """Write a whole BIN into bank n, leaving the R/W bank where it was."""
         before = self.rw_bank()
         with self._on_bank(before):
             self.set_rw_bank(n)
             if self.rw_bank() != n:       # never write into a bank we didn't mean to
                 raise OstrichError(f"asked for bank {n} but the Ostrich reports bank {self.rw_bank()}; nothing written")
-            self.write_rom(image, verify)
+            self.write_rom(image, verify, progress=progress) if progress is not None else self.write_rom(image, verify)
 
     @_op
     @_untraced
-    def copy_bank(self, src: int, dst: int, verify: bool = True) -> None:
+    def copy_bank(self, src: int, dst: int, verify: bool = True, progress=None) -> None:
         """Copy one bank's 32K image to another, leaving the R/W bank where it was."""
         before = self.rw_bank()
         with self._on_bank(before):
             self.set_rw_bank(src)
-            img = self.read_rom()
-        self.write_bank(dst, img, verify)
+            img = self.read_rom(progress=progress) if progress is not None else self.read_rom()
+        self.write_bank(dst, img, verify, progress=progress) if progress is not None else self.write_bank(dst, img, verify)
 
     @_op
     @_untraced
-    def read_bank(self, n: int) -> bytes:
+    def read_bank(self, n: int, progress=None) -> bytes:
         """Read bank n's 32K image, leaving the R/W bank where it was."""
         before = self.rw_bank()
         with self._on_bank(before):
             self.set_rw_bank(n)
-            return self.read_rom()
+            return self.read_rom(progress=progress) if progress is not None else self.read_rom()
 
     @contextmanager
     def _on_bank(self, before: int):

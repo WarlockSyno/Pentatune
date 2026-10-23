@@ -186,8 +186,11 @@ class OneRom:
         return data
 
     @_op
-    def read_rom(self, size: int = ROM_SIZE) -> bytes:
-        return self.read(ROM_BASE + ROM_SIZE - size, size)
+    def read_rom(self, size: int = ROM_SIZE, progress=None) -> bytes:
+        out = self.read(ROM_BASE + ROM_SIZE - size, size)
+        if progress:
+            progress(1, 1, "block 1 of 1")
+        return out
 
     def _poke(self, *args: str, timeout: float = 20.0) -> None:
         try:
@@ -208,7 +211,7 @@ class OneRom:
             raise OneRomError(f"verify failed at {addr:#06x}")
 
     @_op
-    def write_rom(self, image: bytes, verify: bool = True) -> None:
+    def write_rom(self, image: bytes, verify: bool = True, progress=None) -> None:
         """Make the served image `image` (live, RAM only): only the bytes that differ go over."""
         if len(image) != ROM_SIZE:
             raise ValueError("expected a 32K image")
@@ -218,6 +221,8 @@ class OneRom:
         self._poke("--address", "0", "--input", str(src), "--delta", timeout=120)
         if verify and self.read_rom() != bytes(image):
             raise OneRomError("verify failed after writing the image")
+        if progress:
+            progress(1, 1, "block 1 of 1")
 
     def commit(self, image: bytes, verify: bool = True) -> None:
         """Save `image` to the board's flash so it survives power-off. The board restarts and stops

@@ -57,6 +57,7 @@ class InlineExecutor:
 class HardwareService(QObject):
     result = Signal(object)         # the resolved Ticket, on success
     failed = Signal(object)         # the resolved Ticket, on failure
+    progress = Signal(object, int, int, str)  # ticket, completed, total, human label
 
     def __init__(self, parent=None, executor=None):
         super().__init__(parent)

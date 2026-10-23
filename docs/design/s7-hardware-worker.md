@@ -1326,3 +1326,57 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
 - **F9, merged PANICs were reported once per waiter.** Told once per queue entry (8.11.2).
 - **F8, flag-off tests inherited an exported threaded flag.** The five tests that assert the old inline window explicitly clear `TSMEC_HW_THREADED`; no skip budget or production behavior changes.
 - **F10, a watchdog PANIC during a reconnect vanished.** Alarm line, status line and one box per connect (8.11.5).
+
+
+### 8.12 Slice 5 as built (bulk ROM operations, Banks and One ROM, `TSMEC_HW_THREADED=1`)
+
+Status: built and tested with synthetic tunes, simulated Ostrich ports and a fake One ROM runner. The flag remains
+exactly opt-in (`TSMEC_HW_THREADED=1`); the default executor and flag-off wire path are unchanged. Nothing was run on
+hardware or Windows. Claims below use the design labels: OBSERVED is covered by Linux tests, INFERRED is a code/design
+consequence, and UNKNOWN needs hardware or Windows evidence.
+
+#### 8.12.1 Worker-backed actions
+
+| Action | Threaded path | Result and guard |
+|---|---|---|
+| Compare with the open tune | `ReadRom` through `run_blocking` | The GUI applies the image only while the bind generation is current. |
+| Write BIN / Read BIN | `WriteRom` / `ReadRom` through `run_blocking` | File dialogs and preflight stay on the GUI; all device calls stay on the worker. |
+| Copy working bank to B | `CopyBank` through `run_blocking` | The destination running-bank check is repeated by the worker immediately before the copy. |
+| Banks dialog | `GetBanks`, `ReadBank`, `WriteBank` through `run_blocking` | `_running_check` remains a friendly early refusal; `WriteBank` is authoritative for TOCTOU. |
+| Bank check | `CheckBanks` | Per-bank reads and verdicts remain on the worker; results are generation-guarded. |
+| One ROM connect | `ConnectOneRom`, then `Bind` | `DeviceInfo` and the image cross the boundary; no live `OneRom` object is exposed to the GUI. |
+| One ROM save | `ReadRom` -> GUI key-off question -> `OneRomCommit` | The proposal is checked against session and tune generation after the modal decision. Commit is uncancellable. |
+
+The action refusal list and permanent slice-4 warning are removed because these flows now have worker implementations.
+The hardware-check dialog remains inline as specified in section 8.11.5; it is not part of this slice.
+
+#### 8.12.2 Progress and error semantics
+
+`HardwareService.progress(ticket, done, total, text)` is delivered to GUI-thread receivers. Ostrich block loops accept an
+optional callback, defaulting to `None`, and report labels such as `block 3 of 8`; the default `None` path does not add
+wire traffic or change driver messages. Bank reads report their block progress and bank phase. The busy widget and
+cancel button remain slice 6 work.
+
+`HwFailure.message` is still `str(exception)` without rewriting. In particular, `RomWriteError`, `PushError`, verify
+failures and the S6 mixed-old/new-byte text cross the worker unchanged. `BankRefused` is non-fatal and leaves the link
+open. Cancellable reads and bulk writes still use the slice-3 abort seam; `OneRomCommit` is excluded from the worker's
+cancellable command set and `abort()` returns false while its `program` call is in flight.
+
+#### 8.12.3 Two-phase One ROM save
+
+The GUI reads the served image on the worker, validates it, opens the existing key-off question, then submits one
+`OneRomCommit(image)` command. The worker performs `program`, re-detects the restarted board, and reads back the image
+before returning `Committed(ok)`. A disconnect, reconnect or tune generation change during the question drops the stale
+proposal and sends no commit. A commit already in flight ignores `abort`; the fake-runner test observes completion and
+the post-program scan/read order.
+
+#### 8.12.4 Flag-off and safety boundary
+
+Inline mode continues to use the old command payloads by default: progress callbacks are omitted, and the new worker-only
+running-bank fields are false unless the threaded dialog path sets them. GUI prechecks remain for friendly wording, but a
+threaded `WriteBank` or `CopyBank` rechecks the destination on the worker immediately before device write traffic. This
+closes the Banks dialog `_running_check` TOCTOU gap without treating a GUI check as authoritative.
+
+OBSERVED on Linux: worker progress handlers run on the GUI thread, fake-port calls run only on the worker, stale One ROM
+proposals are not committed, and no QThread remains after the threaded fixtures close. UNKNOWN: real Ostrich timings,
+real One ROM restart/flash behavior, Windows serial cancellation/close behavior, and all hardware safety outcomes.
