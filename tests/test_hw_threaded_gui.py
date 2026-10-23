@@ -541,3 +541,16 @@ def test_flag_off_palette_is_untouched(window):
     assert not w._threaded
     for c in w.commands():
         assert type(c.run).__name__ != "partial", c.title        # no refusal wrapper anywhere
+
+
+def test_closing_forgets_the_connects_whose_results_will_never_be_delivered(tw, ports):
+    ports.hold_new = True
+    assert tw._ostrich_open("")
+    port = ports.get(1)
+    assert port.reached.wait(BACKSTOP)                  # the worker is inside the connect
+    assert tw._connects_pending == 1 and tw._connecting is True
+    ports.close()                                       # let it finish: its result will meet a closed executor
+    tw.tune.dirty = False
+    tw.close()
+    assert not tw.hw.executor.worker.isRunning()
+    assert tw._connects_pending == 0 and tw._connecting is False

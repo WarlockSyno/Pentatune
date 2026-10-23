@@ -3795,9 +3795,18 @@ class MainWindow(QMainWindow):
         finally:
             # Whatever failed above, a window that is going away must not leave the worker running: an unjoined
             # QThread aborts the process at exit. (An event that stays ignored keeps the window, and the link.)
-            if self._threaded and ev.isAccepted() and self.hw.shutdown(HW_SHUTDOWN_MS):
-                atexit.unregister(self.hw.executor.shutdown)
+            if self._threaded and ev.isAccepted():
+                self._hw_stop()
         ev.accept()
+
+    def _hw_stop(self) -> bool:
+        """Threaded: stop and join the worker. The executor delivers nothing after this, so a Connect still in
+        flight will never settle: it no longer counts as pending."""
+        joined = self.hw.shutdown(HW_SHUTDOWN_MS)
+        self._connects_pending, self._connecting = 0, False
+        if joined:
+            atexit.unregister(self.hw.executor.shutdown)    # nothing left for the exit hook to do
+        return joined
 
 
 def apply_preferences(app) -> None:
