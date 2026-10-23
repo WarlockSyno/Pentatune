@@ -313,6 +313,16 @@ def test_no_panic_is_ever_superseded_except_by_a_later_panic(seed):
             assert any(kind[u][0] and kind[u][1] == sess and u > t for u in kind), f"PANIC {t} dropped by a non-PANIC"
 
 
+
+def test_a_poll_is_refused_while_a_switch_is_queued():
+    """Mutation M08: if the URGENT list is omitted from the poll guard, a LOW poll queues behind a PANIC."""
+    q, rec = make()
+    q.submit("panic", panic(1), 1)
+    s = q.submit("poll", C.TracePoll(), 1)
+    assert (s.accepted, s.reason) == (False, Q.DROPPED) and len(q) == 1 and rec.calls == []
+    assert [e.tickets for e in drain(q)] == [["panic"]]
+
+
 def test_trace_start_and_stop_cancel_each_other_while_queued():
     q, rec = make()
     q.submit("start", C.TraceStart(0x8000, 0x80FF), 1)
