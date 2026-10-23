@@ -186,7 +186,7 @@ def _drain(w):
         if last is not None and ticket.id == last + 1:
             # A result is delivered before queue.done; wait for the worker's
             # actual idle transition before asserting action state.
-            wait_for((w.hw.idle,), lambda: not w.hw.executor.busy)
+            wait_for((w.hw.idle,), lambda: not w.hw.executor.busy and not w._hw_busy)
             return
         last = ticket.id
 
