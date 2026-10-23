@@ -1831,7 +1831,8 @@ class MainWindow(QMainWindow):
         else:
             self.hw = HardwareService(self)
         self._hw_info_now = None             # threaded: the DeviceInfo of the Connected result, None when not connected
-        self._hw_gen = 0                     # bumped by connect, bind, disconnect and a fatal failure: older results are stale
+        self._hw_gen = 0                     # bumped by connect, bind and disconnect: older results are stale
+        self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
@@ -2801,6 +2802,7 @@ class MainWindow(QMainWindow):
         self._connecting = True         # until the result is delivered: the 5 s port scan must not probe a port the worker is opening
         self.hw.submit(HW.Connect(port, img), on_result=partial(self._connected, self._hw_gen, port),
                        on_failure=partial(self._connect_failed, self._hw_gen, quiet))
+        self._hw_session = self.hw.executor.current_session     # a `link_lost` of any other session is not this link's
         return True
 
     def _connect_settled(self):
@@ -2899,7 +2901,7 @@ class MainWindow(QMainWindow):
             self.live = ImageView(self.tune.cal, result.image)
             self.trace_map = TraceMap(self.tune.cal)
         except Exception as e:
-            self._ostrich_failed(e)
+            self._ostrich_failed(e, disconnect_first=True)
             return
         self._after_bind(ask)
 
@@ -3281,7 +3283,7 @@ class MainWindow(QMainWindow):
         try:
             cmd = HW.Push(binimage.cal_bytes(self.live.cal), self.live.probes, manual)
         except Exception as e:       # an unencodable datum used to surface from push() into _ostrich_failed
-            self._ostrich_failed(e)
+            self._ostrich_failed(e, disconnect_first=self._threaded)
             return
         gen = self._hw_gen
         self.hw.submit(cmd, on_result=partial(self._pushed, manual, gen), on_failure=partial(self._hw_failed, gen))
@@ -3307,21 +3309,28 @@ class MainWindow(QMainWindow):
         if failure.kind in _BUSY_KINDS:
             self.statusBar().showMessage(failure.message, 8000)
             return
-        self._hw_gen += 1       # the other waiters of this failure arrive while its box is open: they are stale
-        self._ostrich_failed(failure)
+        self._ostrich_failed(failure, disconnect_first=True)
 
     def _hw_link_lost(self, session, failure, disconnected):
-        """The worker closed the device after a fatal failure whose ticket nobody was left to hear (or an abort)."""
-        if self._hw_info_now is None:
+        """The worker closed the device after a fatal failure whose ticket nobody was left to hear (or an abort).
+        The ticket that failed reports the same event, and the window drops the link when it does (below): a relay
+        for a session that is not the current connection is the echo of one already reported, or an older link's."""
+        if session != self._hw_session:
             return
-        self._hw_gen += 1
-        self._ostrich_failed(failure)
+        self._ostrich_failed(failure, disconnect_first=True)
 
-    def _ostrich_failed(self, e):
+    def _ostrich_failed(self, e, disconnect_first: bool = False):
+        """Log it, tell the user, drop the link. `disconnect_first` (threaded only): the box is modal and the
+        worker's signals keep arriving while it is open, the other waiters of this failure and its link_lost
+        relay. They must find the window already disconnected (older generation, no current session), or each
+        would open a box of its own."""
         from . import eventlog
         eventlog.add("fault", f"Ostrich error: {e}")
+        if disconnect_first:
+            self.ostrich_disconnect()
         QMessageBox.critical(self, "Ostrich", f"Ostrich error: {e}\n\nLive updates are off until you reconnect.")
-        self.ostrich_disconnect()
+        if not disconnect_first:
+            self.ostrich_disconnect()
 
     def ostrich_write_bin(self):
         if self._hw_unsupported('Write BIN'):
@@ -3387,6 +3396,7 @@ class MainWindow(QMainWindow):
         self.panicked = False
         if self._threaded:
             self._hw_gen += 1       # every result still in flight is stale
+            self._hw_session = 0
             if self._hw_info_now is not None or self._connects_pending:
                 self._hw_info_now = None
                 self.hw.submit(HW.Disconnect(), on_result=self._disconnected)    # also drops a queued Connect

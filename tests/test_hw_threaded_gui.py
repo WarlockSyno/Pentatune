@@ -237,3 +237,66 @@ def test_disconnect_drops_stale_push_result_without_attribute_error(tw, ports, _
     done.wait(2)                    # the stale push result and the disconnect result have both been delivered
     assert tw.live is None and not tw._hw_connected()
     assert not _no_modal_boxes
+
+
+def _record_boxes(monkeypatch, run_while_open=None):
+    """Replace the critical box with one that records its text and keeps the GUI event loop running while it is
+    'open', as a real modal box does. The suite's `_no_modal_boxes` returns at once, so a second box that only
+    appears because events were delivered inside the first one's modal loop can never show up with it."""
+    from PySide6.QtWidgets import QMessageBox
+
+    boxes = []
+
+    def critical(*args, **kwargs):
+        boxes.append(args[2])
+        if run_while_open is not None and len(boxes) == 1:      # a second box (a bug) must not wait for the first
+            run_while_open()
+        return QMessageBox.Ok
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(critical))
+    return boxes
+
+
+def test_cable_pull_mid_push_shows_one_error_box_even_while_the_box_is_open(tw, ports, monkeypatch):
+    """The failed push and the worker's link_lost relay are one event: one box, not two. The relay arrives while
+    the first box is open (it is modal; here the stub runs the event loop until the relay has been delivered)."""
+    port = _connect(tw, ports)
+    relayed = []
+    tw.hw.executor.link_lost.connect(lambda *args: relayed.append(args))     # after the window's own slot
+    boxes = _record_boxes(monkeypatch, lambda: wait_for((tw.hw.executor.link_lost,), lambda: bool(relayed)))
+    port.hold()
+    _edit(tw, 1)
+    assert port.reached.wait(BACKSTOP)
+    port.pull()
+    wait_for((tw.hw.executor.link_lost, tw.hw.failed), lambda: bool(relayed) and not tw._hw_connected())
+    assert len(boxes) == 1 and "expected 1 bytes, got 0 (timeout)" in boxes[0]
+    assert relayed, "the worker's link_lost relay never arrived: the test did not exercise the race"
+    assert not tw._hw_connected() and tw.live is None
+
+
+def test_waiters_of_one_failure_that_arrive_while_its_box_is_open_are_stale(tw, ports, monkeypatch):
+    """Coalesced pushes all hear the same failure; they are delivered one after the other, the later ones while the
+    first one's box is open. Only the first may open a box."""
+    _connect(tw, ports)
+    failure = HW.HwFailure("write failed (fake)", "SerialException", fatal=True)
+    gen = tw._hw_gen
+    boxes = _record_boxes(monkeypatch, lambda: [tw._hw_failed(gen, failure) for _ in range(3)])
+    tw._hw_failed(gen, failure)
+    assert len(boxes) == 1
+    assert not tw._hw_connected()
+
+
+def test_link_lost_is_wired_and_acts_only_for_the_current_session(tw, ports, _no_modal_boxes):
+    _connect(tw, ports)
+    first = tw.hw.executor.current_session
+    tw.ostrich_disconnect()
+    _connect(tw, ports, 2)
+    second = tw.hw.executor.current_session
+    assert second != first
+    gone = HW.HwFailure("cable out", "SerialException", fatal=True)
+    tw.hw.executor.link_lost.emit(first, gone, None)         # the first link's late relay: not this connection
+    assert tw._hw_connected() and tw.live is not None and not _no_modal_boxes
+    tw.hw.executor.link_lost.emit(second, gone, None)        # through the real signal: the window's slot is wired
+    assert _no_modal_boxes == [("critical", "Ostrich error: cable out\n\nLive updates are off until you reconnect.")]
+    assert not tw._hw_connected() and tw.live is None
+    tw.hw.executor.link_lost.emit(second, gone, None)        # the window already gave that link up: nothing more
+    assert len(_no_modal_boxes) == 1

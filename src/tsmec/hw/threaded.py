@@ -57,6 +57,11 @@ class ThreadedExecutor(QObject):
     def worker(self) -> HardwareWorker | None:
         return self._worker
 
+    @property
+    def current_session(self) -> int:
+        """The id the last `Connect` started (0: none yet). Read on the GUI thread, which is where it is set."""
+        return self._current_session
+
     def run(self, session, ticket) -> bool:
         """Queue `ticket.cmd` for the worker. True: the ticket resolves later, through `_resolved`."""
         if self._closed:
