@@ -90,14 +90,16 @@ def test_the_default_executor_is_inline_and_no_thread_exists_until_a_command_is_
     svc.deleteLater()
 
 
-def test_nothing_in_the_app_selects_the_threaded_machinery():
+def test_only_main_selects_threaded_machinery_behind_the_flag():
     import tsmec
     root = Path(tsmec.__file__).parent
+    main = (root / "app" / "main.py").read_text(encoding="utf-8")
+    assert "ThreadedExecutor" in main and "TSMEC_HW_THREADED" in main
     for f in root.rglob("*.py"):
-        if "hw" in f.relative_to(root).parts[:1]:
+        if "hw" in f.relative_to(root).parts[:1] or f == root / "app" / "main.py":
             continue
         text = f.read_text(encoding="utf-8")
-        for word in ("ThreadedExecutor", "HardwareWorker", "hw.threaded", "hw.worker", "hw.queue", "TSMEC_HW"):
+        for word in ("HardwareWorker", "hw.threaded", "hw.worker", "hw.queue"):
             assert word not in text, (f.relative_to(root), word)
 
 

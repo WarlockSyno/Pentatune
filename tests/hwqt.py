@@ -100,3 +100,28 @@ def run_zero_timers(n: int) -> int:
     QTimer.singleShot(0, tick)
     loop.exec()
     return count
+
+
+def wait_for(signals, pred, backstop_ms: int = BACKSTOP_MS) -> None:
+    """Run a local event loop until `pred()` holds, re-checking it after each of `signals` (bound to GUI-thread
+    emitters, so the checks run on this thread); a single-shot timer is only the failure backstop."""
+    if pred():
+        return
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(loop.quit)
+
+    def check(*_args):
+        if pred():
+            loop.quit()
+    for sg in signals:
+        sg.connect(check)
+    timer.start(backstop_ms)
+    try:
+        loop.exec()
+    finally:
+        timer.stop()
+        for sg in signals:
+            sg.disconnect(check)
+    assert pred(), "timed out waiting for the condition"

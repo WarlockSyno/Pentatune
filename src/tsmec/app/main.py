@@ -618,6 +618,13 @@ class _Pump(QObject):
 
 
 SIM = "Simulated data"
+HW_THREADED_ENV = "TSMEC_HW_THREADED"     # "1": run Ostrich traffic on the hardware worker thread (S7 slice 4a)
+HW_SHUTDOWN_MS = 5000
+# Ostrich menu entries that need the bulk commands, the trace or the bank switches (S7 slices 4b, 5): off when threaded
+_THREADED_OFF = ("Connect a One ROM", "Compare with", "Show where the ECU", "Banks", "PANIC", "Back to the working",
+                 "A/B", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
+_REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # `hw.worker.refusal`: the command never ran
+_BUSY_KINDS = ("Busy", "Dropped")
 LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
 
 
@@ -1814,7 +1821,19 @@ class MainWindow(QMainWindow):
         self.panicked = False
         self.on_b = False
         self.tune.edited.connect(lambda: self.ostrich_push(manual=False))
-        self.hw = HardwareService(self)      # the only way this window reaches the Ostrich or a One ROM
+        # the only way this window reaches the Ostrich or a One ROM. TSMEC_HW_THREADED=1 (and nothing else) puts a
+        # worker thread behind it (S7 slice 4a, experimental, default off).
+        self._threaded = os.environ.get(HW_THREADED_ENV) == "1"
+        if self._threaded:
+            from ..hw.threaded import ThreadedExecutor
+            self.hw = HardwareService(self, executor=ThreadedExecutor())
+            self.hw.executor.link_lost.connect(self._hw_link_lost)
+        else:
+            self.hw = HardwareService(self)
+        self._hw_info_now = None             # threaded: the DeviceInfo of the Connected result, None when not connected
+        self._hw_gen = 0                     # bumped by connect, bind, disconnect and a fatal failure: older results are stale
+        self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
+        self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
         self.ost_label = QLabel("Ostrich: not connected")
         self.tuning_badge = ui9.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
@@ -2021,6 +2040,11 @@ class MainWindow(QMainWindow):
         act(m, "One ROM: save live changes to its flash (key off)...", self.onerom_commit)
         m.addSeparator()
         act(m, "Disconnect", self.ostrich_disconnect)
+        if self._threaded:
+            for a in m.actions():
+                if a.text().startswith(_THREADED_OFF):
+                    a.setEnabled(False)
+                    a.setToolTip("Not available with the threaded hardware worker yet (TSMEC_HW_THREADED)")
         m = self.menuBar().addMenu("&Build")
         act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
         m = self.menuBar().addMenu("&Help")
@@ -2434,7 +2458,7 @@ class MainWindow(QMainWindow):
         else:
             self.wb_light.set("off", "Wideband", f"Wideband on {wb}, not running" if wb
                               else "No serial wideband set (Tools > Serial wideband)")
-        if not self.hw.connected:
+        if not self._hw_connected():
             found = self.settings.value("ost_port", "")
             self.ost_light.set("off", "Ostrich", f"Ostrich found on {found}, not connected (Ostrich > Connect)"
                                if found else "Ostrich not connected. Click for the Ostrich menu")
@@ -2570,7 +2594,7 @@ class MainWindow(QMainWindow):
         self.tuning_act.setChecked(tuningmode.is_enabled(cal))
         self.undo_panel.set_cal(cal)
         self._title()
-        if self.hw.connected:
+        if self._hw_connected():
             self._bind_ostrich()
         self._restore_tune_view()
 
@@ -2619,17 +2643,39 @@ class MainWindow(QMainWindow):
 
     @property
     def ostrich_dev(self):
-        """The open device. Kept for tests and old callers; this window goes through `self.hw`."""
-        return self.hw.device
+        """The open device. Kept for tests and old callers; this window goes through `self.hw`. None while the
+        hardware worker thread is in use: the device belongs to that thread, and handing it out would invite I/O
+        on the GUI thread (use `self._hw_info()` for what the window may know)."""
+        return None if self._threaded else self.hw.device
 
     @ostrich_dev.setter
     def ostrich_dev(self, dev):
+        if self._threaded:
+            raise RuntimeError("the device belongs to the hardware worker thread (TSMEC_HW_THREADED)")
         self.hw.device = dev
+
+    def _hw_connected(self) -> bool:
+        return self._hw_info_now is not None if self._threaded else self.hw.connected
+
+    def _hw_info(self):
+        """The connected device's `DeviceInfo`, None when not connected. Threaded: the copy from the Connected
+        result, never a read of the worker's device."""
+        return self._hw_info_now if self._threaded else self.hw.info()
+
+    def _hw_unsupported(self, what: str, alarm: bool = False) -> bool:
+        """Threaded mode only: say that `what` is not available yet (S7 slices 4b and 5) and return True."""
+        if not self._threaded:
+            return False
+        from . import eventlog
+        msg = f"{what} is not available with the threaded hardware worker yet (TSMEC_HW_THREADED); nothing done"
+        eventlog.add("alarm" if alarm else "ostrich", msg)
+        self.statusBar().showMessage(msg, 15000)
+        return True
 
     def _busy_ports(self) -> dict[str, str]:
         """Links open right now: their roles don't move and their ports are never probed."""
         busy = {}
-        if self.hw.connected and self._ost_port:
+        if self._hw_connected() and self._ost_port:
             busy["ost"] = self._ost_port
         if self.log.src and self.log.port.currentText() != SIM:
             busy["log"] = self.log.port.currentText()
@@ -2649,10 +2695,10 @@ class MainWindow(QMainWindow):
         roles, busy, tried = portwatch.load(self.settings), self._busy_ports(), set(self._port_tried)
 
         def checked_probe(dev):  # checked again at probe time: a connect may have started since
-            if self.hw.connected or getattr(self, "_hw_check_open", False) or self._connecting:
+            if self._hw_connected() or getattr(self, "_hw_check_open", False) or self._connecting:
                 return None
             return portwatch.probe_ostrich(dev)
-        probe = None if self.hw.connected else checked_probe
+        probe = None if self._hw_connected() else checked_probe
 
         def run():
             try:
@@ -2695,14 +2741,18 @@ class MainWindow(QMainWindow):
     # ----- Ostrich -----
     def ostrich_connect(self, pick: bool = False):
         """Connect to the Ostrich auto-detect found; the port list only if it isn't there (or pick=True)."""
-        from PySide6.QtWidgets import QInputDialog
         from .. import portwatch
-        if self.hw.connected:
+        if self._hw_connected():
             self.ostrich_disconnect()
         if not pick:
             found = portwatch.load(self.settings)["ost"].port
             if found and found in {p.device for p in portwatch.comports()} and self._ostrich_open(found, quiet=True):
                 return
+        self._ostrich_pick_port()
+
+    def _ostrich_pick_port(self):
+        """The port list dialog: probe the likely ports, offer them and the simulator, connect to the choice."""
+        from PySide6.QtWidgets import QInputDialog
         last, last_serial = self.settings.value("ost_port", ""), self.settings.value("ost_serial", "")
         skip = [x for x in (self.settings.value("log_port", ""), self.settings.value("wb_port", ""),
                             *self._busy_ports().values()) if x]
@@ -2725,12 +2775,62 @@ class MainWindow(QMainWindow):
         self._ostrich_open("" if choice.startswith("Simulated") else choice.split()[0])
 
     def _ostrich_open(self, port: str, quiet: bool = False) -> bool:
-        """Open the Ostrich on `port` ("" = simulated). quiet: no error box (the caller falls back to the list)."""
+        """Open the Ostrich on `port` ("" = simulated). quiet: no error box (the caller falls back to the list).
+        Threaded: only starts the connect and returns True; the outcome arrives in `_connected` / `_connect_failed`."""
+        if self._threaded:
+            return self._ostrich_open_async(port, quiet)
         self._connecting = True
         try:
             return self._ostrich_open_inner(port, quiet)
         finally:
             self._connecting = False
+
+    def _ostrich_open_async(self, port: str, quiet: bool) -> bool:
+        self.ostrich_disconnect()
+        try:
+            img = None
+            if not port:
+                from ..ostrich import demo_image
+                img = demo_image(self.tune.cal) if self.tune.cal else None
+        except Exception as e:
+            if not quiet:
+                QMessageBox.critical(self, "Ostrich", f"Couldn't connect: {e}")
+            return False
+        self._hw_gen += 1
+        self._connects_pending += 1
+        self._connecting = True         # until the result is delivered: the 5 s port scan must not probe a port the worker is opening
+        self.hw.submit(HW.Connect(port, img), on_result=partial(self._connected, self._hw_gen, port),
+                       on_failure=partial(self._connect_failed, self._hw_gen, quiet))
+        return True
+
+    def _connect_settled(self):
+        self._connects_pending -= 1
+        self._connecting = self._connects_pending > 0
+
+    def _connected(self, gen: int, port: str, result):
+        self._connect_settled()
+        if gen != self._hw_gen:         # a disconnect or a newer connect overtook it; that one closes this link
+            return
+        self._hw_info_now = result.info
+        self._ost_port = port
+        if port:
+            self._remember_ostrich(port)
+        self.ost_label.setText(f"Ostrich {result.info.version}: connected")
+        from . import eventlog
+        from .keepawake import AWAKE
+        eventlog.add("connect", f"Ostrich {result.info.version} connected on {port or 'the simulator'}")
+        AWAKE.hold("ostrich")
+        if self.tune.cal:
+            self._bind_ostrich()
+
+    def _connect_failed(self, gen: int, quiet: bool, failure):
+        self._connect_settled()
+        if gen != self._hw_gen or failure.kind in _REFUSAL_KINDS:
+            return
+        if quiet:
+            self._ostrich_pick_port()   # the auto-detected port did not answer: offer the list
+        else:
+            QMessageBox.critical(self, "Ostrich", f"Couldn't connect: {failure}")
 
     def _ostrich_open_inner(self, port: str, quiet: bool) -> bool:
         self.ostrich_disconnect()
@@ -2765,6 +2865,8 @@ class MainWindow(QMainWindow):
         return int(self.settings.value("ost_work", 0)), int(self.settings.value("ost_safe", 1))
 
     def _bind_ostrich(self, ask: bool = True):
+        if self._threaded:
+            return self._bind_async(ask)
         from ..cal.cursor import TraceMap
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -2777,6 +2879,31 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._ostrich_failed(e)
             return
+        self._after_bind(ask)
+
+    def _bind_async(self, ask: bool):
+        """Threaded: read the ROM on the worker. The old image and tune are dropped at once, so an edit made
+        meanwhile submits no push (it would diff the wrong tune); `_bound` sets the new baseline."""
+        self._hw_gen += 1
+        self.live = None
+        self._ost_values()
+        self._ost_status("reading the ROM")
+        self.hw.submit(HW.Bind(self._banks()[0]), on_result=partial(self._bound, self._hw_gen, ask),
+                       on_failure=partial(self._hw_failed, self._hw_gen))
+
+    def _bound(self, gen: int, ask: bool, result):
+        if gen != self._hw_gen or self._hw_info_now is None or not self.tune.cal:
+            return                      # a tune load, disconnect or newer bind overtook it
+        from ..cal.cursor import TraceMap
+        try:
+            self.live = ImageView(self.tune.cal, result.image)
+            self.trace_map = TraceMap(self.tune.cal)
+        except Exception as e:
+            self._ostrich_failed(e)
+            return
+        self._after_bind(ask)
+
+    def _after_bind(self, ask: bool):
         bad = self.live.layout_mismatches() if self.live.firmware_ok() else []
         if not self.live.firmware_ok():
             QMessageBox.warning(self, "Ostrich", "The Ostrich doesn't hold a working T-SMEC program (blank, or its "
@@ -2788,7 +2915,8 @@ class MainWindow(QMainWindow):
                                 "land at the wrong address. Open the matching tune, or write a BIN built from this one.")
         elif not self.live.in_sync() and ask:
             self.compare_on_connect()
-        self.check_banks()
+        if not self._threaded:      # the bank check is a bulk read: slice 5
+            self.check_banks()
         self._ost_values()
         self._ost_status()
 
@@ -2797,7 +2925,7 @@ class MainWindow(QMainWindow):
         to them without asking). Warns once per problem."""
         from ..cal import binimage
         self._bank_bad = {}
-        info = self.hw.info()
+        info = self._hw_info()
         if info is None or not self.live or not info.has_banks:
             return self._bank_bad
         work, safe = self._banks()
@@ -2853,6 +2981,8 @@ class MainWindow(QMainWindow):
 
     def ostrich_compare(self) -> list[str] | None:
         """Read the Ostrich again (read-only) and compare it with the open tune, table by table."""
+        if self._hw_unsupported("Compare"):
+            return None
         from ..cal import editstate
         from ..ostrich import ROM_SIZE
         if not self.live:
@@ -2907,7 +3037,7 @@ class MainWindow(QMainWindow):
         return choices
 
     def _ost_status(self, extra: str = ""):
-        info = self.hw.info()
+        info = self._hw_info()
         if info is None:
             self.ost_label.setText("Ostrich: not connected")
             return
@@ -2924,7 +3054,7 @@ class MainWindow(QMainWindow):
 
     def _no_banks(self, what: str, quiet: bool = False) -> bool:
         """True (and says so) when the connected emulator has no banks: a One ROM serves one image."""
-        dev = self.hw.info()
+        dev = self._hw_info()
         if dev is None or dev.has_banks:
             return False
         from . import eventlog
@@ -2937,6 +3067,8 @@ class MainWindow(QMainWindow):
         return True
 
     def onerom_connect(self):
+        if self._hw_unsupported('One ROM'):
+            return False
         """Connect a One ROM over USB through the `onerom` tool; it then works like the Ostrich (live
         updates, compare, read-back verify), without banks or trace."""
         self.ostrich_disconnect()
@@ -2958,9 +3090,11 @@ class MainWindow(QMainWindow):
         return True
 
     def onerom_commit(self):
+        if self._hw_unsupported('One ROM'):
+            return
         """Save what the One ROM serves now to its flash, so it survives a key-off. It restarts while
         doing so (the ECU sees no ROM for a moment), so the key has to be off."""
-        info = self.hw.info()
+        info = self._hw_info()
         if info is None or info.has_banks:
             QMessageBox.information(self, "One ROM", "Connect a One ROM first (Ostrich > Connect a One ROM).")
             return
@@ -2994,16 +3128,20 @@ class MainWindow(QMainWindow):
         self._ost_status("saved to flash" if ok else "read-back differs")
 
     def ostrich_banks(self):
+        if self._hw_unsupported('Banks'):
+            return
         if self._no_banks("Banks"):
             return
-        if not self.hw.connected:
+        if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
         if BanksDialog(self, self.hw).exec() == QDialog.Accepted and self.tune.cal:
             self._bind_ostrich()
 
     def ostrich_panic(self, reason: str = ""):
-        if not self.hw.connected:
+        if self._hw_unsupported("PANIC", alarm=True):
+            return
+        if not self._hw_connected():
             if not reason:
                 QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
@@ -3024,7 +3162,9 @@ class MainWindow(QMainWindow):
                                      + (f" ({reason})" if reason else ""), 15000)
 
     def ostrich_resume(self):
-        if not self.hw.connected or self._no_banks("Back to the working bank"):
+        if self._hw_unsupported('Back to the working bank'):
+            return
+        if not self._hw_connected() or self._no_banks("Back to the working bank"):
             return
         self.hw.submit(HW.SetEmulationBank(self._banks()[0]), on_result=self._resumed, on_failure=self._ostrich_failed)
 
@@ -3040,7 +3180,9 @@ class MainWindow(QMainWindow):
 
     def ostrich_ab(self):
         """Swap the car between the working bank (A) and bank B, to feel the difference back to back."""
-        if not self.hw.connected:
+        if self._hw_unsupported("A/B swap"):
+            return
+        if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
         if self._no_banks("A/B swap"):
@@ -3060,9 +3202,11 @@ class MainWindow(QMainWindow):
 
     def ostrich_copy_b(self, confirm: bool = True):
         """Copy the working bank to bank B, so B keeps this version while you change A."""
+        if self._hw_unsupported("Copy to bank B"):
+            return
         if self._no_banks("Copy to bank B"):
             return
-        if not self.hw.connected:
+        if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
         work, b = self._banks()[0], self._bank_b()
@@ -3094,7 +3238,12 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Bank B ({b}) now holds this version. F9 swaps the car between A and B.", 8000)
 
     def ostrich_trace(self, on: bool):
-        info = self.hw.info()
+        if self._threaded:
+            self.trace_act.setChecked(False)
+            if on:
+                self._hw_unsupported("The trace")
+            return
+        info = self._hw_info()
         if on and info is not None and not info.can_trace:
             self.trace_act.setChecked(False)
             QMessageBox.information(self, info.name, f"A {info.name} can't show where the "
@@ -3134,9 +3283,13 @@ class MainWindow(QMainWindow):
         except Exception as e:       # an unencodable datum used to surface from push() into _ostrich_failed
             self._ostrich_failed(e)
             return
-        self.hw.submit(cmd, on_result=partial(self._pushed, manual), on_failure=self._ostrich_failed)
+        gen = self._hw_gen
+        self.hw.submit(cmd, on_result=partial(self._pushed, manual, gen), on_failure=partial(self._hw_failed, gen))
 
-    def _pushed(self, manual: bool, result):
+    def _pushed(self, manual: bool, gen: int, result):
+        if gen != self._hw_gen or self.live is None or result is self._last_pushed:
+            return          # a tune load or disconnect overtook it, or a coalesced waiter of a result already handled
+        self._last_pushed = result
         n = result.sent
         self.live.image = bytearray(result.image)
         if n:
@@ -3146,6 +3299,24 @@ class MainWindow(QMainWindow):
                          + ("" if manual else " (live update)"))
         self._ost_status(f"sent {n} byte(s)" if n else "")
 
+    def _hw_failed(self, gen: int, failure):
+        """A command failed. Results for an older link or tune are dropped; a command that never ran (superseded,
+        cancelled with its session, refused at shutdown) is not the device's fault."""
+        if gen != self._hw_gen or failure.kind in _REFUSAL_KINDS:
+            return
+        if failure.kind in _BUSY_KINDS:
+            self.statusBar().showMessage(failure.message, 8000)
+            return
+        self._hw_gen += 1       # the other waiters of this failure arrive while its box is open: they are stale
+        self._ostrich_failed(failure)
+
+    def _hw_link_lost(self, session, failure, disconnected):
+        """The worker closed the device after a fatal failure whose ticket nobody was left to hear (or an abort)."""
+        if self._hw_info_now is None:
+            return
+        self._hw_gen += 1
+        self._ostrich_failed(failure)
+
     def _ostrich_failed(self, e):
         from . import eventlog
         eventlog.add("fault", f"Ostrich error: {e}")
@@ -3153,7 +3324,9 @@ class MainWindow(QMainWindow):
         self.ostrich_disconnect()
 
     def ostrich_write_bin(self):
-        if not self.hw.connected:
+        if self._hw_unsupported('Write BIN'):
+            return
+        if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
         path, _ = QFileDialog.getOpenFileName(self, "Write BIN to Ostrich", "", "ROM image (*.bin);;All files (*)")
@@ -3186,7 +3359,9 @@ class MainWindow(QMainWindow):
             self._bind_ostrich()
 
     def ostrich_read_bin(self):
-        if not self.hw.connected:
+        if self._hw_unsupported('Read BIN'):
+            return
+        if not self._hw_connected():
             QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
         path, _ = QFileDialog.getSaveFileName(self, "Save Ostrich ROM as", "ostrich.bin", "ROM image (*.bin)")
@@ -3210,16 +3385,13 @@ class MainWindow(QMainWindow):
         self.trace_act.setChecked(False)
         self.tune.set_trace({})
         self.panicked = False
-        if self.hw.connected:
-            gone = self.hw.run_blocking(HW.Disconnect())     # stops any trace, closes the link, drops the device
-            from . import eventlog
-            name = gone.name
-            eventlog.add("connect", f"{name} disconnected")
-            if gone.uncommitted:
-                eventlog.add("alarm", f"{name} disconnected with live changes not saved to its flash: they are "
-                             "lost at the next key-off")
-                self.statusBar().showMessage(f"The {name} still has live changes that aren't saved to its flash: "
-                                             "they're lost at the next key-off. Reconnect and save (key off).", 20000)
+        if self._threaded:
+            self._hw_gen += 1       # every result still in flight is stale
+            if self._hw_info_now is not None or self._connects_pending:
+                self._hw_info_now = None
+                self.hw.submit(HW.Disconnect(), on_result=self._disconnected)    # also drops a queued Connect
+        elif self._hw_connected():
+            self._disconnected(self.hw.run_blocking(HW.Disconnect()))   # stops any trace, closes the link, drops the device
         from .keepawake import AWAKE
         AWAKE.release("ostrich")
         self._ost_port = ""
@@ -3229,6 +3401,20 @@ class MainWindow(QMainWindow):
             self.tune.ost_values = None
             self.tune.mark_changes()
         self._ost_status()
+
+    def _disconnected(self, gone):
+        """The device is closed: log it. (Only logs: the window's own state was reset when the disconnect started,
+        and a newer connection may already own it.)"""
+        from . import eventlog
+        name = gone.name
+        if not gone.was_open and self._threaded:
+            return
+        eventlog.add("connect", f"{name} disconnected")
+        if gone.uncommitted:
+            eventlog.add("alarm", f"{name} disconnected with live changes not saved to its flash: they are "
+                         "lost at the next key-off")
+            self.statusBar().showMessage(f"The {name} still has live changes that aren't saved to its flash: "
+                                         "they're lost at the next key-off. Reconnect and save (key off).", 20000)
 
     # ----- tools -----
     def _after_tool(self, warnings: list[str] | None, what: str):
@@ -3549,6 +3735,8 @@ class MainWindow(QMainWindow):
             self.log._gen += 1          # the reader's late "stopped" must not finish it twice
             self.log._finish_stop()     # close the recording and write its pull pack now
         self.ostrich_disconnect()
+        if self._threaded:
+            self.hw.shutdown(HW_SHUTDOWN_MS)    # stop and join the worker: an unjoined QThread aborts the process at exit
         ev.accept()
 
 

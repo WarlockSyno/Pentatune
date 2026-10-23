@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4a): optional `TSMEC_HW_THREADED=1` routes connect, disconnect, bind and live pushes through the QThread worker; the default remains inline, with stale-result guards and live-push coalescing.
 - Internal (#18, P2): synthetic twins for 10 round-15 tests (locks, ramp and weighted nudge, throttle-band hits, partial restore, editor rounding, live-point keys, correction view, log hits, WOT trigger) in `test_synth_round15.py`. Skip budget 195 (Linux) / 198 (Windows).
 - Internal (#18, P2): synthetic twins for 7 GUI smoke tests (open and flag, edit and undo, fuel dialog, fix button / setup / theme, overlays and cell tools, change tracking and pinning, palette / cell maths / drag / history panel) in `test_synth_app.py` and the new `test_synth_app_tools.py`. Skip budget 205 (Linux) / 208 (Windows).
 - Internal (#18, P2): synthetic twins for the watchdog limits and tune snapshots, display units (pressure nature, step and snap), timing lookup, model code and revision/group notes (`test_synth_features.py`, `test_synth_units.py`, `test_synth_meta.py`). Skip budget 212 (Linux) / 215 (Windows).
