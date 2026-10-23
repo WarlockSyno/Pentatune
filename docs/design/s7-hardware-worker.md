@@ -1223,13 +1223,11 @@ the device not switched; a runnable safe bank: read, then switched, in one comma
 second on a real Ostrich, UNKNOWN here) in that span, and, INFERRED (not run), also for a window with no tune open, which
 never has a verdict.
 
-If the reference for that check cannot be built (review finding F4: `binimage.cal_bytes` raising), inline `_bank_refused`
-catches it, keeps the verdict it holds and refuses with the usual text. So does the threaded switch: with a bad verdict
-held, the switch is refused on the GUI thread with the inline texts and nothing is submitted (no traceback, no
-silence); with no verdict held, the switch carries `BankCheck(None, 0, "")`, so the worker still reads the bank and
-catches a blank or corrupt one (it cannot compare the firmware build without a reference). This departs from the
-review's suggestion of a `BankCheck(None, 0, why)` for the held verdict: without a reference the worker could not
-tell a bank with another firmware build from a good one, and a bank known bad would pass.
+If the reference for that check cannot be built (review finding F4: `binimage.cal_bytes` raising), the threaded
+`_bank_check` catches it and returns `BankCheck(None, 0, why)`. The command still runs the worker-side read, and a blank
+or corrupt bank is refused with the usual text (no traceback, no silent return). With no verdict held, `why` is empty;
+with a bad verdict held, the earlier reason is retained if the read itself fails. Without a reference the worker cannot
+compare the firmware build, so the full reference is used whenever it can be built (M37 covers that path).
 
 #### 8.11.4 The trace
 

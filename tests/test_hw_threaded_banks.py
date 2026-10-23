@@ -848,10 +848,12 @@ def test_a_panic_refuses_with_the_verdict_it_holds_when_the_check_cannot_be_buil
     sent.clear()
     _cal_bytes_raises(monkeypatch)
     tw.ostrich_panic()                                          # must not raise
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
     assert _critical(_no_modal_boxes) == [REFUSED_BOX]
     assert tw.statusBar().currentMessage() == REFUSED_STATUS
     assert "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
-    assert sent == [] and tw._hw_switching == 0 and tw._hw_connected()       # nothing was submitted, nothing is waiting
+    assert [type(cmd).__name__ for cmd, _ticket in sent] == ["SetEmulationBank"] and tw._hw_switching == 0 and tw._hw_connected()
+    assert sent[0][0].check.ref is None and sent[0][0].check.cal_len == 0  # the worker got the reference-less fallback
     assert port.emu == WORK and not tw.panicked and tw._bank_bad[SAFE] == "it's blank"
 
 
@@ -861,10 +863,12 @@ def test_the_watchdog_and_a_b_refuse_the_same_way_when_the_check_cannot_be_built
     sent.clear()
     _cal_bytes_raises(monkeypatch)
     tw.log.watchdog.panic.emit("Knock 6 degrees")               # the watchdog: the log and the status line, no box
-    assert _critical(_no_modal_boxes) == [] and "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
+    wait_for((tw.hw.result, tw.hw.failed), lambda: "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events))
+    assert _critical(_no_modal_boxes) == []
     tw.ostrich_ab()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
     assert _critical(_no_modal_boxes)[0].startswith("A/B swap not done: bank 2 can't run (it's blank)")
-    assert sent == [] and tw._hw_switching == 0 and not tw.on_b
+    assert [type(cmd).__name__ for cmd, _ticket in sent] == ["SetEmulationBank", "SetEmulationBank"] and tw._hw_switching == 0 and not tw.on_b
 
 
 def test_without_a_verdict_and_without_a_reference_the_worker_still_checks_the_bank(tw, ports, check_held, _no_modal_boxes, monkeypatch):

@@ -3279,7 +3279,10 @@ class MainWindow(QMainWindow):
             return None
         why = why or ""
         from ..cal import binimage
-        cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
+        try:
+            cal_len = len(binimage.cal_bytes(self.tune.cal)) if self.tune.cal else 0
+        except Exception:       # F4: a missing reference still gets a worker-side read and a refusal if it is blank/bad
+            return HW.BankCheck(None, 0, why)
         return HW.BankCheck(bytes(self.live.image) if self.live else None, cal_len, why)
 
     def _switch_async(self, bank: int, what: str, quiet: bool, done, check: bool = True, panic: bool = False,
@@ -3287,16 +3290,7 @@ class MainWindow(QMainWindow):
         """Threaded: ask the worker to switch the car to `bank` (URGENT: ahead of every queued command, behind only
         the one in flight). `done(result)` runs on the GUI thread when it was done, unless the link changed first.
         `panic` marks the safety switch: the queue never lets another switch replace or overtake it."""
-        chk = None
-        if check:
-            try:
-                chk = self._bank_check(bank)
-            except Exception:       # the reference for the re-check could not be built: inline `_bank_refused` keeps the
-                why = getattr(self, "_bank_bad", {}).get(bank)      # verdict it holds and refuses, so does this
-                if why:
-                    self._bank_refusal(bank, what, why, quiet, threaded=True)
-                    return
-                chk = HW.BankCheck(None, 0, "")     # no verdict held: the worker still reads the bank, without a reference
+        chk = self._bank_check(bank) if check else None
         cmd = HW.SetEmulationBank(bank, chk, panic)
         ask = _SwitchAsk(bank, what, quiet, panic, self._hw_session, reason)
         self._hw_asks.append(ask)
