@@ -9,6 +9,7 @@ import test_app_smoke
 window = test_app_smoke.window      # the GUI fixture
 
 
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_point_edit_keeps_an_unsigned_rounded_slope_convention", "test_synth_cal_review.py::test_point_edit_keeps_a_signed_slope_convention_and_the_first_slope_stays_negative", "test_synth_cal_review.py::test_point_edit_keeps_a_truncating_slope_convention")
 def test_point_edit_keeps_the_slope_convention(car_mpt):
     cal = CalFile.load(car_mpt)
     for name, i, y in (("SPKRET", 1, 249), ("DECEL", 1, 200), ("DAISCL", 1, 240), ("VENTRG", 1, 250)):
@@ -21,6 +22,7 @@ def test_point_edit_keeps_the_slope_convention(car_mpt):
         assert curves.slope_mismatches(t) == [], name
 
 
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_point_edit_keeps_a_signed_slope_convention_and_the_first_slope_stays_negative")
 def test_spkret_first_slope_stays_signed(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["SPKRET"]
@@ -28,6 +30,7 @@ def test_spkret_first_slope_stays_signed(car_mpt):
     assert curves.stored_slopes(t)[0] > 0x8000    # ramps down (signed), not up from 0 to 249
 
 
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_multiply_works_on_the_shown_temperature")
 def test_multiply_works_on_the_shown_temperature(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["FANTMP1"]
@@ -38,6 +41,7 @@ def test_multiply_works_on_the_shown_temperature(car_mpt):
     assert fwd(tabletools.cells(t)[0]) == pytest.approx(before * 1.1, abs=step)
 
 
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_rpm_and_speed_words_show_real_units")
 def test_rpm_and_speed_words_show_real_units(car_mpt):
     cal = CalFile.load(car_mpt)
     for name in ("ACLRPM", "ACCRPM", "MPRPML", "MPRPMH", "RPMDLT", "PNDLT", "BRPMLO", "BRPMHI"):
@@ -65,6 +69,7 @@ def test_halves_round_up():
     assert [ax.to_raw(v) for v in (0.5, 1.5, 2.5, 3.5)] == [1, 2, 3, 4]
 
 
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_copy_skips_locked_tables_but_revert_does_not")
 def test_copy_skips_locked_tables_but_revert_does_not(car_mpt, tmp_path):
     src, dst = CalFile.load(car_mpt), CalFile.load(car_mpt)
     t = src.by_name["SPKRET"]
@@ -90,6 +95,7 @@ def test_view_solve_leaves_locked_points_alone(car_mpt):
     assert not moved & {c.index for c in VE.solve(cal, view, req, ["GOVNER"]).changes}   # others may move
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_set_refuses_a_locked_table_and_leaves_the_file")
 def test_cli_set_refuses_a_locked_value(car_mpt, capsys):
     from tsmec import cli
     cal = CalFile.load(car_mpt)
@@ -99,6 +105,7 @@ def test_cli_set_refuses_a_locked_value(car_mpt, capsys):
     assert "locked" in capsys.readouterr().err
 
 
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_more_firmware_scales")
 def test_more_firmware_scales(car_mpt):
     cal = CalFile.load(car_mpt)
     y = {n: cal.by_name[n].yaxis for n in ("PNDLTP", "MPRMPD", "RPMDEF", "CLDPOS", "TIMED2", "FANBAT",
@@ -232,6 +239,7 @@ def test_panic_refuses_a_blank_safe_bank(window, car_mpt):
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_cal_review.py::test_an_empty_curve_has_no_weights")
 def test_empty_curve_weights():
     from tsmec.cal import cursor
     from tsmec.cal.parser import CalFile as C

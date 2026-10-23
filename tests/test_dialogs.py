@@ -44,6 +44,7 @@ def _set_size(dlg, size):
 
 
 # ---------- MAP sensor ----------
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_map_selection_reaches_the_model_in_one_reversible_undo_step")
 def test_map_selection_reaches_the_model_in_one_reversible_undo_step(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import map_sensor_dialog
     before_text, before_map_tbl = car_cal.text(), [d.value for d in car_cal.by_name["MAPTBL"].data]
@@ -56,6 +57,7 @@ def test_map_selection_reaches_the_model_in_one_reversible_undo_step(qapp, car_c
     assert car_cal.map_bar == 3.0 and car_cal.text() == before_text
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_map_picking_the_current_bar_changes_nothing")
 def test_map_picking_the_current_bar_changes_nothing(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import map_sensor_dialog
     before = car_cal.text()
@@ -64,6 +66,7 @@ def test_map_picking_the_current_bar_changes_nothing(qapp, car_cal, monkeypatch)
     assert car_cal.text() == before and not car_cal.undo_stack
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_map_cancel_after_touching_the_combo_leaves_no_trace")
 def test_map_cancel_after_touching_the_combo_leaves_no_trace(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import map_sensor_dialog
     before = car_cal.text()
@@ -73,6 +76,7 @@ def test_map_cancel_after_touching_the_combo_leaves_no_trace(qapp, car_cal, monk
 
 
 # ---------- injectors ----------
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_injector_size_reaches_header_and_fuel_tables_in_one_undo_step")
 def test_injector_size_reaches_header_and_fuel_tables_in_one_undo_step(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import injector_dialog
     before = car_cal.text()
@@ -86,6 +90,7 @@ def test_injector_size_reaches_header_and_fuel_tables_in_one_undo_step(qapp, car
     assert car_cal.text() == before
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_injector_keeping_the_current_size_changes_nothing")
 def test_injector_keeping_the_current_size_changes_nothing(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import injector_dialog
     before, stack = car_cal.text(), len(car_cal.undo_stack)
@@ -94,6 +99,7 @@ def test_injector_keeping_the_current_size_changes_nothing(qapp, car_cal, monkey
     assert car_cal.text() == before and len(car_cal.undo_stack) == stack
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_injector_cancel_after_typed_size_leaves_no_trace")
 def test_injector_cancel_after_typed_size_leaves_no_trace(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import injector_dialog
     before = car_cal.text()
@@ -102,6 +108,7 @@ def test_injector_cancel_after_typed_size_leaves_no_trace(qapp, car_cal, monkeyp
     assert car_cal.text() == before and not car_cal.undo_stack
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_injector_without_mpinjsize_warns_and_touches_nothing")
 def test_injector_without_mpinjsize_warns_and_touches_nothing(qapp, car_cal, monkeypatch, _no_modal_boxes):
     from tsmec.app.dialogs import injector_dialog
     before = car_cal.text()
@@ -113,6 +120,7 @@ def test_injector_without_mpinjsize_warns_and_touches_nothing(qapp, car_cal, mon
 
 
 # ---------- revision notes ----------
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_notes_cancel_after_typing_leaves_no_trace")
 def test_notes_cancel_after_typing_leaves_no_trace(qapp, car_cal, monkeypatch):
     from PySide6.QtWidgets import QPlainTextEdit
     from tsmec.cal import meta
@@ -125,6 +133,7 @@ def test_notes_cancel_after_typing_leaves_no_trace(qapp, car_cal, monkeypatch):
     assert car_cal.text() == before and meta.revision_notes(car_cal) == text
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_notes_accept_with_edits_rewrites_the_block")
 def test_notes_accept_with_edits_rewrites_the_block(qapp, car_cal, monkeypatch):
     from PySide6.QtWidgets import QPlainTextEdit
     from tsmec.cal import meta
@@ -137,6 +146,7 @@ def test_notes_accept_with_edits_rewrites_the_block(qapp, car_cal, monkeypatch):
     assert ";multiplied injectors fitted" in car_cal.text()
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_notes_accept_unchanged_returns_false")
 def test_notes_accept_unchanged_returns_false(qapp, car_cal, monkeypatch):
     from tsmec.app.dialogs import notes_dialog
     before = car_cal.text()
@@ -145,6 +155,7 @@ def test_notes_accept_unchanged_returns_false(qapp, car_cal, monkeypatch):
     assert car_cal.text() == before
 
 
+@pytest.mark.synth_twin("test_synth_dialogs.py::test_notes_missing_block_informs_without_opening_a_dialog")
 def test_notes_missing_block_informs_without_opening_a_dialog(qapp, car_cal, monkeypatch, _no_modal_boxes):
     from tsmec.cal import meta
     from tsmec.app.dialogs import notes_dialog

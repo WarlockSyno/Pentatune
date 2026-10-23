@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#18, P2): synthetic twins for the Tools-menu dialogs (MAP sensor, injectors, revision notes) and the tune-scaling review fixes (slope conventions incl. signed/truncating, shown-unit maths, firmware axis corrections, locks); `synth.byte_curve` can write signed or truncated slopes. Skip budget 224 (Linux) / 227 (Windows).
 - Internal (#18, P2): synthetic twins for 19 more tests: cal parser/edit/slopes, MAP and injector conversion, table tools (new: cell maths, copy tables between tunes, refuse incompatible copies) and fuel retargeting/log suggestions (new `test_synth_fuel.py`). Skip budget 243 (Linux) / 246 (Windows).
 - Internal (#18, P2): 15 `test_cli.py` tests have synth twins in `test_synth_cli.py` and are deselected without fixtures; the PTTIME/ramp part of the show test is split into its own fixture-only test. Skip budget 262 (Linux) / 265 (Windows).
 - Internal (#18, P2): new `synth_twin` test marker. A fixture-backed test that has a twin on the synthetic tune is deselected (not skipped) when the private fixtures are missing, and both run when they are present; a guard test checks every named twin exists and needs no fixture. The 14 rules and one-click-fix tests in `test_rules.py` are the first; the CI skip budget drops to 276 (Linux) / 279 (Windows) from 290 / 293.

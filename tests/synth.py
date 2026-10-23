@@ -47,11 +47,14 @@ HEADER.update(_fuel_targets())
 REVISION_NOTES = ["Synthetic calibration for the test suite.", "Invented numbers; not a real tune."]
 
 
-def slope16(p1: tuple[int, int], p2: tuple[int, int]) -> int:
-    """16-bit slope between two curve points, (dy * 256 / dx) rounded, written out independently of
-    tsmec.cal.curves so a test that compares the two is not circular."""
+def slope16(p1: tuple[int, int], p2: tuple[int, int], signed: bool = False, trunc: bool = False) -> int:
+    """16-bit slope between two curve points, (dy * 256 / dx) rounded half up (or truncated toward zero), with
+    y read as a signed byte when `signed`; written out independently of tsmec.cal.curves so a test that
+    compares the two is not circular."""
+    s8 = (lambda v: v - 256 if v > 127 else v) if signed else (lambda v: v)
     dx = p2[0] - p1[0]
-    return (math.floor((p2[1] - p1[1]) * 256 / dx + 0.5) if dx else 0) & 0xFFFF
+    exact = (s8(p2[1]) - s8(p1[1])) * 256 / dx if dx else 0
+    return (int(exact) if trunc else math.floor(exact + 0.5)) & 0xFFFF
 
 
 @dataclass
@@ -90,13 +93,14 @@ class T:
         return out
 
 
-def byte_curve(cname: str, pts: list[tuple[int, int]], **kw) -> T:
-    """A type 0 curve: count, then per point x, y and (except the last) a 16-bit slope as two bytes."""
+def byte_curve(cname: str, pts: list[tuple[int, int]], *, signed: bool = False, trunc: bool = False, **kw) -> T:
+    """A type 0 curve: count, then per point x, y and (except the last) a 16-bit slope as two bytes.
+    `signed` / `trunc` write the slopes the way other tools did (signed y, truncated), see cal/curves.py."""
     data = [(1, len(pts))]
     for i, (x, y) in enumerate(pts):
         data += [(1, x), (1, y)]
         if i < len(pts) - 1:
-            s = slope16(pts[i], pts[i + 1])
+            s = slope16(pts[i], pts[i + 1], signed, trunc)
             data += [(1, s >> 8), (1, s & 0xFF)]
     return T(cname, 0, data, **kw)
 
