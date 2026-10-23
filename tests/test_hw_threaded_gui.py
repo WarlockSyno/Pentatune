@@ -13,42 +13,112 @@ import test_app_smoke  # noqa: E402
 
 window = test_app_smoke.window
 
-from hwfakes import FakePort  # noqa: E402
+from hwfakes import BACKSTOP, FakePort  # noqa: E402
 from hwqt import run_zero_timers, wait_for  # noqa: E402
 from tsmec import ostrich as ost  # noqa: E402
 from tsmec.hw import commands as HW  # noqa: E402
 
+JOIN_MS = 5000
+
+
+class Ports:
+    """Every `FakePort` the worker thread builds for the window, in order.
+
+    The worker builds a port some time after the GUI thread submitted the Connect, so a test must not touch `made`
+    before `get(n)` has seen the n-th constructor finish (a bounded wait on a Condition, no sleeping). `hold_new`
+    makes each port built from now on block its first read (the connect stays in flight until `release()`);
+    `fail_new` makes it a pulled cable (the connect fails). `close()` releases every port, built or still to be
+    built, so no test can leave the worker blocked in a read: a worker still running at exit aborts the process."""
+
+    def __init__(self):
+        self.made: list[FakePort] = []
+        self.hold_new = False
+        self.fail_new = False
+        self._closing = False
+        self._cond = threading.Condition()
+
+    def port_class(self):
+        tracker = self
+
+        class Port(FakePort):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                with tracker._cond:
+                    if tracker.fail_new:
+                        self.pull()
+                    if tracker.hold_new and not tracker._closing:
+                        self.hold()
+                    tracker.made.append(self)
+                    tracker._cond.notify_all()
+        return Port
+
+    def get(self, n: int = 1) -> FakePort:
+        """The n-th port the worker built, waiting (bounded) for its constructor to finish."""
+        with self._cond:
+            assert self._cond.wait_for(lambda: len(self.made) >= n, BACKSTOP), f"the worker never built port {n}"
+            return self.made[n - 1]
+
+    def close(self) -> None:
+        with self._cond:
+            self._closing = True
+            self.hold_new = False
+            for p in self.made:
+                p.release()
+
+
+class Resolved:
+    """The tickets the service resolved, in the order their callbacks ran (the service emits after the callback)."""
+
+    def __init__(self, hw):
+        self.hw = hw
+        self.tickets: list = []
+        hw.result.connect(self._add)
+        hw.failed.connect(self._add)
+
+    def _add(self, ticket):
+        self.tickets.append(ticket)
+
+    def wait(self, n: int) -> None:
+        wait_for((self.hw.result, self.hw.failed), lambda: len(self.tickets) >= n)
+
 
 @pytest.fixture
-def tw(monkeypatch, synth_lf, _no_modal_boxes):
-    """Construct a threaded window after setting the flag, then join it in the fixture finalizer."""
+def ports(monkeypatch):
+    tracker = Ports()
+    monkeypatch.setattr(ost, "SimulatedOstrich", tracker.port_class())
+    yield tracker
+    tracker.close()
+
+
+@pytest.fixture
+def tw(monkeypatch, synth_lf, _no_modal_boxes, ports):
+    """A threaded window with a tune open. The finaliser lets go of every held port first and only then closes
+    the window and joins the worker, so a failed test cannot leave a worker blocked in a read."""
     monkeypatch.setenv("TSMEC_HW_THREADED", "1")
     from tsmec.app.main import MainWindow
 
     w = MainWindow()
-    w.review_act.setChecked(False)
-    w._load(str(synth_lf))
     try:
+        w.review_act.setChecked(False)
+        w._load(str(synth_lf))
         yield w
     finally:
         w.tune.dirty = False
-        w.close()
-        assert w.hw.shutdown(5000)
+        ports.close()
+        try:
+            w.close()
+        finally:
+            ports.close()
+            joined = w.hw.shutdown(JOIN_MS)
+        assert joined
 
 
-def _connect(w, monkeypatch):
-    made = []
-
-    class Port(FakePort):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            made.append(self)
-
-    monkeypatch.setattr(ost, "SimulatedOstrich", Port)
+def _connect(w, ports, n: int = 1):
+    """Connect to the simulator and wait for the bind; returns the n-th port the worker built."""
     assert w._ostrich_open("")
     wait_for((w.hw.result, w.hw.failed), lambda: w.live is not None)
     assert w._connecting is False
-    return made[0]
+    return ports.get(n)
 
 
 def _edit(w, delta):
@@ -67,49 +137,44 @@ def test_flag_off_does_not_construct_threaded_executor(monkeypatch, window):
     assert not window[0]._threaded
 
 
-def test_connect_bind_and_device_calls_are_threaded(tw, monkeypatch):
-    port = _connect(tw, monkeypatch)
+def test_connect_bind_and_device_calls_are_threaded(tw, ports):
+    port = _connect(tw, ports)
     assert tw._hw_info().version == "20.09"
     assert tw.ostrich_dev is None
     assert port.thread_ids and port.thread_ids.isdisjoint({threading.get_ident()})
     assert tw.live.in_sync()
 
 
-def test_connect_keeps_connecting_true_until_async_result(tw, monkeypatch):
+def test_connect_keeps_connecting_true_until_async_result(tw, ports, monkeypatch):
     from tsmec import portwatch
 
-    seen = []
-    real_resolve = portwatch.resolve
+    seen, probes, probed = [], [], []
 
-    def observe(*args, **kwargs):
+    def observe(found, roles, probe, busy, tried):
         seen.append(tw._connecting)
-        return real_resolve(*args, **kwargs)
+        probes.append(probe("COM-NOT-REAL") if probe else "no probe")     # what the 5 s scan would try
+        return None
 
     monkeypatch.setattr(portwatch, "resolve", observe)
-    made = []
-
-    class Port(FakePort):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.hold()
-            made.append(self)
-
-    monkeypatch.setattr(ost, "SimulatedOstrich", Port)
+    monkeypatch.setattr(portwatch, "probe_ostrich", lambda dev: probed.append(dev))     # never open a real port
+    ports.hold_new = True
     assert tw._ostrich_open("")
+    port = ports.get(1)                         # waits for the worker's constructor, not a bare index
+    assert port.reached.wait(BACKSTOP)          # and for the connect to be blocked in its first read
     tw.scan_ports(wait=True)
-    assert seen == [True]
-    made[0].release()
+    assert seen == [True] and probes == [None] and probed == []
+    port.release()
     wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
     assert tw._connecting is False
 
 
-def test_edit_burst_coalesces_and_final_state_converges(tw, monkeypatch):
-    port = _connect(tw, monkeypatch)
+def test_edit_burst_coalesces_and_final_state_converges(tw, ports):
+    port = _connect(tw, ports)
     # Let edit A enter the worker, then hold its read-back. B-E merge into one queued final push.
     port.hold()
     before = len(port.frames)
     _edit(tw, 1)
-    assert port.reached.wait(60)
+    assert port.reached.wait(BACKSTOP)
     for n in range(2, 6):
         _edit(tw, n)
     port.release()
@@ -122,12 +187,11 @@ def test_edit_burst_coalesces_and_final_state_converges(tw, monkeypatch):
     assert len(port.frames) - before < 10
 
 
-
-def test_blocked_worker_does_not_freeze_gui_and_preserves_failure_text(tw, monkeypatch, _no_modal_boxes):
-    port = _connect(tw, monkeypatch)
+def test_blocked_worker_does_not_freeze_gui_and_preserves_failure_text(tw, ports, _no_modal_boxes):
+    port = _connect(tw, ports)
     port.hold()
     _edit(tw, 1)
-    assert port.reached.wait(60)
+    assert port.reached.wait(BACKSTOP)
     assert run_zero_timers(100) == 100
     assert not _no_modal_boxes
     port.pull()
@@ -138,21 +202,22 @@ def test_blocked_worker_does_not_freeze_gui_and_preserves_failure_text(tw, monke
     assert "expected 1 bytes, got 0 (timeout)" in critical[0]
 
 
-def test_tune_load_drops_stale_push_result(tw, monkeypatch, synth_lf):
-    port = _connect(tw, monkeypatch)
+def test_tune_load_drops_stale_push_result(tw, ports, monkeypatch, synth_lf):
+    port = _connect(tw, ports)
     port.hold()
     _edit(tw, 1)
-    assert port.reached.wait(60)
+    assert port.reached.wait(BACKSTOP)
     monkeypatch.setattr(tw, "compare_on_connect", lambda *args, **kwargs: None)
     tw._load(str(synth_lf))
     assert tw.live is None
     port.release()
+    # the stale push result is delivered before the new bind's, so the live image only returns after both
     wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
     assert tw._hw_connected()
 
 
-def test_replaced_bind_drops_a_stale_push_result(tw, monkeypatch):
-    _connect(tw, monkeypatch)
+def test_replaced_bind_drops_a_stale_push_result(tw, ports):
+    _connect(tw, ports)
     before = bytes(tw.live.image)
     changed = bytearray(before)
     changed[0] ^= 1
@@ -160,13 +225,15 @@ def test_replaced_bind_drops_a_stale_push_result(tw, monkeypatch):
     assert bytes(tw.live.image) == before
 
 
-def test_disconnect_drops_stale_push_result_without_attribute_error(tw, monkeypatch):
-    port = _connect(tw, monkeypatch)
+def test_disconnect_drops_stale_push_result_without_attribute_error(tw, ports, _no_modal_boxes):
+    port = _connect(tw, ports)
+    done = Resolved(tw.hw)
     port.hold()
     _edit(tw, 1)
-    assert port.reached.wait(60)
+    assert port.reached.wait(BACKSTOP)
     tw.ostrich_disconnect()
     assert tw.live is None and tw._hw_info() is None
     port.release()
-    wait_for((tw.hw.result, tw.hw.failed), lambda: not tw._hw_connected())
-    assert tw.live is None
+    done.wait(2)                    # the stale push result and the disconnect result have both been delivered
+    assert tw.live is None and not tw._hw_connected()
+    assert not _no_modal_boxes
