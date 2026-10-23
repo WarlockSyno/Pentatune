@@ -57,7 +57,8 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 # Budget history (measured no-fixtures skips on the dev box with ASxxxx; Linux CI = measured + 2, Windows = measured + 5):
 #   274 measured: tests/test_rules.py (14) now deselected, their synth twins run (290 / 293 before).
 #   260 measured: tests/test_cli.py (15 of its 18; faults, channels, bin need the ASM/BIN, the PTTIME/ramp view split into its own fixture-only test) deselected, twins in test_synth_cli.py run.
-CI_SKIP_BUDGET = 265 if sys.platform == "win32" else 262
+#   241 measured: test_cal (6 of 7), test_convert (4 of 5), test_tabletools (9 of 10) deselected; new twins in test_synth_tabletools.py (cell maths, copy tables) and test_synth_fuel.py.
+CI_SKIP_BUDGET = 246 if sys.platform == "win32" else 243
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:

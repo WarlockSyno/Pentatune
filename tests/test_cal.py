@@ -9,12 +9,14 @@ from tsmec.cal.model import Kind
 from tsmec.cal.parser import CalFile
 
 
+@pytest.mark.synth_twin("test_synth_cal.py::test_round_trip_is_byte_exact")
 def test_round_trip_is_byte_exact(car_mpt):
     cal = CalFile.load(car_mpt)
     assert cal.text().encode("latin-1") == car_mpt.read_bytes()
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_cal.py::test_every_tagged_table_is_found")
 def test_every_tagged_table_is_found():
     for name in ("car_3bar.mpt", "protect.tpl"):
         text = (FIX / name).read_text(encoding="latin-1")
@@ -22,6 +24,7 @@ def test_every_tagged_table_is_found():
         assert len(cal.tables) == len(re.findall(r"(?m)^\s*;mptblcname", text))  # not commented-out ones
 
 
+@pytest.mark.synth_twin("test_synth_cal.py::test_known_values_and_kinds")
 def test_known_values(car_mpt):
     cal = CalFile.load(car_mpt)
     assert cal.map_bar == 3.0
@@ -31,6 +34,7 @@ def test_known_values(car_mpt):
     assert cal.by_name["OPTN1"].kind == Kind.BITFIELD
 
 
+@pytest.mark.synth_twin("test_synth_cal.py::test_edit_changes_only_that_token")
 def test_edit_changes_only_that_token(car_mpt):
     cal = CalFile.load(car_mpt)
     before = cal.lines[:]
@@ -44,6 +48,7 @@ def test_edit_changes_only_that_token(car_mpt):
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_cal.py::test_stored_slopes_match_the_points", "test_synth_cal.py::test_a_hand_edited_slope_is_detected")
 def test_curve_slopes_match_stored_data():
     cal = CalFile.load(FIX / "car_3bar.mpt")
     total = bad = 0
@@ -54,6 +59,7 @@ def test_curve_slopes_match_stored_data():
     assert total > 200 and bad <= 4  # 4 hand-edited slopes in the stock data
 
 
+@pytest.mark.synth_twin("test_synth_cal.py::test_curve_edit_rewrites_neighbour_slopes")
 def test_curve_edit_rewrites_neighbour_slopes(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["WSGRPM"]

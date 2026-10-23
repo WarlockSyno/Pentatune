@@ -33,6 +33,7 @@ def test_two_to_three_bar_matches_mp_tuner():
 
 
 @pytest.mark.needs_fixtures("protect.tpl")
+@pytest.mark.synth_twin("test_synth_convert.py::test_map_change_is_one_undo_step")
 def test_map_change_is_one_undo_step():
     cal = CalFile.load(FIX / "protect.tpl")
     before = cal.text()
@@ -41,6 +42,7 @@ def test_map_change_is_one_undo_step():
     assert cal.text() == before and cal.map_bar == 2.0
 
 
+@pytest.mark.synth_twin("test_synth_convert.py::test_injector_resize_scales_fuel")
 def test_injector_resize_scales_fuel(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["MAPTBL"]
@@ -51,6 +53,7 @@ def test_injector_resize_scales_fuel(car_mpt):
     assert cal.header["mpfuelparms"].split(",")[2] == "80"
 
 
+@pytest.mark.synth_twin("test_synth_fuel.py::test_full_throttle_retarget_scales_pulsewidth_and_undoes", "test_synth_fuel.py::test_part_throttle_retarget_uses_the_target_at_each_points_map")
 def test_fuel_targets_scale_pulsewidth(car_mpt):
     from tsmec.cal import curves, fuel
     cal = CalFile.load(car_mpt)
@@ -67,6 +70,7 @@ def test_fuel_targets_scale_pulsewidth(car_mpt):
     assert curves.points(t) == before
 
 
+@pytest.mark.synth_twin("test_synth_fuel.py::test_log_suggestion_is_measured_over_target_and_applies")
 def test_fuel_suggestions_from_log(car_mpt):
     from tsmec.cal import curves, fuel
     cal = CalFile.load(car_mpt)

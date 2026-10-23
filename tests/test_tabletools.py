@@ -9,6 +9,7 @@ def _slopes_ok(t):
     assert curves.slope_mismatches(t) == []
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_cells_match_editor_values")
 def test_cells_match_editor_values(car_mpt):
     cal = CalFile.load(car_mpt)
     wot = cal.by_name["WOTMAP"]
@@ -22,6 +23,7 @@ def test_cells_match_editor_values(car_mpt):
     assert tt.cells(pr)[:2] == list(map(float, ramp.cell(pr, "ramp", 0)))
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_smooth_is_one_undo_step_and_keeps_the_ends")
 def test_smooth_wotmap_one_undo_step(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["WOTMAP"]
@@ -40,6 +42,7 @@ def test_smooth_wotmap_one_undo_step(car_mpt):
     assert tt.cells(t) == before
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_interpolate_is_a_straight_line_by_x")
 def test_interpolate_by_x(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["HOTMAP"]
@@ -53,6 +56,7 @@ def test_interpolate_by_x(car_mpt):
     _slopes_ok(t)
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_paste_special_multiply_and_undo")
 def test_paste_special_multiply_fuel_and_undo(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["MAPTBL"]
@@ -74,6 +78,7 @@ def test_paste_special_multiply_fuel_and_undo(car_mpt):
     assert cal.text().encode("latin-1") == car_mpt.read_bytes()
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_paste_modes_and_clamp")
 def test_paste_modes_and_clamp(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["WOTMAP"]
@@ -116,6 +121,7 @@ def test_parse_clipboard_forms():
     assert tt.parse_clipboard("x\ty\na\t5\nb\t\t6").rows == [[5], [None, 6]]
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_reset_from_an_unmodified_copy")
 def test_reset_from_unmodified_copy(car_mpt):
     cal, orig = CalFile.load(car_mpt), CalFile.load(car_mpt)
     t = cal.by_name["WOTTBL"]
@@ -127,6 +133,7 @@ def test_reset_from_unmodified_copy(car_mpt):
     _slopes_ok(t)
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_copy_tables_between_tunes")
 def test_copy_tables_between_tunes(car_mpt, tmp_path):
     src = CalFile.load(car_mpt)
     dst = CalFile.load(car_mpt)
@@ -146,6 +153,7 @@ def test_copy_tables_between_tunes(car_mpt, tmp_path):
     assert len(transfer.all_names(dst)) == len(dst.tables)
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_copy_refuses_incompatible", "test_synth_tabletools.py::test_copy_refuses_a_different_size")
 def test_copy_refuses_incompatible(car_mpt):
     src, dst = CalFile.load(car_mpt), CalFile.load(car_mpt)
     assert "size" in transfer.compatible(src.by_name["WOTMAP"], dst.by_name["HOTMAP"])
@@ -160,6 +168,7 @@ def test_copy_refuses_incompatible(car_mpt):
         tt.reset(dst, dst.by_name["WOTMAP"], [0], src)
 
 
+@pytest.mark.synth_twin("test_synth_tabletools.py::test_cell_maths_parse_and_apply")
 def test_cell_maths_parse_and_apply(car_mpt):
     from tsmec.cal.parser import CalFile
     from tsmec.cal import tabletools as tt
