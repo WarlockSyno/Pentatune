@@ -94,7 +94,7 @@ def enforce_skip_budget(session) -> None:
 def pytest_terminal_summary(terminalreporter):
     if _TWINNED:
         terminalreporter.write_line(f"{len(_TWINNED)} fixture-backed tests not run (private fixtures missing); each has a "
-                                    f"synthetic twin that ran (marker synth_twin)")
+                                    f"synthetic twin that runs in a full run (marker synth_twin; a -k or node-id selection may skip it)")
 
 
 def pytest_sessionfinish(session, exitstatus):

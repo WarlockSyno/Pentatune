@@ -212,7 +212,7 @@ def test_log_hits_range_rolling_and_profiles(window, synth_lf, tmp_path):
         x = xs[0] if i < 10 else xs[2]
         lines.append(f"{i * 0.1:.1f},{3000 + i * 50},{14.7 + x:.2f},14.7,2.0,14.5")
     log = tmp_path / "pull.csv"
-    log.write_text("\n".join(lines))
+    log.write_text("\n".join(lines), encoding="utf-8")
     w.log.replay(str(log))
     w.tune.show_table("MAPTBL")
     w.tune.ed._grid.selectRow(0)

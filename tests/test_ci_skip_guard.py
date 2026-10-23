@@ -145,3 +145,44 @@ def test_a_twinned_test_is_deselected_and_an_untwinned_one_still_skips(pytester,
     result = pytester.runpytest("--basetemp", str(tmp_path / "inner"), "-p", "no:cacheprovider", "-rs")
     result.assert_outcomes(passed=1, skipped=1, deselected=2)
     result.stdout.fnmatch_lines(["*2 fixture-backed tests not run*synthetic twin*"])
+
+
+def test_the_named_twins_really_pass_without_private_fixtures():
+    """The static guard above cannot see a twin that skips, xfails or reaches a private fixture through an alias:
+    run every twin on its own with no fixtures and no CI budget, and require that none of them skipped."""
+    import os
+    import subprocess
+    import sys
+
+    here = Path(__file__).parent
+    ids = sorted({f"tests/{spec.partition('::')[0]}::{spec.partition('::')[2]}" for _, _, spec in _twin_markers()})
+    assert ids
+    env = {k: v for k, v in os.environ.items() if k not in ("TSMEC_T6811", "CI", "TSMEC_SKIP_BUDGET")}
+    env["TSMEC_FIXTURES"] = str(here / "no-such-fixtures-dir")
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs", *ids],
+                       cwd=str(here.parent), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    summary = (r.stdout.strip().splitlines() or [""])[-1]
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]
+    assert "skipped" not in summary and "xfailed" not in summary and "deselected" not in summary, summary
+
+
+def test_with_the_fixtures_present_nothing_is_deselected(pytester, tmp_path, monkeypatch):
+    """Both the original and its twin run when the private fixtures exist (only the missing case deselects)."""
+    fixtures = tmp_path / "fx"
+    fixtures.mkdir()
+    (fixtures / "car_3bar.mpt").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("TSMEC_FIXTURES", str(fixtures))
+    pytester.makeconftest(Path(conftest.__file__).read_text(encoding="utf-8"))
+    pytester.makepyfile("""
+        import pytest
+
+        @pytest.mark.synth_twin("test_synth_x.py::test_t")
+        @pytest.mark.needs_fixtures("car_3bar.mpt")
+        def test_twinned():
+            pass
+
+        def test_plain():
+            pass
+    """)
+    result = pytester.runpytest("--basetemp", str(tmp_path / "inner"), "-p", "no:cacheprovider")
+    result.assert_outcomes(passed=2)
