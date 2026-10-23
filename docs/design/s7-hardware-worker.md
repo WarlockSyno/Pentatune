@@ -1205,7 +1205,16 @@ So while there is no verdict the switch carries a `BankCheck` (reference image, 
 reason if there is one, else an empty one), and the worker reads the bank before it switches, with the inline refusal
 texts. OBSERVED with a held bank check: a blank safe bank, PANIC before the verdict: refused with the existing wording,
 the device not switched; a runnable safe bank: read, then switched, in one command. The price is one bank read (about a
-second on a real Ostrich, UNKNOWN here) in that span, and also for a window with no tune open, which never has a verdict.
+second on a real Ostrich, UNKNOWN here) in that span, and, INFERRED (not run), also for a window with no tune open, which
+never has a verdict.
+
+If the reference for that check cannot be built (review finding F4: `binimage.cal_bytes` raising), inline `_bank_refused`
+catches it, keeps the verdict it holds and refuses with the usual text. So does the threaded switch: with a bad verdict
+held, the switch is refused on the GUI thread with the inline texts and nothing is submitted (no traceback, no
+silence); with no verdict held, the switch carries `BankCheck(None, 0, "")`, so the worker still reads the bank and
+catches a blank or corrupt one (it cannot compare the firmware build without a reference). This departs from the
+review's suggestion of a `BankCheck(None, 0, why)` for the held verdict: without a reference the worker could not
+tell a bank with another firmware build from a good one, and a bank known bad would pass.
 
 #### 8.11.4 The trace
 
@@ -1278,3 +1287,5 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   Answers and Failures). The tests that pinned the silence were changed on purpose.
 - **F3, a PANIC before the bank verdict went onto a bank nobody had checked.** While the bank check of a bind has not
   answered, every switch onto a bank carries the check and the worker runs it (8.11.3).
+- **F4, the check could not be built.** `_bank_check` raising (a failing `cal_bytes`) made `ostrich_panic` raise and send
+  nothing. Now the held verdict is refused with the inline texts, or the switch goes with a reference-less check (8.11.3).

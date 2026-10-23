@@ -703,6 +703,61 @@ def test_the_window_has_no_verdict_from_a_bind_until_its_bank_check_answers_and_
     assert not tw._bank_checked and tw._bank_bad == {}
 
 
+# ----- the check cannot be built (review finding F4) -----
+def _cal_bytes_raises(monkeypatch):
+    from tsmec.cal import binimage
+
+    def broken(cal):
+        raise RuntimeError("cal_bytes broke")
+    monkeypatch.setattr(binimage, "cal_bytes", broken)
+
+
+def test_a_panic_refuses_with_the_verdict_it_holds_when_the_check_cannot_be_built(tw, ports, _no_modal_boxes, events, sent, monkeypatch):
+    """Inline `_bank_refused` catches whatever goes wrong while it prepares the re-check, keeps the earlier verdict and
+    refuses with the usual text. Threaded `ostrich_panic` raised instead (a traceback on stderr, nothing sent, no
+    message). A refusal is the answer that cannot put the car on a bank known bad."""
+    port = _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    sent.clear()
+    _cal_bytes_raises(monkeypatch)
+    tw.ostrich_panic()                                          # must not raise
+    assert _critical(_no_modal_boxes) == ["PANIC not done: bank 1 can't run (it's blank). Copy the working bank into it "
+                                          "(Ostrich > Banks) first."]
+    assert tw.statusBar().currentMessage() == "PANIC not done: bank 1 it's blank. Fix it in Ostrich > Banks."
+    assert "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
+    assert sent == [] and tw._hw_switching == 0 and tw._hw_connected()       # nothing was submitted, nothing is waiting
+    assert port.emu == WORK and not tw.panicked and tw._bank_bad[SAFE] == "it's blank"
+
+
+def test_the_watchdog_and_a_b_refuse_the_same_way_when_the_check_cannot_be_built(tw, ports, _no_modal_boxes, events, sent, monkeypatch):
+    _blank_banks_connect(tw, ports)
+    _no_modal_boxes.clear()
+    sent.clear()
+    _cal_bytes_raises(monkeypatch)
+    tw.log.watchdog.panic.emit("Knock 6 degrees")               # the watchdog: the log and the status line, no box
+    assert _critical(_no_modal_boxes) == [] and "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
+    tw.ostrich_ab()
+    assert _critical(_no_modal_boxes)[0].startswith("A/B swap not done: bank 2 can't run (it's blank)")
+    assert sent == [] and tw._hw_switching == 0 and not tw.on_b
+
+
+def test_without_a_verdict_and_without_a_reference_the_worker_still_checks_the_bank(tw, ports, check_held, _no_modal_boxes, monkeypatch):
+    """Nothing is held to refuse with, so the switch carries the check it can build (no reference image, so no comparison
+    of the firmware build): a blank bank is still caught on the worker."""
+    entered, go = check_held
+    ports.good_banks = False
+    assert tw._ostrich_open("")
+    _until(entered.is_set)
+    port = ports.get(1)
+    _no_modal_boxes.clear()
+    _cal_bytes_raises(monkeypatch)
+    tw.ostrich_panic()
+    go.set()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked or bool(_critical(_no_modal_boxes)))
+    assert _critical(_no_modal_boxes)[0].startswith("PANIC not done: bank 1 can't run (it's blank)")
+    assert port.emu == WORK and not tw.panicked
+
+
 # ======================================================================== the bank check after a bind: stale results
 def test_a_bank_check_that_a_disconnect_overtook_is_not_applied(tw, ports, _no_modal_boxes, monkeypatch):
     from tsmec.hw import session

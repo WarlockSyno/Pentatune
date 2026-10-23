@@ -3261,7 +3261,17 @@ class MainWindow(QMainWindow):
         """Threaded: ask the worker to switch the car to `bank` (URGENT: ahead of every queued command, behind only
         the one in flight). `done(result)` runs on the GUI thread when it was done, unless the link changed first.
         `panic` marks the safety switch: the queue never lets another switch replace or overtake it."""
-        cmd = HW.SetEmulationBank(bank, self._bank_check(bank) if check else None, panic)
+        chk = None
+        if check:
+            try:
+                chk = self._bank_check(bank)
+            except Exception:       # the reference for the re-check could not be built: inline `_bank_refused` keeps the
+                why = getattr(self, "_bank_bad", {}).get(bank)      # verdict it holds and refuses, so does this
+                if why:
+                    self._bank_refusal(bank, what, why, quiet)
+                    return
+                chk = HW.BankCheck(None, 0, "")     # no verdict held: the worker still reads the bank, without a reference
+        cmd = HW.SetEmulationBank(bank, chk, panic)
         ask = _SwitchAsk(bank, what, quiet, panic, self._hw_session, reason)
         self._hw_asks.append(ask)
         self._hw_sync_switch_actions()
