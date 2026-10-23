@@ -43,6 +43,7 @@ Pentatune is built around T-SMEC itself. It reads the firmware to explain your t
 - **Ostrich 2.0 and One ROM support.** Live edits send only the changed bytes and read each one back to check it.
 - **Panic button.** F12 switches the car to a safe bank instantly. Optional alarms for overboost, lean under boost, and knock can do it on their own.
 - **Checks before you write.** A pre-flight summary before any build or BIN write, bank checks on connect, and a step-by-step hardware check for the first connection.
+- **Responsive hardware mode.** The GUI uses its hardware worker by default. Set `TSMEC_HW_THREADED=0`, `false`, `no`, or `off` for the legacy synchronous path; `1`, `true`, `yes`, and `on` enable it explicitly, while an invalid value keeps the synchronous fallback.
 
 ### Build and verify
 - **Built-in assembler.** Builds your firmware and tune into a BIN with the checksum filled in, with no extra tools to install. It rebuilds the car's BIN byte for byte.

@@ -29,8 +29,8 @@ tw, ports, events, window = G.tw, G.ports, G.events, G.window          # the fix
 
 @pytest.fixture
 def flag_off_window(monkeypatch, tmp_path):
-    """Construct the shared smoke window only after clearing the exported flag."""
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+    """Construct the shared smoke window with the explicit synchronous opt-out."""
+    monkeypatch.setenv("TSMEC_HW_THREADED", "0")
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
     QSettings.setDefaultFormat(QSettings.IniFormat)

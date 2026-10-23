@@ -24,6 +24,14 @@ pentatune gui
 
 On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1` if they aren't already installed.
 
+### GUI hardware worker mode
+
+The GUI runs Ostrich and One ROM traffic on the hardware worker by default. `TSMEC_HW_THREADED` is read when the
+main window is created: unset, `1`, `true`, `yes`, and `on` select threaded mode; `0`, `false`, `no`, and `off`
+select the legacy synchronous path. Values are case-insensitive and surrounding whitespace is ignored. An invalid
+value also selects the synchronous path, preserving the old exact-`1` fallback instead of enabling worker-owned
+hardware traffic by accident. The worker and busy widget are absent in that explicit opt-out mode.
+
 ### Measuring the suite
 
 Do not trust a number in a document; measure it:

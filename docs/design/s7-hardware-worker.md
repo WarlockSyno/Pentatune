@@ -1399,3 +1399,22 @@ disconnect and stale-result paths clear the busy view and action gate.
 
 OBSERVED on Linux: the slice-6 GUI tests, threaded worker and exit tests, the no-fixture flag-off suite, ruff and
 `check_all.py --quick`. UNKNOWN: hardware, Windows serial close behavior, and real flash safety outcomes.
+
+
+### 8.14 Slice 7 as built (threaded hardware mode is the GUI default)
+
+Status: built and tested with synthetic tunes, simulated Ostrich ports and the fake One ROM runner. Nothing was run
+on hardware or Windows. Slice 7 changes only how the GUI selects the already-built S7 worker: `MainWindow` reads
+`TSMEC_HW_THREADED` once during construction. When it is unset, the threaded executor is selected. The recommended
+explicit values are `1`/`true`/`yes`/`on` for threaded mode and `0`/`false`/`no`/`off` for the legacy synchronous
+mode (case-insensitive, with surrounding whitespace ignored). Invalid values select the synchronous path, retaining
+the old exact-`1` fallback rather than silently enabling worker-owned hardware traffic.
+
+The flag-off path is the slice-6 synchronous path byte-for-byte: it does not construct a worker or busy widget.
+Threaded mode keeps the slice-6 lifecycle policy and One ROM commit safety unchanged; this slice changes the default,
+not the queue, command vocabulary, worker ownership, cancellation, or close policy. Regression tests cover unset, all
+recommended explicit spellings, explicit opt-out, invalid values, absence of the busy widget in opt-out mode, and the
+busy path in default and explicit-on modes.
+
+OBSERVED on Linux: the selection and busy-widget tests, the no-fixture suite, fixture-backed suite when available,
+ruff and `check_all.py --quick`. UNKNOWN: hardware, Windows serial close behavior, and real flash safety outcomes.

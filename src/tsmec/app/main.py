@@ -622,7 +622,28 @@ class _Pump(QObject):
 
 
 SIM = "Simulated data"
-HW_THREADED_ENV = "TSMEC_HW_THREADED"     # "1": run Ostrich traffic on the hardware worker thread (S7 slice 4a)
+HW_THREADED_ENV = "TSMEC_HW_THREADED"     # GUI hardware worker mode; unset is enabled (S7 slice 7)
+_HW_THREADED_TRUE = frozenset(("1", "true", "yes", "on"))
+_HW_THREADED_FALSE = frozenset(("0", "false", "no", "off"))
+
+
+def _hw_threaded_enabled(raw: str | None) -> bool:
+    """Return the GUI hardware-mode choice, keeping invalid values on the inline path.
+
+    Unset is the new threaded default. Explicit false values retain the synchronous
+    path, and an unrecognised value follows the old exact-``1`` convention rather
+    than accidentally enabling worker-owned hardware traffic.
+    """
+    if raw is None:
+        return True
+    value = raw.strip().lower()
+    if value in _HW_THREADED_TRUE:
+        return True
+    if value in _HW_THREADED_FALSE:
+        return False
+    return False
+
+
 HW_SHUTDOWN_MS = 5000
 HW_CLOSE_WAIT_MS = 15_000
 S6_MIXED_ROM_NOTE = ("The Ostrich may hold a mix of old and new bytes and its checksum is probably bad: the car would "
@@ -1843,9 +1864,9 @@ class MainWindow(QMainWindow):
         self.panicked = False
         self.on_b = False
         self.tune.edited.connect(lambda: self.ostrich_push(manual=False))
-        # the only way this window reaches the Ostrich or a One ROM. TSMEC_HW_THREADED=1 (and nothing else) puts a
-        # worker thread behind it (S7 slice 4a, experimental, default off).
-        self._threaded = os.environ.get(HW_THREADED_ENV) == "1"
+        # the only way this window reaches the Ostrich or a One ROM. The worker is the
+        # default; explicit false values keep the legacy synchronous path (S7 slice 7).
+        self._threaded = _hw_threaded_enabled(os.environ.get(HW_THREADED_ENV))
         if self._threaded:
             from ..hw.threaded import ThreadedExecutor
             executor = ThreadedExecutor()

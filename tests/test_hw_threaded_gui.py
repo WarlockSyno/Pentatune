@@ -23,8 +23,8 @@ JOIN_MS = 5000
 
 @pytest.fixture
 def flag_off_window(monkeypatch, tmp_path):
-    """Construct the shared smoke window only after clearing the exported flag."""
-    monkeypatch.delenv("TSMEC_HW_THREADED", raising=False)
+    """Construct the shared smoke window with the explicit synchronous opt-out."""
+    monkeypatch.setenv("TSMEC_HW_THREADED", "0")
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
     QSettings.setDefaultFormat(QSettings.IniFormat)
@@ -191,9 +191,30 @@ def _drain(w):
         last = ticket.id
 
 
-@pytest.mark.parametrize("flag, builds", [("1", 1), (None, 0), ("0", 0), ("", 0), ("true", 0), ("yes", 0)])
-def test_only_flag_1_constructs_the_threaded_executor(flag, builds, monkeypatch, synth_lf):
-    """The executor class is patched BEFORE the window is built: patching afterwards proves nothing."""
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        (None, True),
+        ("0", False),
+        ("false", False),
+        ("no", False),
+        ("off", False),
+        ("1", True),
+        ("true", True),
+        ("yes", True),
+        ("on", True),
+        ("invalid", False),
+    ],
+)
+def test_hw_threaded_environment_values_are_explicit(raw, expected):
+    from tsmec.app.main import _hw_threaded_enabled
+
+    assert _hw_threaded_enabled(raw) is expected
+
+
+@pytest.mark.parametrize("flag, builds", [(None, 1), ("0", 0), ("1", 1), ("invalid", 0)])
+def test_environment_selects_the_threaded_executor_and_busy_widget(flag, builds, monkeypatch, synth_lf):
+    """Patch the executor before constructing the window so selection is observable."""
     import tsmec.hw.threaded
     from tsmec.app.main import MainWindow
     from tsmec.hw.service import InlineExecutor
@@ -216,6 +237,12 @@ def test_only_flag_1_constructs_the_threaded_executor(flag, builds, monkeypatch,
         assert len(made) == builds
         assert w._threaded is bool(builds)
         assert isinstance(w.hw.executor, Spy if builds else InlineExecutor)
+        if builds:
+            w._hw_busy_changed(True, "WriteRom", True)
+            assert not w.hw_busy.isHidden()
+            w._hw_idle()
+        else:
+            assert not hasattr(w, "hw_busy")
     finally:
         w.tune.dirty = False
         w.close()

@@ -20,6 +20,12 @@ def pytest_addoption(parser):
                      help="also run tests marked slow (or set TSMEC_FULL=1)")
 
 
+@pytest.fixture(autouse=True)
+def _force_legacy_inline_hardware_mode(monkeypatch):
+    """Keep pre-S7 GUI characterisation tests synchronous; threaded tests opt in explicitly."""
+    monkeypatch.setenv("TSMEC_HW_THREADED", "0")
+
+
 def pytest_configure(config):
     global _RUN_TMP
     config.addinivalue_line("markers", "slow: takes minutes; skipped unless --full / TSMEC_FULL=1")

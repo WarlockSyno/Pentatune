@@ -1,9 +1,9 @@
 """The hardware worker: one thread that owns the device and runs the command queue (S7 slice 2).
 
-The window reaches this module only through `ThreadedExecutor` (`hw/threaded.py`), which `app/main.py` creates when
-`TSMEC_HW_THREADED=1` is set (S7 slice 4a, experimental); `HardwareService` keeps its inline executor as the default.
+The window reaches this module only through `ThreadedExecutor` (`hw/threaded.py`), which `app/main.py` creates by
+default; explicit false values of `TSMEC_HW_THREADED` select the inline executor instead (S7 slice 7).
 Nothing in `tsmec.app` imports this module (design: docs/design/s7-hardware-worker.md, sections 2.1 to 2.11, 4 and
-8.10).
+8.14).
 
 `HardwareWorker(QThread)`: `run()` is a loop that takes one `Entry` at a time from its `CommandQueue`, runs the
 command on its `DeviceSession`, resolves every ticket waiting on that entry, and reports through signals. The

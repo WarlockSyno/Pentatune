@@ -1,8 +1,8 @@
-"""`ThreadedExecutor`: the threaded carrier for `HardwareService` (S7 slice 2; selected by the window in slice 4a).
+"""`ThreadedExecutor`: the threaded carrier for `HardwareService` (S7 slice 2; selected by the window in slice 7).
 
-Plugs into `HardwareService(executor=ThreadedExecutor())`. The default window does not use it. `app/main.py` creates
-one only when `TSMEC_HW_THREADED=1` is set (slice 4a, experimental; design section 8.10), and that is the only module
-outside this package that names it (a test pins that).
+Plugs into `HardwareService(executor=ThreadedExecutor())`. The GUI creates one by default;
+`TSMEC_HW_THREADED=0`/`false`/`no`/`off` selects the inline executor instead (S7 slice 7). `app/main.py` is the only
+module outside this package that selects it (a test pins that).
 
 Contract difference from `InlineExecutor`: `run()` returns True ("deferred") right away; the ticket is resolved
 on the worker thread, and the executor, which lives in the GUI thread, hands it back through a queued signal so the
