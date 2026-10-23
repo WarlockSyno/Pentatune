@@ -223,6 +223,7 @@ class Bound:
 class Pushed:
     sent: int
     image: bytes
+    uncommitted: bool = False             # One ROM live bytes are not yet saved to flash
 
 
 @dataclass(frozen=True)
@@ -255,6 +256,7 @@ class TraceHits:
 @dataclass(frozen=True)
 class Committed:
     ok: bool
+    uncommitted: bool = False             # the commit result also refreshes the GUI's immutable device copy
 
 
 @dataclass(frozen=True)

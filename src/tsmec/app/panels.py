@@ -500,6 +500,7 @@ class BanksDialog(QDialog):
     def __init__(self, parent, hw):
         """`hw`: the HardwareService (a device that is already open is wrapped in one)."""
         super().__init__(parent)
+        self._owner = parent
         self.hw = hw if isinstance(hw, HardwareService) else HardwareService.for_device(hw, self)
         self._threaded = hasattr(self.hw.executor, "current_session")
         self.setWindowTitle("Ostrich banks")
@@ -544,7 +545,15 @@ class BanksDialog(QDialog):
         except Exception as e:
             self.state.setText(f"couldn't read: {e}")
 
-    def _busy(self, fn):
+    def _link_token(self):
+        if not self._threaded or self._owner is None:
+            return None
+        return getattr(self._owner, "_hw_gen", None), getattr(self._owner, "_hw_session", None)
+
+    def _link_current(self, token) -> bool:
+        return token is None or token == self._link_token()
+
+    def _busy(self, fn, token=None):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             fn()
@@ -557,8 +566,10 @@ class BanksDialog(QDialog):
             return False
         finally:
             QApplication.restoreOverrideCursor()
+        if not self._link_current(token):
+            return False
         self._state()
-        return True
+        return self._link_current(token)
 
     def _running_check(self, dst: int) -> bool:
         """Never rewrite the bank the car is running from (a panicked car runs the safe bank)."""
@@ -576,24 +587,27 @@ class BanksDialog(QDialog):
     def _copy(self):
         from ..build import checksum
         src, dst = self.work.value(), self.safe.value()
+        token = self._link_token()
         if src == dst:
             QMessageBox.warning(self, "Banks", "Pick different working and safe banks.")
             return
-        if not self._running_check(dst):
+        if not self._running_check(dst) or not self._link_current(token):
             return
         try:
             img = self.hw.run_blocking(HW.ReadBank(src)).image
         except Exception as e:
             QMessageBox.critical(self, "Ostrich", str(e))
             return
+        if not self._link_current(token):
+            return
         if not checksum.is_valid(img) or img[-2:] == b"\xFF\xFF":
             QMessageBox.warning(self, "Banks", f"Bank {src} doesn't hold a working tune (blank, or its checksum is "
                                 "bad), so it wasn't copied: a safe bank must run.")
             return
         if QMessageBox.question(self, "Banks", f"Replace the safe bank ({dst}) with a copy of bank {src}?") \
-                != QMessageBox.Yes:
+                != QMessageBox.Yes or not self._link_current(token):
             return
-        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(dst, img, forbid_running_bank=self._threaded))):
+        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(dst, img, forbid_running_bank=self._threaded)), token):
             QMessageBox.information(self, "Banks", f"Bank {self.work.value()} copied to bank {self.safe.value()}.")
 
     def _load(self):
@@ -606,9 +620,10 @@ class BanksDialog(QDialog):
         if len(img) != 0x8000 or not checksum.is_valid(img):
             QMessageBox.warning(self, "Banks", "That isn't a 32K BIN with a good checksum; a safe bank must run.")
             return
-        if not self._running_check(self.safe.value()):
+        token = self._link_token()
+        if not self._running_check(self.safe.value()) or not self._link_current(token):
             return
-        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(self.safe.value(), img, forbid_running_bank=self._threaded))):
+        if self._busy(lambda: self.hw.run_blocking(HW.WriteBank(self.safe.value(), img, forbid_running_bank=self._threaded)), token):
             QMessageBox.information(self, "Banks", f"{Path(path).name} written to bank {self.safe.value()}.")
 
     def _ok(self):

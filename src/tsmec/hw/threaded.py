@@ -46,6 +46,7 @@ class ThreadedExecutor(QObject):
         self._session_seq = 0
         self._current_session = 0
         self._bind_gen = 0
+        self._progress_generation = 0  # invalidated immediately by connect, bind and disconnect
         self._closed = False
         self._loops: list[QEventLoop] = []
 
@@ -69,6 +70,11 @@ class ThreadedExecutor(QObject):
         """The id the last `Connect` started (0: none yet). Read on the GUI thread, which is where it is set."""
         return self._current_session
 
+    @property
+    def progress_generation(self) -> int:
+        """Generation of progress still relevant to the GUI; link/tune changes bump it before queueing work."""
+        return self._progress_generation
+
     def run(self, session, ticket) -> bool:
         """Queue `ticket.cmd` for the worker. True: the ticket resolves later, through `_resolved`."""
         if self._closed:
@@ -78,8 +84,15 @@ class ThreadedExecutor(QObject):
         if isinstance(cmd, (C.Connect, C.ConnectOneRom)):
             self._session_seq += 1
             self._current_session = self._session_seq
+            self._progress_generation += 1
         elif isinstance(cmd, C.Bind):
             self._bind_gen += 1
+            self._progress_generation += 1
+        elif isinstance(cmd, C.Disconnect):
+            self._progress_generation += 1
+        ticket.session = self._current_session
+        ticket.bind_gen = self._bind_gen
+        ticket.progress_generation = self._progress_generation
         worker = self._ensure_worker(session)
         worker.submit(ticket, cmd, self._current_session, self._bind_gen)
         return True
@@ -133,7 +146,9 @@ class ThreadedExecutor(QObject):
 
     @Slot(object, int, int, str)
     def _progressed(self, ticket, done: int, total: int, text: str) -> None:
-        if not self._closed and self._service is not None:
+        if (not self._closed and self._service is not None
+                and getattr(ticket, "progress_generation", None) == self._progress_generation
+                and getattr(ticket, "session", None) == self._current_session):
             self._service.progress.emit(ticket, done, total, text)
 
     @Slot(object)

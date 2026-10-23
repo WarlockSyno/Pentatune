@@ -138,8 +138,9 @@ class DeviceSession:
     def push(self, cmd: C.Push, progress=None) -> C.Pushed:
         if self.sync is None:
             raise ostrich.OstrichError("no tune is bound to the device: nothing sent")
+        dev = self._dev()
         sent = self.sync.push(cmd.cal, cmd.probes)
-        return C.Pushed(sent, bytes(self.sync.image))
+        return C.Pushed(sent, bytes(self.sync.image), bool(getattr(dev, "uncommitted", False)))
 
     def read_rom(self, cmd: C.ReadRom, progress=None) -> C.RomRead:
         progress = progress or self._progress
@@ -239,7 +240,8 @@ class DeviceSession:
         dev = self._dev()
         dev.commit(cmd.image)
         dev.detect()                 # back up and serving
-        return C.Committed(dev.read_rom() == cmd.image)
+        ok = dev.read_rom() == cmd.image
+        return C.Committed(ok, bool(getattr(dev, "uncommitted", False)))
 
     # ----- not the connected device -----
     def scan_ports(self, cmd: C.ScanPorts, progress=None) -> C.PortsFound:

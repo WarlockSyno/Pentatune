@@ -4,7 +4,7 @@ from __future__ import annotations
 import atexit
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 import threading
 from functools import partial
@@ -1867,6 +1867,7 @@ class MainWindow(QMainWindow):
         self._hw_off_actions: list = []      # threaded: the menu actions switched off until slice 5
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
+        self._close_after_commit = False     # threaded: a refused close is retried after OneRomCommit resolves
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
         self.ost_label = QLabel("Ostrich: not connected")
         self.tuning_badge = ui9.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
@@ -2695,6 +2696,18 @@ class MainWindow(QMainWindow):
         """Threaded: how many bank switches were asked for and not answered yet."""
         return len(self._hw_asks)
 
+    def _hw_commit_inflight(self) -> bool:
+        """Threaded: a One ROM flash commit owns the worker until its restart/read-back is complete."""
+        if not self._threaded:
+            return False
+        worker = self.hw.executor.worker
+        return worker is not None and isinstance(worker.inflight(), HW.OneRomCommit)
+
+    def _hw_refresh_uncommitted(self, value) -> None:
+        """Refresh the GUI-owned immutable device facts after a worker changes One ROM flash state."""
+        if self._threaded and self._hw_info_now is not None:
+            self._hw_info_now = replace(self._hw_info_now, uncommitted=bool(value))
+
     def _hw_info(self):
         """The connected device's `DeviceInfo`, None when not connected. Threaded: the copy from the Connected
         result, never a read of the worker's device."""
@@ -2706,6 +2719,11 @@ class MainWindow(QMainWindow):
 
     def _hw_progressed(self, ticket, done: int, total: int, text: str) -> None:
         """Keep the latest worker progress available without adding the slice-6 busy widget."""
+        if self._threaded:
+            executor = self.hw.executor
+            if (getattr(ticket, "progress_generation", None) != executor.progress_generation
+                    or getattr(ticket, "session", None) != executor.current_session):
+                return
         self._last_hw_progress = (ticket, done, total, text, threading.get_ident())
 
     def _busy_ports(self) -> dict[str, str]:
@@ -3238,16 +3256,20 @@ class MainWindow(QMainWindow):
         if not self._threaded:
             QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            ok = self.hw.run_blocking(HW.OneRomCommit(img)).ok     # saved, back up and serving, read back
+            committed = self.hw.run_blocking(HW.OneRomCommit(img))     # saved, back up and serving, read back
         except Exception as e:
             if not self._threaded:
                 QApplication.restoreOverrideCursor()
+            self._retry_close_after_commit()
             self._ostrich_failed(e, disconnect_first=self._threaded)
             return
         if not self._threaded:
             QApplication.restoreOverrideCursor()
+        self._retry_close_after_commit()
+        ok = committed.ok
         if gen != self._hw_gen or session != self._hw_session:
             return
+        self._hw_refresh_uncommitted(committed.uncommitted)
         from . import eventlog
         eventlog.add("write", "One ROM: live image saved to its flash" + ("" if ok else " (read-back differs!)"))
         if not ok:
@@ -3494,6 +3516,7 @@ class MainWindow(QMainWindow):
         if confirm and QMessageBox.question(self, "Ostrich", f"Copy the working bank ({work}) to bank B ({b})? "
                                             "Bank B's contents are replaced.") != QMessageBox.Yes:
             return
+        gen, session = self._hw_gen, self._hw_session
         if self.live:
             self.ostrich_push(manual=True)      # B gets what the tune holds now
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -3508,6 +3531,8 @@ class MainWindow(QMainWindow):
                 self._ostrich_failed(e, disconnect_first=self._threaded)
             return
         QApplication.restoreOverrideCursor()
+        if gen != self._hw_gen or session != self._hw_session:
+            return
         getattr(self, "_bank_bad", {}).pop(b, None)     # verified copy of the working bank
         self._restore_point(f"Copied to Ostrich bank B ({b})")
         from . import eventlog
@@ -3639,6 +3664,8 @@ class MainWindow(QMainWindow):
         self._last_pushed = result
         n = result.sent
         self.live.image = bytearray(result.image)
+        if hasattr(result, "uncommitted"):
+            self._hw_refresh_uncommitted(result.uncommitted)
         if n:
             self._ost_values()
             from . import eventlog
@@ -4083,7 +4110,20 @@ class MainWindow(QMainWindow):
         fix.apply(self.tune.cal)
         self._whole_change(f"{fix.label} (Ctrl+Z to undo)")
 
+    def _retry_close_after_commit(self) -> None:
+        if self._close_after_commit:
+            self._close_after_commit = False
+            QTimer.singleShot(0, self.close)
+
     def closeEvent(self, ev):
+        if self._threaded and self._hw_commit_inflight():
+            first = not self._close_after_commit
+            self._close_after_commit = True
+            ev.ignore()
+            if first:
+                QMessageBox.warning(self, "One ROM", "The One ROM is saving to its flash. Closing now could damage it. "
+                                    "Wait for it to finish.")
+            return
         try:
             if not self._maybe_save():
                 ev.ignore()

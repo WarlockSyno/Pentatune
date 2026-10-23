@@ -15,6 +15,7 @@ from tsmec.hw import commands as HW  # noqa: E402
 
 tw, ports = G.tw, G.ports
 _connect = G._connect
+_drain = G._drain
 
 
 def test_slice5_bulk_actions_are_live_on_threaded_window(tw):
@@ -84,6 +85,33 @@ def test_banks_dialog_rechecks_running_bank_on_worker_after_gui_check(tw, ports,
         dlg.close()
 
 
+def test_banks_dialog_drops_stale_write_success_after_disconnect(tw, ports, monkeypatch, _no_modal_boxes):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+    from tsmec.app.panels import BanksDialog
+
+    port = _connect(tw, ports)
+    dlg = BanksDialog(tw, tw.hw)
+    try:
+        def disconnect_when_write_reaches_verify():
+            if not port.reached.is_set():
+                QTimer.singleShot(0, disconnect_when_write_reaches_verify)
+                return
+            tw.ostrich_disconnect()
+            port.release()
+
+        def yes_and_hold(*_args, **_kwargs):
+            port.hold(after_reads=2)
+            QTimer.singleShot(0, disconnect_when_write_reaches_verify)
+            return QMessageBox.Yes
+
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(yes_and_hold))
+        dlg._copy()
+        assert not any(kind == "information" and "copied" in text.lower() for kind, text in _no_modal_boxes)
+    finally:
+        dlg.close()
+
+
 def test_one_rom_commit_is_uncancellable_while_program_is_in_flight(qapp=None):
     from PySide6.QtCore import QEventLoop, QTimer
     from tsmec.hw.service import HardwareService
@@ -140,6 +168,44 @@ def test_main_threaded_one_rom_commit_runs_read_question_commit_and_redetect(tw,
 
 
 
+def test_main_one_rom_live_push_and_commit_refresh_uncommitted(tw, monkeypatch, _no_modal_boxes):
+    from PySide6.QtWidgets import QMessageBox
+    import tsmec.onerom as O
+    from tsmec.onerom import OneRom
+    from hwfakes import FakeRunner
+
+    runner = FakeRunner(ost.demo_image(tw.tune.cal), restarts=True)
+    monkeypatch.setattr(O, "OneRom", lambda: OneRom("onerom", run=runner))
+    tw.onerom_connect()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None and not tw._hw_info().has_banks)
+
+    G._edit(tw, 1)
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None and tw.live.in_sync())
+    assert tw._hw_info().uncommitted
+    assert "live only, not saved" in tw.ost_label.text()
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    tw.onerom_commit()
+    assert not tw._hw_info().uncommitted
+    assert "live only, not saved" not in tw.ost_label.text()
+
+
+def test_main_one_rom_user_decline_does_not_commit(tw, monkeypatch, _no_modal_boxes):
+    from PySide6.QtWidgets import QMessageBox
+    import tsmec.onerom as O
+    from tsmec.onerom import OneRom
+    from hwfakes import FakeRunner
+
+    runner = FakeRunner(ost.demo_image(tw.tune.cal))
+    monkeypatch.setattr(O, "OneRom", lambda: OneRom("onerom", run=runner))
+    tw.onerom_connect()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None and not tw._hw_info().has_banks)
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.No))
+
+    tw.onerom_commit()
+    assert "program" not in runner.names
+
+
 def test_main_one_rom_stale_proposal_after_disconnect_does_not_commit(tw, monkeypatch, _no_modal_boxes):
     from PySide6.QtWidgets import QMessageBox
     import tsmec.onerom as O
@@ -158,6 +224,79 @@ def test_main_one_rom_stale_proposal_after_disconnect_does_not_commit(tw, monkey
     tw.onerom_commit()
     assert "program" not in runner.names
 
+
+
+def test_copy_to_b_drops_stale_success_after_disconnect(tw, ports, monkeypatch, _no_modal_boxes):
+    from PySide6.QtCore import QTimer
+
+    port = _connect(tw, ports)
+    tw.live = None
+    port.hold()
+    restored = []
+    monkeypatch.setattr(tw, "_restore_point", lambda *a, **k: restored.append(a))
+
+    def disconnect_when_copy_starts():
+        if not port.reached.is_set():
+            QTimer.singleShot(0, disconnect_when_copy_starts)
+            return
+        tw.ostrich_disconnect()
+        port.release()
+
+    QTimer.singleShot(0, disconnect_when_copy_starts)
+    tw.ostrich_copy_b(confirm=False)
+    _drain(tw)
+    assert restored == []
+    assert "Bank B" not in tw.statusBar().currentMessage()
+
+
+def test_progress_after_disconnect_is_dropped(tw, ports):
+    _connect(tw, ports)
+    port = ports.get(1)
+    port.hold()
+    ticket = tw.hw.submit(HW.ReadRom(tw._banks()[0], ost.ROM_SIZE))
+    assert port.reached.wait(G.BACKSTOP)
+    sentinel = (object(), 0, 0, "before", threading.get_ident())
+    tw._last_hw_progress = sentinel
+    tw.ostrich_disconnect()
+    port.release()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: ticket.done)
+    _drain(tw)
+    assert tw._last_hw_progress is sentinel
+
+
+def test_close_during_one_rom_commit_is_refused_then_retried(tw, monkeypatch, _no_modal_boxes):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QCloseEvent
+    from PySide6.QtWidgets import QMessageBox
+    import tsmec.onerom as O
+    from tsmec.onerom import OneRom
+    from hwfakes import FakeRunner
+
+    runner = FakeRunner(ost.demo_image(tw.tune.cal), restarts=True)
+    monkeypatch.setattr(O, "OneRom", lambda: OneRom("onerom", run=runner))
+    tw.onerom_connect()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None and not tw._hw_info().has_banks)
+    runner.hold("program")
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    stops = []
+    monkeypatch.setattr(tw, "_hw_stop", lambda: stops.append("stop") or True)
+    blocked = []
+    tw.tune.dirty = False
+
+    def close_when_commit_starts():
+        if not runner.reached.is_set():
+            QTimer.singleShot(0, close_when_commit_starts)
+            return
+        ev = QCloseEvent()
+        tw.closeEvent(ev)
+        blocked.append(not ev.isAccepted())
+        runner.release()
+
+    QTimer.singleShot(0, close_when_commit_starts)
+    tw.onerom_commit()
+    assert blocked == [True]
+    wait_for((tw.hw.result, tw.hw.failed), lambda: stops == ["stop"])
+    assert any(kind == "warning" and "saving to its flash" in text for kind, text in _no_modal_boxes)
 
 
 def test_copy_bank_worker_precondition_refuses_a_newly_running_destination(tw, ports):
