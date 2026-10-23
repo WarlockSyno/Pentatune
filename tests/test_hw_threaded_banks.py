@@ -809,6 +809,77 @@ def test_without_a_verdict_and_without_a_reference_the_worker_still_checks_the_b
     assert port.emu == WORK and not tw.panicked
 
 
+# ----- waiters of one queue entry hear one failure: report it once (review finding F9) -----
+def _two_merged_panics_refused(tw, ports, monkeypatch, first, second):
+    """Blank banks, a push in flight, two PANICs that merge into one queued switch; the box stub runs the event loop while
+    it is open, so a second box that only appears because the other waiter is delivered inside it is seen."""
+    port = _blank_banks_connect(tw, ports)
+    boxes = G._record_boxes(monkeypatch, lambda: wait_for((tw.hw.failed,), lambda: tw._hw_switching == 0))
+    _hold_a_push(tw, port)
+    tw.ostrich_panic(first)
+    tw.ostrich_panic(second)
+    (entry,) = [e for e in tw.hw.executor.worker.queue.queued() if isinstance(e.cmd, HW.SetEmulationBank)]
+    assert len(entry.tickets) == 2                              # merged: one entry, two waiters
+    port.release()
+    wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: tw._hw_switching == 0)
+    assert port.emu == WORK
+    return boxes
+
+
+def test_two_f12_presses_that_merge_and_are_refused_give_one_box_and_one_alarm(tw, ports, events, monkeypatch):
+    boxes = _two_merged_panics_refused(tw, ports, monkeypatch, "", "")
+    assert len(boxes) == 1 and boxes[0].startswith("PANIC not done: bank 1 can't run (it's blank)")
+    assert _alarms(events).count("PANIC NOT done: bank 1 can't run (it's blank)") == 1
+
+
+def test_two_watchdog_alarms_that_merge_and_are_refused_give_one_alarm_and_no_box(tw, ports, events, monkeypatch):
+    boxes = _two_merged_panics_refused(tw, ports, monkeypatch, "Knock 6 degrees", "Lean 16.2 AFR")
+    assert boxes == [] and _alarms(events).count("PANIC NOT done: bank 1 can't run (it's blank)") == 1
+
+
+@pytest.mark.parametrize("first, second", [("Knock 6 degrees", ""), ("", "Knock 6 degrees")])
+def test_a_person_and_the_watchdog_merged_into_one_refused_panic_give_the_person_one_box(tw, ports, events, monkeypatch, first, second):
+    boxes = _two_merged_panics_refused(tw, ports, monkeypatch, first, second)
+    assert len(boxes) == 1 and _alarms(events).count("PANIC NOT done: bank 1 can't run (it's blank)") == 1
+
+
+def test_a_refusal_after_the_first_one_was_told_is_told_again_it_is_a_new_request(tw, ports, events, monkeypatch):
+    port = _blank_banks_connect(tw, ports)
+    boxes = G._record_boxes(monkeypatch)
+    for _ in range(2):
+        tw.ostrich_panic()
+        wait_for((tw.hw.result, tw.hw.failed), lambda: tw._hw_switching == 0)
+    assert len(boxes) == 2 and _alarms(events).count("PANIC NOT done: bank 1 can't run (it's blank)") == 2
+    assert port.emu == WORK
+
+
+def test_merged_panics_dropped_by_a_disconnect_are_one_report_not_one_per_waiter(tw, ports, events, monkeypatch):
+    port = _connect(tw, ports)
+    boxes = G._record_boxes(monkeypatch)
+    _hold_a_push(tw, port)
+    tw.log.watchdog.panic.emit("Knock 6 degrees")
+    tw.log.watchdog.panic.emit("Lean 16.2 AFR")
+    tw.ostrich_disconnect()
+    port.release()
+    _drain(tw)
+    assert len([t for t in _alarms(events) if "PANIC NOT done" in t]) == 1 and len(boxes) == 1
+
+
+def test_the_same_failure_heard_twice_is_told_once_whether_the_link_is_current_or_gone(tw, ports, events, _no_modal_boxes):
+    """Direct calls with ONE failure object, which is what the waiters of one queue entry are given."""
+    _connect(tw, ports)
+    refused = HW.HwFailure("it's blank", "BankRefused", fatal=False)
+    tw._switch_failed(_ask(tw, tw._hw_session, quiet=False), refused)
+    tw._switch_failed(_ask(tw, tw._hw_session, quiet=False), refused)
+    assert len(_critical(_no_modal_boxes)) == 1 and _alarms(events).count("PANIC NOT done: bank 1 can't run (it's blank)") == 1
+    gone = HW.HwFailure("cable out", "SerialException")
+    tw._switch_failed(_ask(tw, tw._hw_session + 1, quiet=False), gone)
+    tw._switch_failed(_ask(tw, tw._hw_session + 1, quiet=False), gone)
+    assert len([t for t in _alarms(events) if "cable out" in t]) == 1
+    tw._switch_failed(_ask(tw, tw._hw_session, quiet=False), HW.HwFailure("it's blank", "BankRefused", fatal=False))
+    assert len(_critical(_no_modal_boxes)) == 2                 # another failure object is another entry: told again
+
+
 # ======================================================================== the bank check after a bind: stale results
 def test_a_bank_check_that_a_disconnect_overtook_is_not_applied(tw, ports, _no_modal_boxes, monkeypatch):
     from tsmec.hw import session

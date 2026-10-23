@@ -1190,6 +1190,13 @@ one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable 
   speaks for it. A switch that is not a PANIC dropped by a disconnect stays silent, as before (it says nothing: the
   user who disconnected knows). OBSERVED for each case with a held fake port, the box with a stub that spins the
   event loop while it is open.
+- **One report per queue entry** (review finding F9). Two F12 presses, or two watchdog alarms, that merge into one queued
+  switch are two waiters of one outcome. A refusal that comes from the worker is one failure object shared by the
+  entry's waiters, so the window tells it once (one alarm line, one status line, one box): a person who merged into
+  the watchdog's PANIC (which has no box) still gets the box. A command that never ran is told to each waiter with a
+  failure of its own; for those the later waiter of the same connection speaks for the earlier ones. A refusal of a
+  later, separate request is told again. OBSERVED with a box stub that runs the event loop while it is open: before,
+  the second waiter opened a second identical box and logged a second line.
 - **A PANIC that has to wait says so** (review finding F6). It runs after the op in flight, which can be a bulk read
   of a second or more; when the worker is busy as the PANIC is submitted the status bar shows "PANIC queued, waiting
   for the running operation" (15 s, replaced by the answer's own line when the switch is done). The busy state is a
@@ -1308,3 +1315,4 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
 - **F7, a tick per 200 ms piled up behind a blocked worker.** The tick is skipped while its poll is outstanding (8.11.4).
   The two tests that pinned "ten ticks are one queued poll with ten waiters" and "one in flight plus one queued" were
   rewritten: the window now never has a second poll to queue.
+- **F9, merged PANICs were reported once per waiter.** Told once per queue entry (8.11.2).

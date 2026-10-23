@@ -1862,6 +1862,8 @@ class MainWindow(QMainWindow):
         self._bank_checked = False           # threaded: the verdicts in _bank_bad are the ones of the current bind's bank check
         self._last_polled = None             # threaded: coalesced trace polls all get one TraceHits; it is applied once
         self._poll_out = None                # threaded: the bind generation of the trace poll asked for and not answered yet
+        self._told_failure = None            # threaded: the last failure a switch's waiters were told about (they share one object)
+        self._told_boxed = False             # threaded: that failure has had its box
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
         self._hw_off_actions: list = []      # threaded: the menu actions switched off until slice 5
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
@@ -3056,14 +3058,16 @@ class MainWindow(QMainWindow):
         self._bank_refusal(n, what, why, quiet)
         return True
 
-    def _bank_refusal(self, n: int, what: str, why: str, quiet: bool, threaded: bool = False):
+    def _bank_refusal(self, n: int, what: str, why: str, quiet: bool, threaded: bool = False, announce: bool = True):
         """Say that the switch to bank `n` was not done because the car could not run it. `threaded` (the callers
-        that only run with the flag on): Banks is switched off then, so the way to fix the bank is another one."""
+        that only run with the flag on): Banks is switched off then, so the way to fix the bank is another one.
+        `announce` False: the log line and the status line have been given, only the box is still to be shown."""
         from . import eventlog
-        eventlog.add("alarm", f"{what} NOT done: bank {n} can't run ({why})")
-        self.statusBar().showMessage(f"{what} not done: bank {n} {why}. "
-                                     + (_BANKS_OFF_SHORT + "fix it in Ostrich > Banks." if threaded else
-                                        "Fix it in Ostrich > Banks."), 15000)
+        if announce:
+            eventlog.add("alarm", f"{what} NOT done: bank {n} can't run ({why})")
+            self.statusBar().showMessage(f"{what} not done: bank {n} {why}. "
+                                         + (_BANKS_OFF_SHORT + "fix it in Ostrich > Banks." if threaded else
+                                            "Fix it in Ostrich > Banks."), 15000)
         if not quiet:
             QMessageBox.critical(self, "Ostrich", f"{what} not done: bank {n} can't run ({why}). "
                                  + (_BANKS_OFF + "copy the working bank into it (Ostrich > Banks)." if threaded else
@@ -3336,25 +3340,36 @@ class MainWindow(QMainWindow):
     def _switch_failed(self, ask: _SwitchAsk, failure):
         covered = self._switch_covered(ask)
         self._switch_settled(ask)
-        if failure.kind == "Cancelled":     # the link was lost before it ran; the box for the loss does not say so
-            self._switch_not_done(ask, "the link to the Ostrich was lost before it could be sent", box=False)
-            return
-        if failure.kind in _REFUSAL_KINDS:  # Superseded, Closed: it never ran
-            if ask.panic and not covered:   # not replaced by a newer PANIC that will speak for it: a disconnect took it
+        # The waiters of one queue entry (two F12 presses, two watchdog alarms) are told one outcome: report it once.
+        # A command that never ran is told to each waiter with a failure of its own, so for those the later waiter of
+        # the same connection speaks for the earlier ones (`covered`); a failure that came from the device is one
+        # object shared by the entry's waiters (`_told_failure`).
+        if failure.kind in _REFUSAL_KINDS:  # Cancelled, Superseded, Closed: it never ran
+            if covered:
+                return
+            if failure.kind == "Cancelled":     # the link was lost before it ran; the box for the loss does not say so
+                self._switch_not_done(ask, "the link to the Ostrich was lost before it could be sent", box=False)
+            elif ask.panic:                     # not replaced by a newer PANIC that will speak for it: a disconnect took it
                 self._switch_not_done(ask, "the connection to the Ostrich was closed (a disconnect or a reconnect) before it "
                                       "could be sent", box=failure.kind != "Closed")
             return
+        first = failure is not self._told_failure
+        if first:
+            self._told_failure, self._told_boxed = failure, False
         if ask.session != self._hw_session:     # it ran, and failed, on a link the window has dropped
-            if ask.panic:
+            if ask.panic and first:
                 why = (f"bank {ask.bank} can't run ({failure.message})" if failure.kind == "BankRefused"
                        else f"it failed ({failure.message})")
                 self._switch_not_done(ask, f"{why}; the connection to the Ostrich had been closed since it was asked for")
             return
         if failure.kind == "BankRefused":   # the worker read the bank again and the car could not run it
             self._bank_bad[ask.bank] = failure.message
-            self._bank_refusal(ask.bank, ask.what, failure.message, ask.quiet, threaded=True)
+            if first or (not ask.quiet and not self._told_boxed):   # (a person merged into the watchdog's: the box is theirs)
+                self._told_boxed = self._told_boxed or not ask.quiet
+                self._bank_refusal(ask.bank, ask.what, failure.message, ask.quiet, threaded=True, announce=first)
             return
-        self._ostrich_failed(failure, disconnect_first=True)
+        if first:
+            self._ostrich_failed(failure, disconnect_first=True)
 
     def _switch_report(self, msg: str):
         """An alarm line and a status line: for a PANIC that did not happen (or did, unseen), silence is the one wrong answer."""
