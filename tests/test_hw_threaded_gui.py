@@ -184,6 +184,9 @@ def _drain(w):
         ticket = w.hw.submit(HW.GetBanks(rw=False), on_result=back.append, on_failure=back.append)
         wait_for((w.hw.result, w.hw.failed), lambda: bool(back))
         if last is not None and ticket.id == last + 1:
+            # A result is delivered before queue.done; wait for the worker's
+            # actual idle transition before asserting action state.
+            wait_for((w.hw.idle,), lambda: not w.hw.executor.busy)
             return
         last = ticket.id
 

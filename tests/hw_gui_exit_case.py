@@ -7,6 +7,8 @@ interpreter exits aborts the process (SIGABRT, 134 on Linux). Opens no real port
 CASE: close         the window is closed (closeEvent), then the script ends
       close-raises  closeEvent fails early (injected), then the script ends
       quit          QApplication.quit() through the event loop, the window never closed
+      quit-busy     QApplication.quit() while a cancellable read is held
+      quit-commit   QApplication.quit() while a OneRomCommit is held
       delete        deleteLater() on the window, never closed
       end           the script just ends after the connect
       panic         PANIC through the worker (S7 slice 4b), then the window is closed
@@ -28,12 +30,60 @@ def main(case: str) -> None:
     from PySide6.QtWidgets import QApplication
 
     app = QApplication([])
+    from tsmec.hw import commands as HW
+    if case == "quit-busy":
+        from hwfakes import FakePort
+        import tsmec.ostrich as ost
+        made = []
+
+        class Port(FakePort):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                made.append(self)
+
+        ost.SimulatedOstrich = Port
+    elif case == "quit-commit":
+        from hwfakes import FakeRunner
+        import tsmec.onerom as O
+        from tsmec.onerom import OneRom
+        runner = FakeRunner(bytes(0x8000))
+        O.OneRom = lambda: OneRom("onerom", run=runner)
     from tsmec.app.main import MainWindow
     w = MainWindow()
-    assert w._threaded and w._ostrich_open("")
+    if case == "quit-commit":
+        assert w._threaded and w.onerom_connect()
+    else:
+        assert w._threaded and w._ostrich_open("")
     wait_for((w.hw.result, w.hw.failed), lambda: w._hw_connected())
     print("connected", flush=True)
-    if case in ("panic", "panic-end"):
+    if case == "quit-busy":
+        port = made[0]
+        port.hold()
+        ticket = w.hw.submit(HW.ReadRom())
+        assert port.reached.wait(60)
+        QTimer.singleShot(0, app.quit)
+        app.exec()
+        assert ticket.done and not w.hw.executor.worker.isRunning()
+        print("busy quit settled", flush=True)
+    elif case == "quit-commit":
+        runner.hold("program")
+        ticket = w.hw.submit(HW.OneRomCommit(bytes(0x8000)))
+        assert runner.reached.wait(60)
+
+        def quit_when_program_is_held():
+            if not runner.reached.is_set():
+                QTimer.singleShot(0, quit_when_program_is_held)
+                return
+            # aboutToQuit enters a bounded nested loop; release there so the
+            # uncancellable commit can settle before the thread is joined.
+            QTimer.singleShot(0, runner.release)
+            app.quit()
+
+        QTimer.singleShot(0, quit_when_program_is_held)
+        app.exec()
+        assert ticket.done and ticket.failure is None and not w.hw.executor.worker.isRunning()
+        print("commit quit settled", flush=True)
+    elif case in ("panic", "panic-end"):
         w.ostrich_panic("exit case")
         wait_for((w.hw.result, w.hw.failed), lambda: w.panicked)
         print("panicked", flush=True)

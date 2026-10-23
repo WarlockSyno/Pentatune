@@ -115,6 +115,11 @@ class HardwareWorker(QThread):
         with self._lock:
             return None if self._inflight is None else self._inflight.cmd
 
+    def inflight_tickets(self) -> tuple:
+        """Tickets for the entry being run now, or an empty tuple when it is idle."""
+        with self._lock:
+            return () if self._inflight is None else tuple(self._inflight.tickets)
+
     def abort(self) -> bool:
         """Ask the driver to give up the op in flight (from any thread). True when the driver hook was called.
 

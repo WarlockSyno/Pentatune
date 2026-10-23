@@ -2823,26 +2823,38 @@ class MainWindow(QMainWindow):
         self._hw_sync_actions()
         self.update_lights()
 
-    def _hw_maybe_idle_after_ticket(self) -> None:
-        """A service result is delivered just before the worker clears its entry.
+    def _hw_maybe_idle_after_ticket(self, ticket=None) -> None:
+        """Clear a completed busy view only for the current, settled operation.
 
-        If no command was queued by the result handler, the UI can stop gating
-        actions immediately. The worker's later `idle` signal is still the
-        authoritative cleanup for the normal path.
+        Worker result signals are delivered before ``queue.done``.  Looking only
+        at the waiting lists therefore mistakes a result for an idle worker when
+        another operation is already in flight.  Keep the worker's busy state
+        authoritative, then reject a late result from another session or
+        progress generation before touching the action gate.
         """
         worker = self.hw.executor.worker
-        if worker is not None and not worker.queue.queued():
-            self._hw_idle()
+        if worker is None or worker.queue.busy:
+            return
+        if ticket is not None:
+            executor = self.hw.executor
+            if (getattr(ticket, "session", None) != executor.current_session
+                    or getattr(ticket, "progress_generation", None) != executor.progress_generation):
+                return
+            inflight_tickets = getattr(worker, "inflight_tickets", None)
+            current = inflight_tickets() if inflight_tickets is not None else ()
+            if current and ticket not in current:
+                return
+        self._hw_idle()
 
     def _hw_ticket_result(self, ticket) -> None:
         if self._threaded:
             self._hw_busy_ticket = ticket
-            self._hw_maybe_idle_after_ticket()
+            self._hw_maybe_idle_after_ticket(ticket)
 
     def _hw_ticket_failed(self, ticket) -> None:
         if self._threaded:
             self._hw_busy_ticket = ticket
-            self._hw_maybe_idle_after_ticket()
+            self._hw_maybe_idle_after_ticket(ticket)
 
     def _hw_inflight_cmd(self):
         if not self._threaded:
@@ -2911,29 +2923,70 @@ class MainWindow(QMainWindow):
         command = self._hw_inflight_cmd()
         self._close_abandoning = True
         self._close_abandon_failure = None
-        completed = self._hw_wait_idle(HW_CLOSE_WAIT_MS)
         abandoned = False
-        if not completed:
+        try:
+            if self._hw_wait_idle(HW_CLOSE_WAIT_MS):
+                failure = self._close_abandon_failure
+                if failure is not None and failure.mixed and self._hw_may_mix(command):
+                    self._hw_show_mixed_close_warning(failure)
+                return True
             command = command or self._hw_inflight_cmd()
-            if command is not None and HWQ.is_cancellable(command):
-                abandoned = self.hw.executor.abort()
-                if abandoned:
-                    # The 15 s bound is the wait before abandonment. Do not
-                    # add another full bound after the cancel request.
-                    self._hw_wait_idle(0)
-        failure = self._close_abandon_failure
-        self._close_abandoning = False
-        if abandoned and self._hw_may_mix(command):
-            self._hw_show_mixed_close_warning(failure)
-        elif failure is not None and failure.mixed and self._hw_may_mix(command):
-            self._hw_show_mixed_close_warning(failure)
-        return True
+            if command is None or not HWQ.is_cancellable(command):
+                self.statusBar().showMessage("Hardware is still busy; closing was cancelled. Wait for it to settle.",
+                                             15000)
+                return False
+            abandoned = self.hw.executor.abort()
+            if not abandoned:
+                self.statusBar().showMessage("This hardware operation could not be abandoned; closing was cancelled.",
+                                             15000)
+                return False
+            # An abort is a request, not a join.  Windows serial cancellation
+            # can return before the driver's read has unwound, so never accept
+            # close or destroy the QThread until the worker is actually idle.
+            if not self._hw_wait_idle(HW_CLOSE_WAIT_MS):
+                self.statusBar().showMessage("Hardware is still busy; closing was cancelled. Wait for it to settle.",
+                                             15000)
+                return False
+            failure = self._close_abandon_failure
+            if abandoned and self._hw_may_mix(command):
+                self._hw_show_mixed_close_warning(failure)
+            elif failure is not None and failure.mixed and self._hw_may_mix(command):
+                self._hw_show_mixed_close_warning(failure)
+            return True
+        finally:
+            self._close_abandoning = False
+
+    def _hw_wait_until_settled(self) -> None:
+        """Keep a quit-time nested loop alive until the worker really goes idle."""
+        wait_ms = max(1, HW_CLOSE_WAIT_MS)
+        while self.hw.executor.busy:
+            self._hw_wait_idle(wait_ms)
 
     def _hw_about_to_quit(self) -> None:
-        if self._threaded and not self._hw_stopped:
-            # QApplication.quit() and last-window shutdown do not reliably call
-            # closeEvent. Joining here keeps the existing atexit fallback safe.
+        if not self._threaded or self._hw_stopped:
+            return
+        if self._hw_commit_inflight():
+            # There is no QCloseEvent to ignore for QApplication.quit(). Keep
+            # the event loop nested until the uncancellable flash settles. The
+            # driver has its own operation timeout; returning early would let
+            # Qt destroy a QThread that may still be programming the board.
+            self.statusBar().showMessage("Cannot quit while the One ROM is saving to flash; wait for it to finish.",
+                                         15000)
+            self._hw_wait_until_settled()
             self._hw_stop()
+            return
+        # QApplication.quit() and last-window shutdown do not reliably call
+        # closeEvent. Apply the same abandon-and-join policy here instead of
+        # parking a live cancellable worker at interpreter exit. If a delayed
+        # cancellation outlives the close bound, keep the quit loop nested
+        # until the worker settles rather than destroying its QThread.
+        if not self._hw_close_policy():
+            self._close_abandoning = True
+            try:
+                self._hw_wait_until_settled()
+            finally:
+                self._close_abandoning = False
+        self._hw_stop()
 
     def _hw_progressed(self, ticket, done: int, total: int, text: str) -> None:
         """Keep the latest worker progress and render it in the threaded busy widget."""
@@ -4382,15 +4435,19 @@ class MainWindow(QMainWindow):
         if self._hw_stopped:
             return True
         joined = self.hw.shutdown(HW_SHUTDOWN_MS)
+        if not joined:
+            # A timed-out join parks the worker in the executor's orphan guard.
+            # Keep the UI busy and the QThread alive; clearing either would let
+            # a later close or interpreter teardown destroy a live worker.
+            return False
         self._connects_pending, self._connecting = 0, False
         self._hw_idle()
-        if joined:
-            self._hw_stopped = True
-            try:
-                atexit.unregister(self.hw.executor.shutdown)    # nothing left for the exit hook to do
-            except ValueError:
-                pass
-        return joined
+        self._hw_stopped = True
+        try:
+            atexit.unregister(self.hw.executor.shutdown)    # nothing left for the exit hook to do
+        except ValueError:
+            pass
+        return True
 
 
 def apply_preferences(app) -> None:

@@ -23,7 +23,7 @@ def _run(case: str, tmp_path):
                           encoding="utf-8", errors="replace", timeout=BACKSTOP_S)
 
 
-@pytest.mark.parametrize("case", ["close", "close-raises", "quit", "delete", "end", "panic", "panic-end"])
+@pytest.mark.parametrize("case", ["close", "close-raises", "quit", "quit-busy", "quit-commit", "delete", "end", "panic", "panic-end"])
 def test_the_process_exits_cleanly(case, tmp_path):
     p = _run(case, tmp_path)
     assert "connected" in p.stdout and "script end" in p.stdout, (p.stdout, p.stderr[-800:])

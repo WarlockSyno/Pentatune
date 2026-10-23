@@ -74,7 +74,9 @@ def test_close_held_ostrich_write_abandons_and_shows_the_s6_mixed_warning(tw, po
     image = bytes(tw.live.image)
     ticket = tw.hw.submit(HW.WriteRom(image, tw._banks()[0]))
     assert port.reached.wait(G.BACKSTOP)
-    monkeypatch.setattr(main, "HW_CLOSE_WAIT_MS", 0)
+    # Leave a bounded Qt loop after the abort request so the immediate fake
+    # cancellation is observed deterministically, without a wall-clock sleep.
+    monkeypatch.setattr(main, "HW_CLOSE_WAIT_MS", 100)
     tw.tune.dirty = False
 
     ev = QCloseEvent()
@@ -112,3 +114,60 @@ def test_empty_worker_queue_clears_a_completed_busy_view(tw, ports):
     tw._hw_maybe_idle_after_ticket()
     assert not tw._hw_busy
     assert tw.hw_busy.isHidden()
+
+
+def test_stale_result_does_not_clear_busy_gate_for_inflight_next_ticket(tw, ports):
+    _connect(tw, ports)
+    stale = tw.hw.submit(HW.GetBanks(rw=False))
+    G.wait_for((tw.hw.result, tw.hw.failed), lambda: stale.done)
+
+    port = ports.get(1)
+    port.hold()
+    current = tw.hw.submit(HW.ReadRom(tw._banks()[0]))
+    assert port.reached.wait(G.BACKSTOP)
+    G.wait_for((tw.hw.busy_changed,), lambda: tw._hw_busy)
+
+    # This answer belongs to the completed operation, not the read now in flight.
+    tw._hw_ticket_result(stale)
+    assert tw._hw_busy
+    assert all(not action.isEnabled() for action in tw._hw_conflicting_actions)
+
+    port.release()
+    G.wait_for((tw.hw.result, tw.hw.failed), lambda: current.done and not tw._hw_busy)
+
+
+def test_close_stays_ignored_until_a_delayed_abort_settles(tw, ports, monkeypatch):
+    import tsmec.app.main as main
+    from PySide6.QtGui import QCloseEvent
+
+    _connect(tw, ports)
+    port = ports.get(1)
+    port.hold()
+    ticket = tw.hw.submit(HW.ReadRom(tw._banks()[0]))
+    assert port.reached.wait(G.BACKSTOP)
+
+    # The cancellation request is accepted, but this fake models a delayed Windows
+    # cancellation by leaving the read held until the test releases it.
+    real_cancel = port.cancel_read
+    monkeypatch.setattr(port, "cancel_read", lambda: None)
+    monkeypatch.setattr(main, "HW_CLOSE_WAIT_MS", 0)
+    tw.tune.dirty = False
+    ev = QCloseEvent()
+    tw.closeEvent(ev)
+
+    assert not ev.isAccepted()
+    assert tw.hw.executor.worker.isRunning()
+    assert tw._hw_busy
+    assert "still busy" in tw.statusBar().currentMessage()
+
+    # Keep the abandoned-result path quiet while the worker settles; a real
+    # close retry will join it after this bounded wait.
+    tw._close_abandoning = True
+    monkeypatch.setattr(port, "cancel_read", real_cancel)
+    real_cancel()
+    G.wait_for((tw.hw.result, tw.hw.failed, tw.hw.idle), lambda: ticket.done and not tw.hw.executor.busy)
+    tw._close_abandoning = False
+    ev = QCloseEvent()
+    tw.closeEvent(ev)
+    assert ev.isAccepted()
+    assert not tw.hw.executor.worker.isRunning()

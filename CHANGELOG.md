@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 6 review F1 to F3): with `TSMEC_HW_THREADED=1`, quit abandons and joins cancellable work, waits for an uncancellable One ROM commit instead of destroying its QThread, stale results cannot clear a gate for in-flight work, and close stays refused until an abort has actually settled. The default inline path is unchanged.
 - Internal (#19, S7 slice 6): with `TSMEC_HW_THREADED=1`, bulk hardware actions show busy and block progress in the status bar, conflicting actions are gated without disabling PANIC or bank safety actions, and close/quit joins the worker; Ostrich writes wait up to 15 s before a safe abandon with the S6 mixed-ROM warning, while One ROM flash commits refuse close. The default inline path is unchanged.
 - Internal (#19, S7 slice 5): with `TSMEC_HW_THREADED=1`, bulk ROM operations, the Banks dialog and the One ROM two-phase save run through the worker; block progress is relayed to the GUI thread, with the default path unchanged.
 - Internal (#19, S7 slice 4b review F8): the flag-off tests explicitly clear `TSMEC_HW_THREADED`, so an exported threaded flag cannot change their inline characterisation.
