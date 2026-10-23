@@ -3274,6 +3274,8 @@ class MainWindow(QMainWindow):
         nothing (as `_bank_refused` always did). Until it has answered (a PANIC between a bind and the verdict, which
         inline mode never sees: it has the verdict when it binds) there is no verdict, so every switch onto a bank
         carries the check and the worker reads the bank first."""
+        if not self.live or not self.tune.cal:    # no bound image/reference: there is no bank verdict to protect; preserve the no-tune path
+            return None
         why = getattr(self, "_bank_bad", {}).get(n)
         if not why and self._bank_checked:
             return None

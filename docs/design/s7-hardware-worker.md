@@ -1220,8 +1220,8 @@ So while there is no verdict the switch carries a `BankCheck` (reference image, 
 reason if there is one, else an empty one), and the worker reads the bank before it switches, with the inline refusal
 texts. OBSERVED with a held bank check: a blank safe bank, PANIC before the verdict: refused with the existing wording,
 the device not switched; a runnable safe bank: read, then switched, in one command. The price is one bank read (about a
-second on a real Ostrich, UNKNOWN here) in that span, and, INFERRED (not run), also for a window with no tune open, which
-never has a verdict.
+second on a real Ostrich, UNKNOWN here) in that span. A window with no bound image or no tune has no bank verdict or
+reference to protect, so it keeps the no-tune path's unchecked switch (INFERRED, not run).
 
 If the reference for that check cannot be built (review finding F4: `binimage.cal_bytes` raising), the threaded
 `_bank_check` catches it and returns `BankCheck(None, 0, why)`. The command still runs the worker-side read, and a blank
