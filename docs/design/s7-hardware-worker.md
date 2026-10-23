@@ -1274,7 +1274,13 @@ tell a bank with another firmware build from a good one, and a bank known bad wo
   connect) finds nothing connected and does nothing. Inline mode blocks the window for the whole connect, so a request
   raised meanwhile waits and (INFERRED, not run) is handled once the connect is done; threaded, the window stays live and the request is
   dropped. The link was closed on purpose or lost, and a closed Ostrich cannot be switched, so nothing is lost that
-  could have been done, but it is a difference.
+  could have been done, but it is a difference. Since review finding F10 the case where a connect IS in flight is no
+  longer silent: it adds the alarm line and the status line "PANIC NOT done: the Ostrich is still connecting, so nothing
+  could be sent", the watchdog's also one critical box per connect (the same box and the same once-per-connection
+  rule as 8.11.2), and a person's F12 gets an information box. With nothing connected and no connect in flight (or
+  after the connect was abandoned by a disconnect) it stays silent, as inline does. The request is not remembered and
+  replayed when the connect finishes: a PANIC sent late, on a car that has since changed state, is a different action
+  that the user has to choose.
 - The Banks dialog (`_running_check` followed by `write_bank`), Copy to bank B, Compare, the BIN operations and the One
   ROM: slice 5. The busy indicator, Abandon and the "not answering" light: slice 6. The hardware check dialog still does
   its Ostrich I/O inline (8.10.4).
@@ -1316,3 +1322,4 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   The two tests that pinned "ten ticks are one queued poll with ten waiters" and "one in flight plus one queued" were
   rewritten: the window now never has a second poll to queue.
 - **F9, merged PANICs were reported once per waiter.** Told once per queue entry (8.11.2).
+- **F10, a watchdog PANIC during a reconnect vanished.** Alarm line, status line and one box per connect (8.11.5).

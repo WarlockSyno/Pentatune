@@ -3240,6 +3240,9 @@ class MainWindow(QMainWindow):
 
     def ostrich_panic(self, reason: str = ""):
         if not self._hw_connected():
+            if self._threaded and self._connects_pending and self._hw_session:
+                self._panic_while_connecting(reason)        # a connect is in flight: there is nothing to switch yet
+                return
             if not reason:
                 QMessageBox.information(self, "Ostrich", "Connect the Ostrich first.")
             return
@@ -3255,6 +3258,16 @@ class MainWindow(QMainWindow):
                        on_failure=self._ostrich_failed)
 
     # ----- threaded bank switches (S7 slice 4b) -----
+    def _panic_while_connecting(self, reason: str):
+        """Threaded: PANIC was asked for while a connect is still in flight (a reconnect after a cable pull, say). The
+        window is live during it, so the request is real; there is no link to send it on. Say so: the log, the status
+        line, and for the watchdog the box (once per connect); a person who pressed F12 gets a box of their own."""
+        ask = _SwitchAsk(self._banks()[1], "PANIC", bool(reason), True, self._hw_session, reason)
+        self._switch_not_done(ask, "the Ostrich is still connecting, so nothing could be sent")
+        if not reason:
+            QMessageBox.information(self, "Ostrich", "PANIC was not done: the Ostrich is still connecting.\n\nTry again "
+                                    "when it is connected.")
+
     def _bank_check(self, n: int):
         """The precondition the worker runs before it switches the car to bank `n`, or None. Once the bank check of the
         current bind has answered, only a bank whose verdict is a problem is read again, so the happy path reads

@@ -651,6 +651,61 @@ def test_f12_f9_and_the_toolbar_button_are_live_and_do_the_work(tw, ports):
     assert port.emu == B
 
 
+# ----- a PANIC asked while a connect is in flight (review finding F10) -----
+def _connect_in_flight(tw, ports):
+    ports.hold_new = True
+    assert tw._ostrich_open("")
+    port = ports.get(1)
+    assert port.reached.wait(BACKSTOP)                          # the worker is blocked in the connect's first read
+    assert not tw._hw_connected() and tw._connects_pending == 1
+    return port
+
+
+def test_a_watchdog_panic_while_a_connect_is_in_flight_is_logged_shown_and_boxed_once(tw, ports, events, _no_modal_boxes):
+    """The watchdog's PANIC has nothing to switch yet: it used to vanish without a trace (a drive that trips the watchdog
+    during a reconnect heard nothing). Now the log, the status line and one box per connect say it was NOT done."""
+    port = _connect_in_flight(tw, ports)
+    _no_modal_boxes.clear()
+    tw.statusBar().clearMessage()
+    tw.log.watchdog.panic.emit("Overboost 23.1 psi")
+    line = "PANIC NOT done: the Ostrich is still connecting, so nothing could be sent"
+    assert _alarms(events) == [line] and tw.statusBar().currentMessage() == line
+    (box,) = _critical(_no_modal_boxes)
+    assert box.startswith("PANIC was NOT done.") and "Overboost 23.1 psi" in box and "still connecting" in box
+    tw.log.watchdog.panic.emit("Lean 16.2 AFR")                 # every request is noted, the box is once per connect
+    assert _alarms(events) == [line, line] and len(_critical(_no_modal_boxes)) == 1
+    assert port.emu == WORK and not _switch_frames(port, SAFE)
+    port.release()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
+    tw.log.watchdog.panic.emit("Knock 6 degrees")               # and once connected it is the normal PANIC
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.panicked)
+    assert port.emu == SAFE and len(_critical(_no_modal_boxes)) == 1
+
+
+def test_a_manual_panic_while_a_connect_is_in_flight_says_so_in_a_box_and_the_log(tw, ports, events, _no_modal_boxes):
+    port = _connect_in_flight(tw, ports)
+    _no_modal_boxes.clear()
+    tw.ostrich_panic()
+    assert _no_modal_boxes == [("information", "PANIC was not done: the Ostrich is still connecting.\n\nTry again when it "
+                                               "is connected.")]
+    assert _alarms(events) == ["PANIC NOT done: the Ostrich is still connecting, so nothing could be sent"]
+    assert tw.statusBar().currentMessage() == _alarms(events)[0]
+    port.release()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
+
+
+def test_a_watchdog_panic_after_the_connect_was_cancelled_or_with_nothing_connected_stays_quiet(tw, ports, events, _no_modal_boxes):
+    port = _connect_in_flight(tw, ports)
+    tw.ostrich_disconnect()                                     # the connect is abandoned: nothing is coming
+    _no_modal_boxes.clear()
+    tw.log.watchdog.panic.emit("Knock")
+    assert _alarms(events) == [] and _no_modal_boxes == []
+    port.release()
+    _drain(tw)
+    tw.log.watchdog.panic.emit("Knock")
+    assert _alarms(events) == [] and _no_modal_boxes == []
+
+
 def test_panic_with_nothing_connected_is_quiet_for_the_watchdog_and_asks_for_a_connection_otherwise(tw, _no_modal_boxes):
     tw.log.watchdog.panic.emit("Knock")
     assert _no_modal_boxes == []
