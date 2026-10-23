@@ -56,7 +56,8 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 # grandchild-holds-the-pipes tests in test_proc_cancel, which skip there (subprocess.run itself waits).
 # Budget history (measured no-fixtures skips on the dev box with ASxxxx; Linux CI = measured + 2, Windows = measured + 5):
 #   274 measured: tests/test_rules.py (14) now deselected, their synth twins run (290 / 293 before).
-CI_SKIP_BUDGET = 279 if sys.platform == "win32" else 276
+#   260 measured: tests/test_cli.py (15 of its 18; faults, channels, bin need the ASM/BIN, the PTTIME/ramp view split into its own fixture-only test) deselected, twins in test_synth_cli.py run.
+CI_SKIP_BUDGET = 265 if sys.platform == "win32" else 262
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:

@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#18, P2): 15 `test_cli.py` tests have synth twins in `test_synth_cli.py` and are deselected without fixtures; the PTTIME/ramp part of the show test is split into its own fixture-only test. Skip budget 262 (Linux) / 265 (Windows).
 - Internal (#18, P2): new `synth_twin` test marker. A fixture-backed test that has a twin on the synthetic tune is deselected (not skipped) when the private fixtures are missing, and both run when they are present; a guard test checks every named twin exists and needs no fixture. The 14 rules and one-click-fix tests in `test_rules.py` are the first; the CI skip budget drops to 276 (Linux) / 279 (Windows) from 290 / 293.
 - Internal (#38): `tests/test_ci_skip_guard.py` now runs the repo conftest over a test that reads a missing private fixture (pytester) and asserts it is reported failed, not skipped; it replaces a test that only checked old helper names were gone. Fails against a conftest that turns `FileNotFoundError` into a skip.
 - Packaging (#38): `packaging/tsmec.spec` writes `THIRD_PARTY_LICENSES.txt` into a `licenses` folder beside PyInstaller's work folder instead of the repo's `build/`; with the default workpath that is still `build/licenses`, so the installer and the AppImage/Flatpak scripts are unchanged, and a `--workpath` build no longer leaves an untracked `build/` in the repo.

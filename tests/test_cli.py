@@ -17,6 +17,7 @@ def _run(capsys, argv):
 
 
 # ---------- check ----------
+@pytest.mark.synth_twin("test_synth_cli.py::test_check_prints_every_finding_and_fails_on_errors")
 def test_check_prints_every_finding_and_fails_on_errors(car_mpt, capsys):
     from tsmec.cal.parser import CalFile
     from tsmec.checks.rules import ERROR, run_all
@@ -29,6 +30,7 @@ def test_check_prints_every_finding_and_fails_on_errors(car_mpt, capsys):
     assert out.splitlines()[-1] == f"{len(findings)} finding(s)"
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_check_exits_clean_when_only_warnings_are_present")
 def test_check_exits_clean_when_no_errors_are_present(car_mpt, capsys, monkeypatch):
     from tsmec.checks.rules import Finding
     monkeypatch.setattr("tsmec.cli.run_all", lambda cal: [Finding("x", "warning", "only a warning", ())])
@@ -37,11 +39,12 @@ def test_check_exits_clean_when_no_errors_are_present(car_mpt, capsys, monkeypat
 
 
 # ---------- show ----------
-def test_show_scalar_curve_choice_bitfield_timing_ramp_and_generic(car_mpt, capsys):
-    from tsmec.cal import curves, ramp
+@pytest.mark.synth_twin("test_synth_cli.py::test_show_scalar_choice_bitfield_curve_and_word")
+def test_show_scalar_curve_choice_bitfield_and_generic(car_mpt, capsys):
+    from tsmec.cal import curves
     from tsmec.cal.parser import CalFile
     cal = CalFile.load(car_mpt)
-    rc, out, _ = _run(capsys, ["show", car_mpt, "MPSHFT", "SPKFRC", "OPTN1", "MAPTBL", "PTTIME", "PRIRMP", "MDLCDE"])
+    rc, out, _ = _run(capsys, ["show", car_mpt, "MPSHFT", "SPKFRC", "OPTN1", "MAPTBL", "MDLCDE"])
     assert rc == 0
     lines = out.splitlines()
 
@@ -64,14 +67,24 @@ def test_show_scalar_curve_choice_bitfield_timing_ramp_and_generic(car_mpt, caps
     assert any(l.startswith(f"MAPTBL ({len(pts)} points,") for l in lines)
     assert sum(1 for l in lines if "->" in l) >= len(pts)
 
-    assert any(l == "PTTIME total timing, degrees (calculated)" for l in lines)
-    assert any("O2 ramp grid, rich/lean kicks" in l for l in lines)
-    assert ramp.is_ramp(cal.by_name["PRIRMP"])
-
     t = cal.by_name["MDLCDE"]                      # generic fallback: name, kind, raw words
     assert f"MDLCDE ({t.kind.value}) = " + " ".join(d.text for d in t.data) in lines
 
 
+def test_show_prints_the_firmware_computed_timing_and_ramp_views(car_mpt, capsys):
+    """Not portable: PTTIME and the O2 ramp grid are computed views of the real tune's firmware tables."""
+    from tsmec.cal import ramp
+    from tsmec.cal.parser import CalFile
+    cal = CalFile.load(car_mpt)
+    rc, out, _ = _run(capsys, ["show", car_mpt, "PTTIME", "PRIRMP"])
+    lines = out.splitlines()
+    assert rc == 0
+    assert any(l == "PTTIME total timing, degrees (calculated)" for l in lines)
+    assert any("O2 ramp grid, rich/lean kicks" in l for l in lines)
+    assert ramp.is_ramp(cal.by_name["PRIRMP"])
+
+
+@pytest.mark.synth_twin("test_synth_cli.py::test_show_without_names_prints_every_table")
 def test_show_without_names_prints_every_table(car_mpt, capsys):
     from tsmec.cal.parser import CalFile
     cal = CalFile.load(car_mpt)
@@ -82,6 +95,7 @@ def test_show_without_names_prints_every_table(car_mpt, capsys):
 
 
 # ---------- set ----------
+@pytest.mark.synth_twin("test_synth_cli.py::test_set_writes_an_engineering_value_in_place")
 def test_set_writes_an_engineering_value_in_place(car_mpt, capsys):
     from tsmec.cal.parser import CalFile
     before = CalFile.load(car_mpt)
@@ -95,6 +109,7 @@ def test_set_writes_an_engineering_value_in_place(car_mpt, capsys):
     assert before.value("MPSHFT") == pytest.approx(13.662, abs=1e-3)   # untouched reference
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_set_refuses_a_locked_table_and_leaves_the_file")
 def test_set_refuses_a_locked_table_and_leaves_the_file(car_mpt, capsys):
     from tsmec.cal.parser import CalFile
     original = car_mpt.read_bytes()
@@ -105,6 +120,7 @@ def test_set_refuses_a_locked_table_and_leaves_the_file(car_mpt, capsys):
     assert CalFile.load(car_mpt).value("MPSHFT") == pytest.approx(13.662, abs=1e-3)
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_set_refuses_a_non_scalar_table")
 def test_set_refuses_a_non_scalar_table(car_mpt, capsys):
     original = car_mpt.read_bytes()
     rc, _, err = _run(capsys, ["set", car_mpt, "MDLCDE", 10])
@@ -113,6 +129,7 @@ def test_set_refuses_a_non_scalar_table(car_mpt, capsys):
 
 
 # ---------- info / faults / channels / bin ----------
+@pytest.mark.synth_twin("test_synth_cli.py::test_info_reports_model_sensor_injectors_and_notes")
 def test_info_reports_model_sensor_injectors_and_notes(car_mpt, capsys):
     rc, out, _ = _run(capsys, ["info", car_mpt])
     assert rc == 0
@@ -162,6 +179,7 @@ def test_bin_verifies_checksum_reset_and_signatures(capsys):
 
 
 # ---------- diff / history ----------
+@pytest.mark.synth_twin("test_synth_cli.py::test_diff_names_exactly_the_changed_table")
 def test_diff_names_exactly_the_changed_table(car_mpt, tmp_path, capsys):
     from tsmec.cal.parser import CalFile
     other = tmp_path / "other.mpt"
@@ -177,6 +195,7 @@ def test_diff_names_exactly_the_changed_table(car_mpt, tmp_path, capsys):
     assert out.splitlines()[-1] == "1 table(s) differ"
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_history_save_list_and_restore_round_trip")
 def test_history_save_list_and_restore_round_trip(car_mpt, capsys):
     from tsmec.cal.parser import CalFile
     original = CalFile.load(car_mpt).value("MPSHFT")
@@ -193,6 +212,7 @@ def test_history_save_list_and_restore_round_trip(car_mpt, capsys):
 
 
 # ---------- mapsensor / injectors / fuel / tuningmode ----------
+@pytest.mark.synth_twin("test_synth_cli.py::test_mapsensor_writes_a_converted_copy")
 def test_mapsensor_writes_a_converted_copy(car_mpt, tmp_path, capsys):
     from tsmec.cal import convert
     from tsmec.cal.parser import CalFile
@@ -207,11 +227,13 @@ def test_mapsensor_writes_a_converted_copy(car_mpt, tmp_path, capsys):
     assert CalFile.load(car_mpt).map_bar == 3.0      # the input stays 3-bar
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_injectors_resize_and_bad_size")
 def test_injectors_bad_size_exits_two(car_mpt, capsys):
     rc, _, err = _run(capsys, ["injectors", car_mpt, 0])
     assert rc == 2 and err.strip()
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_fuel_prints_targets_and_delivered_points")
 def test_fuel_prints_targets_and_delivered_points(car_mpt, capsys):
     from tsmec.cal import fuel
     from tsmec.cal.parser import CalFile
@@ -221,6 +243,7 @@ def test_fuel_prints_targets_and_delivered_points(car_mpt, capsys):
     assert "  0 psi abs  " + " ".join(f"{v:5.2f}" for v in tgt[0:5]) in out
 
 
+@pytest.mark.synth_twin("test_synth_cli.py::test_tuningmode_on_status_off_round_trip")
 def test_tuningmode_status_reads_the_tune(car_mpt, capsys):
     from tsmec.cal import tuningmode
     from tsmec.cal.parser import CalFile
@@ -234,6 +257,7 @@ def test_tuningmode_status_reads_the_tune(car_mpt, capsys):
 
 
 # ---------- the surface itself ----------
+@pytest.mark.synth_twin("test_synth_cli.py::test_ngc3_does_not_exist_on_this_branch")
 def test_ngc3_does_not_exist_on_this_branch(car_mpt, capsys):
     from tsmec.cli import main
     with pytest.raises(SystemExit) as e:
