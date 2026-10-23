@@ -1324,4 +1324,5 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   The two tests that pinned "ten ticks are one queued poll with ten waiters" and "one in flight plus one queued" were
   rewritten: the window now never has a second poll to queue.
 - **F9, merged PANICs were reported once per waiter.** Told once per queue entry (8.11.2).
+- **F8, flag-off tests inherited an exported threaded flag.** The five tests that assert the old inline window explicitly clear `TSMEC_HW_THREADED`; no skip budget or production behavior changes.
 - **F10, a watchdog PANIC during a reconnect vanished.** Alarm line, status line and one box per connect (8.11.5).
