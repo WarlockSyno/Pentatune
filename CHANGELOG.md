@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` the 5 s port scan no longer probes ports while the pick-port scan (`Connect on another port...`, or a failed auto-connect falling back to the list) runs on the worker.
 - Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` closing the window always joins the worker thread, even when `closeEvent` fails early, and an atexit hook joins it when the window is never closed (`QApplication.quit()`, `deleteLater()`, a script that just ends), which used to abort the process (exit 134). Tests, including the exit codes of five child-process scripts.
 - Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` PANIC and the bank switches are unavailable (slice 4b), so the window now shows a permanent status-bar warning while a device is connected and a critical box, once per connection, when the watchdog asks for a PANIC it cannot do; design section 8.10 says why the flag stays experimental.
 - Internal (#19, S7 slice 4a): a cable pull mid push on the threaded path (`TSMEC_HW_THREADED=1`) shows one error box, not two: the window disconnects before the modal box opens, and the worker's `link_lost` relay is matched to the current session.

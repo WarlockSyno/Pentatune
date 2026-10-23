@@ -1842,6 +1842,7 @@ class MainWindow(QMainWindow):
         self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
         self._hw_panic_told = False          # threaded: the watchdog's refused PANIC has been put in a box on this connection
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
+        self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
         self.ost_label = QLabel("Ostrich: not connected")
@@ -2714,7 +2715,7 @@ class MainWindow(QMainWindow):
         roles, busy, tried = portwatch.load(self.settings), self._busy_ports(), set(self._port_tried)
 
         def checked_probe(dev):  # checked again at probe time: a connect may have started since
-            if self._hw_connected() or getattr(self, "_hw_check_open", False) or self._connecting:
+            if self._hw_connected() or getattr(self, "_hw_check_open", False) or self._connecting or self._hw_scans:
                 return None
             return portwatch.probe_ostrich(dev)
         probe = None if self._hw_connected() else checked_probe
@@ -2776,10 +2777,12 @@ class MainWindow(QMainWindow):
         skip = [x for x in (self.settings.value("log_port", ""), self.settings.value("wb_port", ""),
                             *self._busy_ports().values()) if x]
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        self._hw_scans += 1         # threaded: the worker runs this inside a nested event loop, where the 5 s scan can fire
         try:
             # never opens the logger or wideband ports
             found = self.hw.run_blocking(HW.ScanPorts(last, last_serial, tuple(skip))).found
         finally:
+            self._hw_scans -= 1
             QApplication.restoreOverrideCursor()
         items = [f"{p}  (Ostrich {v})" for p, v in found]
         try:

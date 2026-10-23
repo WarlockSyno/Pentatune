@@ -402,3 +402,52 @@ def test_close_event_that_is_refused_leaves_the_worker_running(tw, ports, monkey
         tw.closeEvent(ev)
     assert not ev.isAccepted()
     assert tw.hw.executor.worker.isRunning() and tw._hw_connected()
+
+
+# ----- the 5 s port scan stays out of the way of the pick-port scan on the worker -----
+@pytest.mark.parametrize("route", ["pick", "quiet connect fails"])
+def test_portwatch_does_not_probe_while_the_pick_port_scan_runs_on_the_worker(route, tw, ports, monkeypatch):
+    """`ostrich_connect(pick=True)`, and a quiet connect that fails, run ScanPorts on the worker inside a nested event
+    loop with no connect pending (`_connecting` is False). The 5 s timer can fire in that loop; its probe must still
+    be refused."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QInputDialog
+    from tsmec import portwatch
+
+    probes, probed, waited = [], [], []
+    scan_entered, scan_may_end, scan_ended = threading.Event(), threading.Event(), threading.Event()
+
+    def observe(found, roles, probe, busy, tried):
+        probes.append(probe("COM-NOT-REAL") if probe else "no probe")
+        return None
+
+    def worker_scan(last, serial, skip):            # runs on the worker thread: the scan lasts until the GUI says so
+        scan_entered.set()
+        waited.append(scan_may_end.wait(BACKSTOP))
+        return []
+
+    def timer_fires_in_the_nested_loop():           # polls until the worker is inside its scan, then acts as the 5 s timer
+        if not scan_entered.is_set():
+            QTimer.singleShot(0, timer_fires_in_the_nested_loop)
+            return
+        tw.scan_ports(wait=True)
+        scan_may_end.set()
+        scan_ended.set()
+
+    monkeypatch.setattr(portwatch, "resolve", observe)
+    monkeypatch.setattr(portwatch, "probe_ostrich", lambda dev: probed.append(dev))     # never open a real port
+    monkeypatch.setattr(ost, "scan_ports", worker_scan)
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *args, **kwargs: ("", False)))    # cancel the list
+    assert tw._connecting is False
+    QTimer.singleShot(0, timer_fires_in_the_nested_loop)
+    if route == "pick":
+        tw.ostrich_connect(pick=True)
+    else:
+        ports.fail_new = True
+        assert tw._ostrich_open("", quiet=True)
+        wait_for((tw.hw.result, tw.hw.failed), scan_ended.is_set)
+    assert scan_ended.is_set() and waited == [True], "the timer never fired inside the nested loop"
+    assert probes == [None] and probed == []
+    assert tw._hw_scans == 0 and tw._connecting is False
+    tw.scan_ports(wait=True)                        # and afterwards it probes again
+    assert probes[-1] is None and probed == ["COM-NOT-REAL"]
