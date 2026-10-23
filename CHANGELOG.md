@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#18, P2): synthetic twins for the watchdog limits and tune snapshots, display units (pressure nature, step and snap), timing lookup, model code and revision/group notes (`test_synth_features.py`, `test_synth_units.py`, `test_synth_meta.py`). Skip budget 212 (Linux) / 215 (Windows).
 - Internal (#18, P2): synthetic twins for the Tools-menu dialogs (MAP sensor, injectors, revision notes) and the tune-scaling review fixes (slope conventions incl. signed/truncating, shown-unit maths, firmware axis corrections, locks); `synth.byte_curve` can write signed or truncated slopes. Skip budget 224 (Linux) / 227 (Windows).
 - Internal (#18, P2): synthetic twins for 19 more tests: cal parser/edit/slopes, MAP and injector conversion, table tools (new: cell maths, copy tables between tunes, refuse incompatible copies) and fuel retargeting/log suggestions (new `test_synth_fuel.py`). Skip budget 243 (Linux) / 246 (Windows).
 - Internal (#18, P2): 15 `test_cli.py` tests have synth twins in `test_synth_cli.py` and are deselected without fixtures; the PTTIME/ramp part of the show test is split into its own fixture-only test. Skip budget 262 (Linux) / 265 (Windows).

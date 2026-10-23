@@ -59,7 +59,8 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #   260 measured: tests/test_cli.py (15 of its 18; faults, channels, bin need the ASM/BIN, the PTTIME/ramp view split into its own fixture-only test) deselected, twins in test_synth_cli.py run.
 #   241 measured: test_cal (6 of 7), test_convert (4 of 5), test_tabletools (9 of 10) deselected; new twins in test_synth_tabletools.py (cell maths, copy tables) and test_synth_fuel.py.
 #   222 measured: test_dialogs (11) and 8 of test_cal_review deselected; twins in test_synth_dialogs.py and test_synth_cal_review.py (the Ostrich simulator tests there need the car BIN).
-CI_SKIP_BUDGET = 227 if sys.platform == "win32" else 224
+#   210 measured: + test_features5 watchdog and snapshots (6), test_units pressure/step (2), test_parity lookup/model code/notes/group notes (4); twins in test_synth_features/units/meta.py.
+CI_SKIP_BUDGET = 215 if sys.platform == "win32" else 212
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:

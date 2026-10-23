@@ -13,6 +13,7 @@ def cal():
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_meta.py::test_lookup_hits_every_point_and_interpolates_between")
 def test_lookup_hits_every_point(cal):
     for name in ("GOVNER", "HOTMAP", "WOTMAP", "MAPMUL", "RPMLMT"):
         t = cal.by_name[name]
@@ -62,6 +63,7 @@ def test_ramp_grid_read_edit_undo(cal):
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_meta.py::test_model_code")
 def test_model_code(cal):
     assert meta.model_code(cal) == (0x99, 0x01)
     assert meta.describe_model(cal) == "1989, 2.5 T1"
@@ -71,6 +73,7 @@ def test_model_code(cal):
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_meta.py::test_revision_notes_edit_keeps_data_lines")
 def test_revision_notes_edit_keeps_data_lines(cal):
     before = cal.text()
     notes = meta.revision_notes(cal)
@@ -87,6 +90,7 @@ def test_revision_notes_edit_keeps_data_lines(cal):
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_meta.py::test_group_descriptions")
 def test_group_descriptions(cal):
     g = meta.group_descriptions(cal)
     assert g["1_-_Fuel\\E_-_O2_Controller\\"].startswith("O2 Controller")

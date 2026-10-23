@@ -13,6 +13,7 @@ from tsmec.logger import wideband
 from tsmec.logger.watchdog import Limits, Watchdog, injector_duty
 
 
+@pytest.mark.synth_twin("test_synth_features.py::test_watchdog_needs_hold_and_repeats_slowly")
 def test_watchdog_needs_hold_and_repeats_slowly(car_mpt):
     cal = CalFile.load(car_mpt)
     lim = Limits.from_cal(cal)
@@ -81,6 +82,7 @@ def test_knock_pulls_timing_at_the_knocking_point(car_mpt):
     assert not curves.slope_mismatches(cal.by_name["WOTMAP"])
 
 
+@pytest.mark.synth_twin("test_synth_features.py::test_snapshots_save_list_restore")
 def test_snapshots_save_list_restore(car_mpt):
     cal = CalFile.load(car_mpt)
     first = history.save(cal, "start")
@@ -115,6 +117,7 @@ def _frozen_clock(monkeypatch, start, step=0.0):
     monkeypatch.setattr(history, "time", Frozen())
 
 
+@pytest.mark.synth_twin("test_synth_features.py::test_snapshots_in_one_millisecond_stay_distinct")
 def test_snapshots_in_one_millisecond_stay_distinct(car_mpt, monkeypatch):
     _frozen_clock(monkeypatch, 1_600_000_123.456)       # both saves, same ms
     cal = CalFile.load(car_mpt)
@@ -130,6 +133,7 @@ def test_snapshots_in_one_millisecond_stay_distinct(car_mpt, monkeypatch):
         assert [s.path for s in history.snapshots(car_mpt)] == order == [second.path, first.path]
 
 
+@pytest.mark.synth_twin("test_synth_features.py::test_snapshot_keep_truncates_oldest_not_newest")
 def test_snapshot_keep_truncates_oldest_not_newest(car_mpt, monkeypatch):
     _frozen_clock(monkeypatch, 1_600_000_123.456)       # every save in one ms
     monkeypatch.setattr(history, "KEEP", 3)
@@ -147,6 +151,7 @@ def test_snapshot_keep_truncates_oldest_not_newest(car_mpt, monkeypatch):
     assert files == set(idx) == {s.path.name for s in listed}   # one entry per file, exactly KEEP
 
 
+@pytest.mark.synth_twin("test_synth_features.py::test_snapshot_index_never_orphans_entries_or_files")
 def test_snapshot_index_never_orphans_entries_or_files(car_mpt, monkeypatch):
     _frozen_clock(monkeypatch, 1_600_000_123.456, step=60.0)
     cal = CalFile.load(car_mpt)
@@ -167,6 +172,7 @@ def test_snapshot_index_never_orphans_entries_or_files(car_mpt, monkeypatch):
     assert [s.note for s in listed if s.note] == ["next", "keep"]
 
 
+@pytest.mark.synth_twin("test_synth_features.py::test_snapshots_load_an_index_written_by_the_old_code")
 def test_snapshots_load_an_index_written_by_the_old_code(car_mpt, monkeypatch):
     _frozen_clock(monkeypatch, 1_600_000_123.456, step=60.0)
     cal = CalFile.load(car_mpt)

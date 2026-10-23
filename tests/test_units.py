@@ -72,6 +72,7 @@ def test_temperatures_and_spark(cal):
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_units.py::test_pressure_nature")
 def test_pressure_nature(cal):
     by = cal.by_name
     assert units.quantity("psi", (by["MAPTBL"], by["MAPTBL"].xaxis)) == "pressure"
@@ -121,6 +122,7 @@ def test_conversions():
 
 
 @pytest.mark.needs_fixtures("car_3bar.mpt")
+@pytest.mark.synth_twin("test_synth_units.py::test_step_and_snap")
 def test_step_and_snap(cal):
     a = Axis("MAP", -14.7, 29.4, "psi")
     assert units.step(a) == pytest.approx(44.1 / 255)
