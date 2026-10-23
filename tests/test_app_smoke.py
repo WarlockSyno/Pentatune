@@ -22,6 +22,7 @@ def window(tmp_path):
     w.close()
 
 
+@pytest.mark.synth_twin("test_synth_app.py::test_opens_tune_and_flags_the_planted_faults", "test_synth_app.py::test_every_kind_of_table_opens_an_editor")
 def test_opens_tune_and_flags_issues(window, car_mpt):
     w, app = window
     w._load(str(car_mpt))
@@ -31,6 +32,7 @@ def test_opens_tune_and_flags_issues(window, car_mpt):
         app.processEvents()
 
 
+@pytest.mark.synth_twin("test_synth_app.py::test_edit_then_undo_restores_value_and_clears_the_finding")
 def test_edit_then_undo_restores_value(window, car_mpt):
     w, app = window
     w._load(str(car_mpt))
@@ -65,6 +67,7 @@ def test_parity_editors_open(window, car_mpt):
         assert not any("not decoded" in t for t in texts), name
 
 
+@pytest.mark.synth_twin("test_synth_app.py::test_fuel_dialog_applies_targets_and_undoes")
 def test_fuel_dialog_applies_targets(window, car_mpt):
     from tsmec.app.dialogs import FuelDialog
     w, app = window
@@ -258,6 +261,7 @@ def test_computed_views_in_tree(window, car_mpt):
     assert w.tune.current() == "GOVNER"
 
 
+@pytest.mark.synth_twin("test_synth_app_tools.py::test_table_tools_and_overlay")
 def test_table_tools_and_overlay(window, car_mpt):
     from PySide6.QtCore import QItemSelectionModel
     from tsmec.app.celltools import CellTools
@@ -356,6 +360,7 @@ def test_feature_pages_faults_and_tuning_mode(window, car_mpt):
     assert "AFR" in nb.now.text()
 
 
+@pytest.mark.synth_twin("test_synth_app_tools.py::test_changes_navigation_and_pinning")
 def test_changes_navigation_and_pinning(window, car_mpt):
     from PySide6.QtWidgets import QTableWidget
     from tsmec.app.widgets import TableEditor
@@ -428,6 +433,7 @@ def test_nudge_units_and_heat(window, car_mpt):
         widgets.UNITS = units.Prefs()
 
 
+@pytest.mark.synth_twin("test_synth_app_tools.py::test_fix_button_lights_setup_and_theme")
 def test_fix_button_lights_setup_and_theme(window, car_mpt):
     from tsmec.app import theme, ui9
     w, app = window
@@ -464,6 +470,7 @@ def test_fix_button_lights_setup_and_theme(window, car_mpt):
     w.set_heat(True)
 
 
+@pytest.mark.synth_twin("test_synth_app_tools.py::test_palette_maths_drag_and_history")
 def test_palette_maths_drag_and_history(window, car_mpt):
     from PySide6.QtCore import QItemSelectionModel
     from PySide6.QtWidgets import QTableWidget
