@@ -1162,7 +1162,11 @@ one-box "PANIC was NOT done" notice of 8.10.3 is gone (PANIC is not unavailable 
   happens when the worker gets to the command); with the bank still bad it is refused and the device is not touched;
   the bank read and the switch are adjacent in the frames the port saw, with a queued bulk write after them; PANIC
   nests no event loop on the GUI thread. The refusal wording (event log, status bar, the box unless the watchdog asked)
-  is the inline wording from one shared helper.
+  is the inline wording from one shared helper. Only its last sentence differs when threaded (review finding F5):
+  inline says "Fix it in Ostrich > Banks." and "Copy the working bank into it (Ostrich > Banks) first.", but Banks
+  is switched off with the flag on, so the threaded texts say "Banks is switched off with TSMEC_HW_THREADED: restart
+  Pentatune without it, then copy the working bank into it (Ostrich > Banks)." (the status line and the warning that
+  follows a bind, 8.11.3, are worded the same way). The flag-off texts are unchanged and a test pins them.
 - **Answers.** Handlers run on the GUI thread (bound methods of the window). The guard is the connection, `_hw_session`,
   not the bind generation: the bank the car runs belongs to the link, not to the tune. An answer for another session
   changes nothing the window shows or remembers: after a disconnect the label, the bank flags and `panicked` do not
@@ -1289,3 +1293,5 @@ OBSERVED is a test on Linux (Python 3.13, PySide6 6.12, offscreen, fakes), nothi
   answered, every switch onto a bank carries the check and the worker runs it (8.11.3).
 - **F4, the check could not be built.** `_bank_check` raising (a failing `cal_bytes`) made `ostrich_panic` raise and send
   nothing. Now the held verdict is refused with the inline texts, or the switch goes with a reference-less check (8.11.3).
+- **F5, the texts pointed at a menu that is off.** With the flag on the refusal and the bank warning said "Fix it in
+  Ostrich > Banks" although Banks is disabled. They say what to do instead (8.11.2).

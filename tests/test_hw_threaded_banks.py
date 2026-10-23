@@ -27,6 +27,12 @@ _connect, _edit, _drain, Resolved, _critical = G._connect, G._edit, G._drain, G.
 
 SAFE, WORK, B = 1, 0, 2         # the default banks (settings ost_safe, ost_work, ost_b)
 
+# the refusal of a PANIC onto the blank safe bank, as the threaded window words it (Banks is off in that mode, F5)
+REFUSED_BOX = ("PANIC not done: bank 1 can't run (it's blank). Banks is switched off with TSMEC_HW_THREADED: restart "
+               "Pentatune without it, then copy the working bank into it (Ostrich > Banks).")
+REFUSED_STATUS = ("PANIC not done: bank 1 it's blank. Banks is off with TSMEC_HW_THREADED: restart Pentatune without it, "
+                  "then fix it in Ostrich > Banks.")
+
 
 @pytest.fixture
 def sent(tw, monkeypatch):
@@ -164,13 +170,36 @@ def test_panic_is_refused_on_the_worker_when_the_safe_bank_cannot_run_and_the_de
     _no_modal_boxes.clear()
     tw.ostrich_panic()
     wait_for((tw.hw.result, tw.hw.failed), lambda: bool(_critical(_no_modal_boxes)))
-    assert _critical(_no_modal_boxes) == ["PANIC not done: bank 1 can't run (it's blank). Copy the working bank into it "
-                                          "(Ostrich > Banks) first."]
-    assert tw.statusBar().currentMessage() == "PANIC not done: bank 1 it's blank. Fix it in Ostrich > Banks."
+    assert _critical(_no_modal_boxes) == [REFUSED_BOX]
+    assert tw.statusBar().currentMessage() == REFUSED_STATUS
     assert "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
     assert port.emu == WORK and not tw.panicked and not _switch_frames(port, SAFE)
     assert tw._hw_connected() and tw._bank_bad[SAFE] == "it's blank"       # a refusal is not a fault: the link stays up
     assert tw._hw_switching == 0
+
+
+def test_the_warning_after_a_bind_does_not_send_the_user_to_a_menu_that_is_switched_off(tw, ports, _no_modal_boxes):
+    """Review finding F5: Banks is off with the flag on, so 'Copy the working bank into them (Ostrich > Banks)' is a dead end."""
+    _blank_banks_connect(tw, ports)
+    (box,) = [t for k, t in _no_modal_boxes if k == "warning"]
+    assert "bank 1 (safe): it's blank" in box and "bank 2 (B): it's blank" in box
+    assert box.endswith("Banks is switched off with TSMEC_HW_THREADED: restart Pentatune without it, then copy the working "
+                        "bank into them (Ostrich > Banks).")
+    assert "Fix it" not in box and not box.endswith("(Ostrich > Banks).\n")
+
+
+def test_the_refusal_texts_of_the_flag_off_window_are_the_old_ones(window, _no_modal_boxes, events):
+    w = window[0]
+    assert not w._threaded
+    w._bank_refusal(1, "PANIC", "it's blank", False)
+    assert _critical(_no_modal_boxes) == ["PANIC not done: bank 1 can't run (it's blank). Copy the working bank into it "
+                                          "(Ostrich > Banks) first."]
+    assert w.statusBar().currentMessage() == "PANIC not done: bank 1 it's blank. Fix it in Ostrich > Banks."
+    _no_modal_boxes.clear()
+    w._bank_bad = {}
+    w._apply_bank_verdicts(HW.BankVerdicts({1: "it's blank", 2: None}, {}), (1, 2), 1)
+    (box,) = [t for k, t in _no_modal_boxes if k == "warning"]
+    assert box.endswith("\n\nCopy the working bank into them (Ostrich > Banks).")
 
 
 def test_the_watchdog_refusal_is_quiet_but_logged(tw, ports, _no_modal_boxes, events):
@@ -721,9 +750,8 @@ def test_a_panic_refuses_with_the_verdict_it_holds_when_the_check_cannot_be_buil
     sent.clear()
     _cal_bytes_raises(monkeypatch)
     tw.ostrich_panic()                                          # must not raise
-    assert _critical(_no_modal_boxes) == ["PANIC not done: bank 1 can't run (it's blank). Copy the working bank into it "
-                                          "(Ostrich > Banks) first."]
-    assert tw.statusBar().currentMessage() == "PANIC not done: bank 1 it's blank. Fix it in Ostrich > Banks."
+    assert _critical(_no_modal_boxes) == [REFUSED_BOX]
+    assert tw.statusBar().currentMessage() == REFUSED_STATUS
     assert "PANIC NOT done: bank 1 can't run (it's blank)" in _alarms(events)
     assert sent == [] and tw._hw_switching == 0 and tw._hw_connected()       # nothing was submitted, nothing is waiting
     assert port.emu == WORK and not tw.panicked and tw._bank_bad[SAFE] == "it's blank"

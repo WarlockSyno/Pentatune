@@ -627,6 +627,9 @@ HW_SHUTDOWN_MS = 5000
 _THREADED_OFF = ("Connect a One ROM", "Compare with", "Banks", "Copy the working", "Write BIN", "Read BIN", "One ROM: save")
 HW_THREADED_WARNING = ("Threaded hardware mode (experimental): Banks, Copy to bank B, Compare, BIN read/write and One ROM "
                        "are unavailable")
+# Banks (and with it the fix for a bad bank) is switched off with the flag on (S7 slice 5): the refusal texts say so
+_BANKS_OFF = "Banks is switched off with TSMEC_HW_THREADED: restart Pentatune without it, then "
+_BANKS_OFF_SHORT = "Banks is off with TSMEC_HW_THREADED: restart Pentatune without it, then "
 _REFUSAL_KINDS = ("Superseded", "Cancelled", "Closed")      # the command never ran (`refusal` in the hw package)
 
 
@@ -3015,10 +3018,10 @@ class MainWindow(QMainWindow):
         if gen != self._hw_gen:     # a newer bind or a disconnect overtook it (a newer bind checks again)
             return
         self._bank_bad = {}
-        self._apply_bank_verdicts(res, banks, safe)
+        self._apply_bank_verdicts(res, banks, safe, threaded=True)
         self._bank_checked = True
 
-    def _apply_bank_verdicts(self, res, banks: tuple, safe: int) -> dict[int, str | None]:
+    def _apply_bank_verdicts(self, res, banks: tuple, safe: int, threaded: bool = False) -> dict[int, str | None]:
         for n in banks:
             self._bank_bad[n] = res.verdicts[n]      # None when unread: switching stays allowed
             if n in res.errors:
@@ -3029,8 +3032,9 @@ class MainWindow(QMainWindow):
             from . import eventlog
             eventlog.add("fault", "Bank check: " + "; ".join(probs))
             QMessageBox.warning(self, "Ostrich", "The car couldn't run these banks, so PANIC / F9 won't switch to "
-                                "them until they're fixed:\n\n" + "\n".join(probs) + "\n\nCopy the working bank "
-                                "into them (Ostrich > Banks).")
+                                "them until they're fixed:\n\n" + "\n".join(probs) + "\n\n"
+                                + (_BANKS_OFF + "copy the working bank into them (Ostrich > Banks)." if threaded else
+                                   "Copy the working bank into them (Ostrich > Banks)."))
         return self._bank_bad
 
     def _bank_refused(self, n: int, what: str, quiet: bool) -> bool:
@@ -3051,14 +3055,18 @@ class MainWindow(QMainWindow):
         self._bank_refusal(n, what, why, quiet)
         return True
 
-    def _bank_refusal(self, n: int, what: str, why: str, quiet: bool):
-        """Say that the switch to bank `n` was not done because the car could not run it."""
+    def _bank_refusal(self, n: int, what: str, why: str, quiet: bool, threaded: bool = False):
+        """Say that the switch to bank `n` was not done because the car could not run it. `threaded` (the callers
+        that only run with the flag on): Banks is switched off then, so the way to fix the bank is another one."""
         from . import eventlog
         eventlog.add("alarm", f"{what} NOT done: bank {n} can't run ({why})")
-        self.statusBar().showMessage(f"{what} not done: bank {n} {why}. Fix it in Ostrich > Banks.", 15000)
+        self.statusBar().showMessage(f"{what} not done: bank {n} {why}. "
+                                     + (_BANKS_OFF_SHORT + "fix it in Ostrich > Banks." if threaded else
+                                        "Fix it in Ostrich > Banks."), 15000)
         if not quiet:
-            QMessageBox.critical(self, "Ostrich", f"{what} not done: bank {n} can't run ({why}). Copy the working "
-                                 "bank into it (Ostrich > Banks) first.")
+            QMessageBox.critical(self, "Ostrich", f"{what} not done: bank {n} can't run ({why}). "
+                                 + (_BANKS_OFF + "copy the working bank into it (Ostrich > Banks)." if threaded else
+                                    "Copy the working bank into it (Ostrich > Banks) first."))
 
     def _ost_values(self):
         """Refresh what the Ostrich holds, per table, for the "where does this edit live" marks."""
@@ -3268,7 +3276,7 @@ class MainWindow(QMainWindow):
             except Exception:       # the reference for the re-check could not be built: inline `_bank_refused` keeps the
                 why = getattr(self, "_bank_bad", {}).get(bank)      # verdict it holds and refuses, so does this
                 if why:
-                    self._bank_refusal(bank, what, why, quiet)
+                    self._bank_refusal(bank, what, why, quiet, threaded=True)
                     return
                 chk = HW.BankCheck(None, 0, "")     # no verdict held: the worker still reads the bank, without a reference
         cmd = HW.SetEmulationBank(bank, chk, panic)
@@ -3340,7 +3348,7 @@ class MainWindow(QMainWindow):
             return
         if failure.kind == "BankRefused":   # the worker read the bank again and the car could not run it
             self._bank_bad[ask.bank] = failure.message
-            self._bank_refusal(ask.bank, ask.what, failure.message, ask.quiet)
+            self._bank_refusal(ask.bank, ask.what, failure.message, ask.quiet, threaded=True)
             return
         self._ostrich_failed(failure, disconnect_first=True)
 

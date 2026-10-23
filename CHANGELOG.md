@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4b review F5): with `TSMEC_HW_THREADED=1` the bank refusal and the bank-check warning no longer say "Fix it in Ostrich > Banks" (Banks is switched off in that mode); they say to restart without the flag first. The default mode's texts are unchanged.
 - Internal (#19, S7 slice 4b review F4): with `TSMEC_HW_THREADED=1` a PANIC or A/B whose bank re-check cannot be prepared (an exception while building the reference) is refused with the usual message when the bank is flagged bad, as in the default mode, instead of raising and sending nothing.
 - Internal (#19, S7 slice 4b review F3): with `TSMEC_HW_THREADED=1` a PANIC (or an A/B onto bank B) asked after a bind but before its bank check has answered no longer switches the car onto a bank nobody has looked at: while there is no verdict the switch carries the check, the worker reads the bank first and refuses a blank or wrong one with the usual text.
 - Internal (#19, S7 slice 4b review F2): with `TSMEC_HW_THREADED=1` a PANIC that did not happen is never silent: dropped by a disconnect or a reconnect, refused or failed for a connection the window had already dropped, or switched on a connection that was closed before the answer arrived, it adds an event-log alarm and a status line saying so and why, and the watchdog's also gets one critical box per connection.
