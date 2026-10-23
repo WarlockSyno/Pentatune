@@ -129,6 +129,35 @@ def _edit(w, delta):
     w.tune._changed("MPSHFT")
 
 
+@pytest.fixture
+def events():
+    """Every event-log entry added while the test runs, as (kind, text)."""
+    from tsmec.app import eventlog
+
+    got = []
+
+    def add(ev):
+        got.append(ev[1:])
+    eventlog.LOG.added.connect(add)
+    yield got
+    eventlog.LOG.added.disconnect(add)
+
+
+def _drain(w):
+    """Wait until every ticket submitted so far, and every ticket a handler submits in answer, has been delivered to
+    the GUI thread. The worker is FIFO and delivery keeps its order, so a sentinel that comes back means the ones
+    before it did; it repeats until a sentinel is the very next ticket after the previous one (nothing else was
+    submitted while it waited). A sentinel on a closed link just fails, harmlessly."""
+    last = None
+    while True:
+        back = []
+        ticket = w.hw.submit(HW.GetBanks(rw=False), on_result=back.append, on_failure=back.append)
+        wait_for((w.hw.result, w.hw.failed), lambda: bool(back))
+        if last is not None and ticket.id == last + 1:
+            return
+        last = ticket.id
+
+
 @pytest.mark.parametrize("flag, builds", [("1", 1), (None, 0), ("0", 0), ("", 0), ("true", 0), ("yes", 0)])
 def test_only_flag_1_constructs_the_threaded_executor(flag, builds, monkeypatch, synth_lf):
     """The executor class is patched BEFORE the window is built: patching afterwards proves nothing."""
@@ -191,8 +220,9 @@ def test_connect_keeps_connecting_true_until_async_result(tw, ports, monkeypatch
     assert tw._connecting is False
 
 
-def test_edit_burst_coalesces_and_final_state_converges(tw, ports):
+def test_edit_burst_coalesces_and_final_state_converges(tw, ports, events):
     port = _connect(tw, ports)
+    events.clear()
     # Let edit A enter the worker, then hold its read-back. B-E merge into one queued final push.
     port.hold()
     before = len(port.frames)
@@ -208,6 +238,9 @@ def test_edit_burst_coalesces_and_final_state_converges(tw, ports):
     assert tw.live.in_sync()
     # One in-flight push plus one coalesced final push, not five edit pushes.
     assert len(port.frames) - before < 10
+    # and the four edits that shared the queued push hear one result: two log lines, not five (`_last_pushed`)
+    lines = [text for kind, text in events if kind == "write"]
+    assert len(lines) == 2 and all(t.endswith("of calibration to the Ostrich (live update)") for t in lines), lines
 
 
 def test_blocked_worker_does_not_freeze_gui_and_preserves_failure_text(tw, ports, _no_modal_boxes):
@@ -225,8 +258,9 @@ def test_blocked_worker_does_not_freeze_gui_and_preserves_failure_text(tw, ports
     assert "expected 1 bytes, got 0 (timeout)" in critical[0]
 
 
-def test_tune_load_drops_stale_push_result(tw, ports, monkeypatch, synth_lf):
+def test_tune_load_drops_stale_push_result(tw, ports, monkeypatch, synth_lf, events):
     port = _connect(tw, ports)
+    events.clear()
     port.hold()
     _edit(tw, 1)
     assert port.reached.wait(BACKSTOP)
@@ -237,6 +271,7 @@ def test_tune_load_drops_stale_push_result(tw, ports, monkeypatch, synth_lf):
     # the stale push result is delivered before the new bind's, so the live image only returns after both
     wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
     assert tw._hw_connected()
+    assert [kind for kind, _ in events].count("write") == 0      # the stale push result was not applied
 
 
 def test_replaced_bind_drops_a_stale_push_result(tw, ports):
@@ -554,3 +589,278 @@ def test_closing_forgets_the_connects_whose_results_will_never_be_delivered(tw, 
     tw.close()
     assert not tw.hw.executor.worker.isRunning()
     assert tw._connects_pending == 0 and tw._connecting is False
+
+
+# ----- the stale-result guards: each test below fails when its guard is taken out (see the mutation table in the
+# ----- commit message of the change that added them) -----
+def test_a_connect_result_that_a_disconnect_overtook_is_dropped(tw, ports, _no_modal_boxes):
+    """`_connected`'s generation guard. Without it the stale Connected marks the window connected and binds, and the
+    bind fails on the worker's already closed link: a 'not connected' box for a link the user closed."""
+    ports.hold_new = True
+    assert tw._ostrich_open("")
+    port = ports.get(1)
+    assert port.reached.wait(BACKSTOP)                  # the connect is in flight, blocked in its first read
+    tw.ostrich_disconnect()
+    port.release()
+    _drain(tw)
+    assert not tw._hw_connected() and tw.live is None and tw.ost_label.text() == "Ostrich: not connected"
+    assert _no_modal_boxes == []
+    assert tw._connects_pending == 0 and tw._connecting is False
+
+
+def test_a_connect_failure_that_a_disconnect_overtook_shows_no_box(tw, ports, _no_modal_boxes):
+    """`_connect_failed`'s generation guard: 'Couldn't connect' for a connect the user already cancelled."""
+    ports.hold_new = True
+    assert tw._ostrich_open("")
+    port = ports.get(1)
+    assert port.reached.wait(BACKSTOP)
+    tw.ostrich_disconnect()
+    port.pull()                                         # the held read now comes back short: the connect fails
+    _drain(tw)
+    assert _no_modal_boxes == []
+    assert tw._connects_pending == 0 and tw._connecting is False
+
+
+def test_a_failed_connect_shows_one_box_and_leaves_connecting_false(tw, ports, _no_modal_boxes):
+    ports.fail_new = True
+    done = Resolved(tw.hw)
+    assert tw._ostrich_open("")
+    assert tw._connecting is True and tw._connects_pending == 1
+    done.wait(1)
+    assert [kind for kind, _text in _no_modal_boxes] == ["critical"]
+    assert _no_modal_boxes[0][1].startswith("Couldn't connect: ")
+    assert tw._connecting is False and tw._connects_pending == 0 and not tw._hw_connected()
+
+
+def test_two_connects_in_a_row_keep_connecting_true_until_the_last_one_settles(tw, ports, monkeypatch):
+    seen = []
+    real = tw._connect_settled
+
+    def settled():
+        real()
+        seen.append((tw._connects_pending, tw._connecting))
+    monkeypatch.setattr(tw, "_connect_settled", settled)
+    ports.hold_new = True
+    assert tw._ostrich_open("")
+    first = ports.get(1)
+    assert first.reached.wait(BACKSTOP)
+    assert tw._ostrich_open("")                         # a newer connect while the first is still in the worker
+    assert tw._connects_pending == 2
+    first.release()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: bool(seen))
+    second = ports.get(2)
+    assert second.reached.wait(BACKSTOP)
+    assert seen == [(1, True)]                          # the first settled; the second is still being opened
+    second.release()
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None)
+    assert seen == [(1, True), (0, False)] and tw._connecting is False
+
+
+def test_a_quiet_connect_that_fails_falls_back_to_the_port_list_without_a_box(tw, ports, monkeypatch, _no_modal_boxes):
+    picks = []
+    monkeypatch.setattr(tw, "_ostrich_pick_port", lambda: picks.append(tw._connecting))
+    ports.fail_new = True
+    done = Resolved(tw.hw)
+    assert tw._ostrich_open("", quiet=True)
+    done.wait(1)
+    assert picks == [False] and _no_modal_boxes == []   # one fall back, after the connect has settled
+    assert tw._connecting is False
+
+
+def test_ostrich_connect_tries_the_found_port_quietly_and_then_offers_the_list(tw, ports, monkeypatch, _no_modal_boxes):
+    from types import SimpleNamespace
+
+    from tsmec import portwatch
+
+    opened, picks = [], []
+    monkeypatch.setattr(portwatch, "load", lambda settings: {"ost": SimpleNamespace(port="COM-FAKE")})
+    monkeypatch.setattr(portwatch, "comports", lambda: [SimpleNamespace(device="COM-FAKE")])
+
+    def no_such_port(port, *args, **kwargs):            # nothing on the host is opened
+        opened.append(port)
+        raise ost.OstrichError(f"no Ostrich answered on {port}")
+    monkeypatch.setattr(ost, "Ostrich", no_such_port)
+    monkeypatch.setattr(tw, "_ostrich_pick_port", lambda: picks.append(1))
+    done = Resolved(tw.hw)
+    tw.ostrich_connect()
+    assert tw._connecting is True and picks == []       # asynchronous: the answer has not come yet
+    done.wait(1)
+    assert opened == ["COM-FAKE"] and picks == [1] and _no_modal_boxes == []
+    assert tw._connecting is False
+
+
+def test_a_bind_that_a_newer_bind_overtook_is_dropped(tw, ports, monkeypatch):
+    """`_bound`'s generation guard: a stale Bound must not run the warnings and the compare a second time."""
+    port = _connect(tw, ports)
+    after = []
+    real = tw._after_bind
+    monkeypatch.setattr(tw, "_after_bind", lambda ask: after.append(ask) or real(ask))
+    port.hold()
+    tw._bind_ostrich()                                  # bind 1, in flight and held in its first read
+    assert port.reached.wait(BACKSTOP)
+    tw._bind_ostrich()                                  # bind 2 queues behind it: bind 1's result is stale now
+    port.release()
+    _drain(tw)
+    assert after == [True]
+    assert tw.live is not None and tw.live.in_sync()
+
+
+def test_pushed_drops_a_result_for_a_closed_tune_or_link_and_a_repeated_one(tw, ports, events):
+    _connect(tw, ports)
+    sent = HW.Pushed(1, bytes(tw.live.image))
+    events.clear()
+    tw._pushed(False, tw._hw_gen, sent)
+    tw._pushed(False, tw._hw_gen, sent)                 # a coalesced waiter hears the same result object again
+    assert [kind for kind, _ in events].count("write") == 1
+    other = HW.Pushed(1, bytes(tw.live.image))
+    tw.live = None                                      # no tune bound (a bind is under way)
+    tw._pushed(False, tw._hw_gen, other)                # must not touch live
+    assert [kind for kind, _ in events].count("write") == 1
+
+
+@pytest.mark.parametrize("kind", ["Superseded", "Cancelled", "Closed"])
+def test_hw_failed_ignores_a_command_that_never_ran(kind, tw, ports, _no_modal_boxes):
+    _connect(tw, ports)
+    tw._hw_failed(tw._hw_gen, HW.HwFailure("never sent", kind, fatal=False))
+    assert _no_modal_boxes == [] and tw._hw_connected()
+
+
+@pytest.mark.parametrize("kind", ["Busy", "Dropped"])
+def test_hw_failed_reports_a_busy_worker_in_the_status_bar_and_stays_connected(kind, tw, ports, _no_modal_boxes):
+    _connect(tw, ports)
+    tw.statusBar().clearMessage()
+    tw._hw_failed(tw._hw_gen, HW.HwFailure("Hardware busy: nothing was sent.", kind, fatal=False))
+    assert _no_modal_boxes == [] and tw._hw_connected()
+    assert tw.statusBar().currentMessage() == "Hardware busy: nothing was sent."
+
+
+def test_hw_failed_drops_a_failure_of_an_older_link_or_tune_and_fails_a_current_one(tw, ports, _no_modal_boxes):
+    _connect(tw, ports)
+    real = HW.HwFailure("device said no", "OstrichError")
+    tw._hw_failed(tw._hw_gen - 1, real)
+    assert _no_modal_boxes == [] and tw._hw_connected()
+    tw._hw_failed(tw._hw_gen, real)
+    assert [t for _k, t in _no_modal_boxes] == ["Ostrich error: device said no\n\nLive updates are off until you reconnect."]
+    assert not tw._hw_connected()
+
+
+def test_disconnected_logs_only_a_link_that_was_open(tw, events):
+    tw._disconnected(HW.Disconnected("Ostrich", False, False))      # the worker had already closed it (link lost)
+    assert events == []
+    tw._disconnected(HW.Disconnected("Ostrich", False, True))
+    assert events == [("connect", "Ostrich disconnected")]
+    events.clear()
+    tw._disconnected(HW.Disconnected("One ROM", True, True))
+    assert [kind for kind, _ in events] == ["connect", "alarm"]
+    assert "live changes that aren't saved to its flash" in tw.statusBar().currentMessage()
+
+
+# ----- every switched-off action refuses, and the window never reads the worker's device -----
+@pytest.fixture
+def no_dialogs(monkeypatch):
+    """Anything that would open a file dialog or the Banks dialog is recorded and answered 'cancel', so a handler
+    that wrongly goes on cannot hang the run (it fails the assertions instead)."""
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    from tsmec.app import main
+
+    opened = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: opened.append("open") or ("", "")))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: opened.append("save") or ("", "")))
+
+    class Banks:
+        def __init__(self, *args, **kwargs):
+            opened.append("banks")
+
+        def exec(self):
+            return QDialog.Rejected
+    monkeypatch.setattr(main, "BanksDialog", Banks)
+    return opened
+
+
+def test_every_switched_off_action_is_disabled_and_its_handler_refuses(tw, ports, monkeypatch, no_dialogs):
+    port = _connect(tw, ports)
+    submitted = []
+    real_submit, real_blocking = tw.hw.submit, tw.hw.run_blocking
+    monkeypatch.setattr(tw.hw, "submit", lambda cmd, *a, **k: submitted.append(cmd) or real_submit(cmd, *a, **k))
+    monkeypatch.setattr(tw.hw, "run_blocking", lambda cmd: submitted.append(cmd) or real_blocking(cmd))
+    handlers = {
+        "Connect a One ROM": tw.onerom_connect,
+        "Compare with": tw.ostrich_compare,
+        "Show where the ECU": lambda: tw.ostrich_trace(True),
+        "Banks": tw.ostrich_banks,
+        "PANIC": tw.ostrich_panic,
+        "Back to the working": tw.ostrich_resume,
+        "A/B": tw.ostrich_ab,
+        "Copy the working": tw.ostrich_copy_b,
+        "Write BIN": tw.ostrich_write_bin,
+        "Read BIN": tw.ostrich_read_bin,
+        "One ROM: save": tw.onerom_commit,
+    }
+    off = _switched_off(tw)
+    assert len(off) == len(handlers)
+    frames = len(port.frames)
+    for action in off:
+        key = next(k for k in handlers if action.text().startswith(k))
+        # the menu item (and with it its shortcut: F12, F9) and the toolbar button are disabled
+        assert not action.isEnabled(), action.text()
+        widget = tw.toolbar.widgetForAction(action)
+        assert widget is None or not widget.isEnabled(), action.text()
+        # and calling the handler anyway (the palette, a script, an old shortcut) does nothing but say so
+        tw.statusBar().clearMessage()
+        handlers[key]()
+        assert "not available with the threaded hardware worker" in tw.statusBar().currentMessage(), action.text()
+    assert submitted == [] and no_dialogs == [] and len(port.frames) == frames
+    assert tw._hw_connected() and tw.live is not None
+    assert {a.text().split(":")[0] for a in off if a.shortcut().toString()} >= {"PANIC", "A/B"}      # F12, F9
+    assert tw.trace_act.isChecked() is False
+
+
+def test_the_toolbar_panic_button_is_disabled(tw):
+    (panic,) = [a for a in _switched_off(tw) if a.text().startswith("PANIC")]
+    button = tw.toolbar.widgetForAction(panic)
+    assert button is not None and not button.isEnabled() and panic.shortcut().toString() == "F12"
+
+
+def test_the_window_never_reads_the_device_through_the_service_when_threaded(tw, ports, monkeypatch):
+    """`hw.connected`, `hw.info()` and `hw.device` read the session object the worker thread is mutating. The window
+    (the GUI thread, and the port scan's thread through `_hw_connected`) must read its own copy only."""
+    from tsmec import portwatch
+    from tsmec.hw.service import HardwareService
+
+    reads = []
+
+    def watch(name, value):                             # other windows may be alive: only this one's service counts
+        def read(service):
+            if service is tw.hw:
+                reads.append(name)
+            return value
+        return read
+    monkeypatch.setattr(HardwareService, "connected", property(watch("connected", False)))
+    monkeypatch.setattr(HardwareService, "info", watch("info", None))
+    monkeypatch.setattr(HardwareService, "device", property(watch("device", None)))
+    scans = []
+
+    def resolve(found, roles, probe, busy, tried):
+        scans.append(probe is None)
+        if probe is not None:
+            probe("COM-NOT-REAL")                       # the scan thread asks `_hw_connected()` here
+        return None
+    monkeypatch.setattr(portwatch, "resolve", resolve)
+    monkeypatch.setattr(portwatch, "probe_ostrich", lambda dev: None)
+
+    def scan_on_its_thread(n):                          # like the 5 s timer
+        tw.scan_ports()
+        wait_for((tw._port_pump.done,), lambda: len(scans) >= n and not tw._port_busy)
+
+    port = _connect(tw, ports)
+    _edit(tw, 1)
+    wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live.in_sync())
+    scan_on_its_thread(1)                               # connected: no probe at all
+    tw.update_lights()
+    tw.command_palette()
+    tw.ostrich_disconnect()
+    scan_on_its_thread(2)                               # not connected: the probe runs on the scan thread
+    _drain(tw)
+    assert scans == [True, False]
+    assert reads == []
+    assert port.frames

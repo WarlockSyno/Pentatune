@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4a): a test for each stale-result guard of the threaded window (connect, bind, push, failure, link_lost), for the refusal of every switched-off action, for the quiet-connect fallback and the pending-connect counter, and for the window never reading `hw.connected`/`hw.info()` while threaded; each fails when its guard is removed. Tests only.
 - Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` closing the window clears the pending-connect state it can no longer hear about (cosmetic: the window is going away).
 - Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` the command palette still lists the Ostrich actions that are switched off, and running one now says in the status bar that it is not available yet instead of doing nothing.
 - Internal (#19, S7 slice 4a): the flag-off test now patches `ThreadedExecutor` before the window is built (and checks that only `TSMEC_HW_THREADED=1` builds it), and the source-scan test bans `ThreadedExecutor`, `TSMEC_HW` and the other worker names outside `hw/` again; `app/main.py` is exempt only from the three names slice 4a needs. Tests only.
