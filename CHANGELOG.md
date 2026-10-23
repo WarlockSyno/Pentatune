@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Changed
+- Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` the command palette still lists the Ostrich actions that are switched off, and running one now says in the status bar that it is not available yet instead of doing nothing.
 - Internal (#19, S7 slice 4a): the flag-off test now patches `ThreadedExecutor` before the window is built (and checks that only `TSMEC_HW_THREADED=1` builds it), and the source-scan test bans `ThreadedExecutor`, `TSMEC_HW` and the other worker names outside `hw/` again; `app/main.py` is exempt only from the three names slice 4a needs. Tests only.
 - Internal (#19, S7 slice 4a): `onerom_connect` and `onerom_commit` have their docstrings back (the threaded guard sat above them); a test fails on any method whose docstring is shadowed by a statement.
 - Internal (#19, S7 slice 4a): with `TSMEC_HW_THREADED=1` the 5 s port scan no longer probes ports while the pick-port scan (`Connect on another port...`, or a failed auto-connect falling back to the list) runs on the worker.

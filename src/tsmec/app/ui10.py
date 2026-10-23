@@ -23,6 +23,7 @@ class Command:
     run: Callable[[], None]
     haystack: str = ""  # extra words to match (description, shortcut)
     detail: str = ""
+    action: QAction | None = None   # the menu action behind a menu entry
 
 
 def menu_commands(menubar) -> list[Command]:
@@ -43,7 +44,7 @@ def menu_commands(menubar) -> list[Command]:
             title = f"{path} > {text}"
             if a.isCheckable():
                 title += "  (on)" if a.isChecked() else "  (off)"
-            out.append(Command(title, "Action", a.trigger, keys, keys))
+            out.append(Command(title, "Action", a.trigger, keys, keys, a))
     for top in menubar.actions():
         if top.menu():
             walk(top.menu(), top.text().replace("&", ""))

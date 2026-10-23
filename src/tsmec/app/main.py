@@ -1842,6 +1842,7 @@ class MainWindow(QMainWindow):
         self._hw_session = 0                 # threaded: the worker session of the current connection, 0 when none
         self._hw_panic_told = False          # threaded: the watchdog's refused PANIC has been put in a box on this connection
         self._connects_pending = 0           # threaded: Connect tickets not yet delivered (the worker may be opening a port)
+        self._hw_off_actions: list = []      # threaded: the menu actions switched off until slices 4b and 5
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
@@ -2065,6 +2066,7 @@ class MainWindow(QMainWindow):
                 if a.text().startswith(_THREADED_OFF):
                     a.setEnabled(False)
                     a.setToolTip("Not available with the threaded hardware worker yet (TSMEC_HW_THREADED)")
+                    self._hw_off_actions.append(a)
         m = self.menuBar().addMenu("&Build")
         act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
         m = self.menuBar().addMenu("&Help")
@@ -2161,7 +2163,12 @@ class MainWindow(QMainWindow):
         cmds = ui10.table_commands(tune.cal, go)
         if tune.cal:
             cmds += [ui10.Command(title, kind, lambda k=key: go(k)) for title, kind, key in tune.nav_items()]
-        cmds += ui10.menu_commands(self.menuBar())
+        menu = ui10.menu_commands(self.menuBar())
+        for c in menu:
+            if c.action in self._hw_off_actions:       # threaded: the palette lists them; running one must say why
+                what = c.action.text().replace("&", "")
+                c.run = partial(self._hw_unsupported, f'"{what}"', what.startswith("PANIC"))
+        cmds += menu
         cmds += [ui10.Command(f"Tab > {self.tabs.tabText(i)}", "Action", lambda i=i: self.tabs.setCurrentIndex(i))
                  for i in range(self.tabs.count()) if self.tabs.isTabVisible(i)]
         return cmds

@@ -494,3 +494,50 @@ def test_threaded_guards_do_not_swallow_the_docstrings_of_the_one_rom_methods():
              if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
              and len(stmt.value.value) > 40]
     assert stray == []
+
+
+# ----- the command palette lists the switched-off actions: running one must say why -----
+def _switched_off(w):
+    from tsmec.app.main import _THREADED_OFF
+
+    return [a for a in w.ostrich_menu.actions() if a.text().startswith(_THREADED_OFF)]
+
+
+def test_palette_entries_of_the_switched_off_actions_say_why_instead_of_doing_nothing(tw):
+    off = _switched_off(tw)
+    assert len(off) == 11 and not any(a.isEnabled() for a in off)
+    commands = tw.commands()
+    for a in off:
+        text = a.text().replace("&", "")
+        (cmd,) = [c for c in commands if c.title.startswith(f"Ostrich > {text}")]
+        tw.statusBar().clearMessage()
+        cmd.run()
+        shown = tw.statusBar().currentMessage()
+        assert text in shown and "not available with the threaded hardware worker" in shown, (text, shown)
+
+
+def test_palette_runs_the_refusal_through_the_real_box(tw):
+    from PySide6.QtCore import Qt
+
+    tw.statusBar().clearMessage()
+    tw.command_palette()
+    tw.palette_box.edit.setText("Ostrich Banks")
+    rows = [tw.palette_box.list.item(i).data(Qt.UserRole).title for i in range(tw.palette_box.list.count())]
+    tw.palette_box.list.setCurrentRow(next(i for i, t in enumerate(rows) if t.startswith("Ostrich > Banks")))
+    tw.palette_box.run_current()
+    assert "not available with the threaded hardware worker" in tw.statusBar().currentMessage()
+    assert tw.palette_box.isHidden()
+
+
+def test_palette_still_runs_the_actions_that_stay_enabled_threaded(tw, ports):
+    cmd = next(c for c in tw.commands() if c.title == "Ostrich > Disconnect")
+    _connect(tw, ports)
+    cmd.run()
+    assert not tw._hw_connected()
+
+
+def test_flag_off_palette_is_untouched(window):
+    w = window[0]
+    assert not w._threaded
+    for c in w.commands():
+        assert type(c.run).__name__ != "partial", c.title        # no refusal wrapper anywhere
