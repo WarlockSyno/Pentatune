@@ -79,10 +79,19 @@ def test_values_past_the_new_scale_are_clipped_and_reported(tmp_path):
     assert raws(cal, "LOWBST") == [200]
 
 
-def test_a_sensor_with_no_matching_choice_is_an_error(synth_lf):
+def test_a_sensor_with_no_matching_choice_is_an_error_and_is_atomic(synth_lf):
     cal = CalFile.load(synth_lf)
+    before = cal.text()
+    before_header = dict(cal.header)
+    before_tables = {name: raws(cal, name) for name in ("WSGRPM", "LOWBST", "MAPMULT")}
+    before_undo = list(cal.undo_stack)
+    before_redo = list(cal.redo_stack)
     with pytest.raises(ValueError, match="no setting for a 1-bar sensor"):
         change_map_sensor(cal, 1.0)
+    assert cal.text() == before
+    assert cal.header == before_header and cal.map_bar == 2.0
+    assert {name: raws(cal, name) for name in before_tables} == before_tables
+    assert cal.undo_stack == before_undo and cal.redo_stack == before_redo
 
 
 def test_injector_resize_scales_fuel(synth_mpt):

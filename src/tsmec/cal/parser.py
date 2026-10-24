@@ -6,6 +6,7 @@ one differs only in the numbers that changed (MP Tuner keeps working).
 """
 from __future__ import annotations
 
+import copy
 import re
 from contextlib import contextmanager
 from pathlib import Path
@@ -224,6 +225,42 @@ class CalFile:
         t = self.by_name[cname]
         return t.yaxis.to_eng(t.data[0].value) if t.yaxis else float(t.data[0].value)
 
+    def _snapshot_state(self):
+        """Capture mutable calibration state for an atomic edit."""
+        return (
+            list(self.lines),
+            dict(self.header),
+            dict(self.header_lines),
+            list(self.tables),
+            [(t, copy.deepcopy(t.__dict__)) for t in self.tables],
+            copy.deepcopy(self.undo_stack),
+            copy.deepcopy(self.redo_stack),
+            copy.deepcopy(self._group),
+            self._group_label,
+            copy.deepcopy(self.locks),
+        )
+
+    def _restore_state(self, snapshot) -> None:
+        (lines, header, header_lines, tables, table_states,
+         undo_stack, redo_stack, group, group_label, locks) = snapshot
+        self.lines[:] = lines
+        self.header.clear()
+        self.header.update(header)
+        self.header_lines.clear()
+        self.header_lines.update(header_lines)
+        self.tables[:] = tables
+        for table, state in table_states:
+            table.__dict__.clear()
+            table.__dict__.update(copy.deepcopy(state))
+        self.by_name.clear()
+        self.by_name.update({t.cname: t for t in self.tables})
+        self.undo_stack[:] = undo_stack
+        self.redo_stack[:] = redo_stack
+        self._group = group
+        self._group_label = group_label
+        self.locks.clear()
+        self.locks.update(locks)
+
     @contextmanager
     def edit(self, label: str):
         """Group several set_raw calls into one undo step."""
@@ -238,6 +275,17 @@ class CalFile:
             if group:
                 self.undo_stack.append((label, group))
                 self.redo_stack.clear()
+
+    @contextmanager
+    def transaction(self, label: str):
+        """Run one grouped edit atomically, restoring all state on failure."""
+        snapshot = self._snapshot_state()
+        try:
+            with self.edit(label):
+                yield
+        except BaseException:
+            self._restore_state(snapshot)
+            raise
 
     def set_raw(self, t: Table, index: int, value: int) -> None:
         d = t.data[index]
