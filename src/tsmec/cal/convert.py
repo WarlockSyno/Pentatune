@@ -91,7 +91,7 @@ def change_map_sensor(cal: CalFile, new_bar: float) -> list[str]:
         return []
     f = old_bar / new_bar
     warn: list[str] = []
-    with cal.edit(f"MAP sensor {old_bar:g} to {new_bar:g} bar"):
+    with cal.transaction(f"MAP sensor {old_bar:g} to {new_bar:g} bar"):
         for t in cal.tables:
             mode = t.mapaxis
             if not mode:
@@ -146,10 +146,4 @@ def resize_injectors(cal: CalFile, new_size: float) -> list[str]:
                         warn.append(f"{t.cname} clipped at its maximum")
                     cal.set_raw(t, i, min(v, lim))
         cal.set_tag(None, "mpinjsize", f"{new_size:.1f}")
-        parms = cal.header.get("mpfuelparms")
-        if parms:
-            p = parms.split(",")
-            if len(p) > 2:
-                p[2] = f"{new_size:g}"
-                cal.set_tag(None, "mpfuelparms", ",".join(p))
     return warn

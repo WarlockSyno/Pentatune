@@ -97,7 +97,8 @@ def test_injector_resize_scales_fuel(synth_mpt):
     assert raws(cal, "MAPTBL")[-2] == 528 and raws(cal, "WOTTBL")[-2] == 704             # last slopes * 0.6875
     assert curves.slope_mismatches(cal.by_name["MAPTBL"]) == []
     assert cal.header["mpinjsize"] == "80.0"
-    assert cal.header["mpfuelparms"].split(",")[2] == "80"     # the field the code rewrites (see synth.HEADER)
+    assert cal.header["mpfuelparms"] == synth.HEADER["mpfuelparms"]                       # fuel pressure metadata is unchanged
+    assert cal.header["mpfuelparms"].split(",")[2] == "55"                               # field [2] is fuel pressure, not injector size
     assert raws(cal, "LOWBST") == [100]                                                  # not an injector table
 
 

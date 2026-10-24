@@ -22,9 +22,9 @@ from pathlib import Path
 CRLF, LF = "\r\n", "\n"
 
 # Header tags (before the first table) of the default synthetic tune: a 2-bar MAP sensor, 55 lb/hr
-# injectors. The third `mpfuelparms` field is the injector size, as resize_injectors expects.
-# `mpfuelparms` fields: [0] unused, [1] intake C, [2] fuel psi (resize_injectors also writes the injector size
-# here, as the tests record), [3] injector bar, [4] specific gravity, [5] displacement.
+# injectors. `mpfuelparms` is separate fuel-model metadata: [0] unused, [1] intake C,
+# [2] fuel pressure psi, [3] injector bar, [4] specific gravity, [5] displacement.
+# Injector conversion updates the dedicated `mpinjsize` tag, not the fuel pressure field.
 HEADER = {"mpbar": "2.0", "mpinjsize": "55.0", "mpfuelparms": "1,25,55,3,0.74,2500"}
 
 

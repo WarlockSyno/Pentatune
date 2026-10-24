@@ -47,10 +47,11 @@ def test_injector_resize_scales_fuel(car_mpt):
     cal = CalFile.load(car_mpt)
     t = cal.by_name["MAPTBL"]
     y_before = t.data[4].value
+    fuel_parms_before = cal.header["mpfuelparms"]
     resize_injectors(cal, 80.0)
     assert abs(t.data[4].value - y_before * 55 / 80) <= 1
     assert cal.header["mpinjsize"] == "80.0"
-    assert cal.header["mpfuelparms"].split(",")[2] == "80"
+    assert cal.header["mpfuelparms"] == fuel_parms_before
 
 
 @pytest.mark.synth_twin("test_synth_fuel.py::test_full_throttle_retarget_scales_pulsewidth_and_undoes", "test_synth_fuel.py::test_part_throttle_retarget_uses_the_target_at_each_points_map")
