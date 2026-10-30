@@ -32,3 +32,15 @@ def open_settings() -> QSettings:
     new = QSettings(FORMAT, QSettings.UserScope, ORG, APP)
     migrate(new, QSettings(FORMAT, QSettings.UserScope, OLD_ORG, OLD_APP))
     return new
+
+
+def _settings() -> QSettings:
+    from .settings import open_settings     # TSMEC_SETTINGS (.ini, tests) or Pentatune/Pentatune
+    return open_settings()
+
+
+def str_list(v) -> list[str]:
+    """A QSettings list value: a one-item list comes back as a plain string, and none as None."""
+    if not v:
+        return []
+    return [v] if isinstance(v, str) else [str(x) for x in v]

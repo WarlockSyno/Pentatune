@@ -22,7 +22,7 @@ class _Ev:
 
 
 def test_hit_bar_maps_x_to_rows_and_clears_on_new_rows(qapp):
-    from tsmec.app.ui15 import HitBar
+    from tsmec.app.ostcompare import HitBar
     bar = HitBar()
     bar.resize(1000, 20)
     bar.set_rows(1000)
@@ -35,7 +35,7 @@ def test_hit_bar_maps_x_to_rows_and_clears_on_new_rows(qapp):
 
 
 def test_hit_bar_click_jumps_and_keeps_the_old_range(qapp):
-    from tsmec.app.ui15 import HitBar
+    from tsmec.app.ostcompare import HitBar
     bar = HitBar()
     bar.resize(1000, 20)
     bar.set_rows(1000)
@@ -49,7 +49,7 @@ def test_hit_bar_click_jumps_and_keeps_the_old_range(qapp):
 
 
 def test_hit_bar_drag_selects_a_range_without_jumping(qapp):
-    from tsmec.app.ui15 import HitBar
+    from tsmec.app.ostcompare import HitBar
     bar = HitBar()
     bar.resize(1000, 20)
     bar.set_rows(1000)
@@ -63,7 +63,7 @@ def test_hit_bar_drag_selects_a_range_without_jumping(qapp):
 
 
 def test_hit_bar_double_click_clears_the_range(qapp):
-    from tsmec.app.ui15 import HitBar
+    from tsmec.app.ostcompare import HitBar
     bar = HitBar()
     bar.resize(1000, 20)
     bar.set_rows(1000)
@@ -75,7 +75,7 @@ def test_hit_bar_double_click_clears_the_range(qapp):
 
 
 def test_ostrich_compare_counts_diffs_and_returns_per_table_choices(qapp, car_mpt):
-    from tsmec.app.ui15 import OstrichCompareDialog
+    from tsmec.app.ostcompare import OstrichCompareDialog
     from tsmec.cal.parser import CalFile
     cal = CalFile.load(car_mpt)
     names = ["MPSHFT", "GOVNER"]

@@ -5,623 +5,48 @@ import atexit
 import os
 import sys
 from dataclasses import dataclass, replace
-from html import escape
 import threading
 from functools import partial
 import time
-from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEventLoop, QObject, QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QIcon, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
-                               QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-                               QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget,
+                               QFileDialog, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
-from ..analysis.report import analyze, format_report, load_log
 from ..build import checksum, signatures
 from ..fsutil import atomic_write
 from ..hw import commands as HW
 from ..hw import queue as HWQ
 from ..hw.imagesync import ImageView
 from ..hw.service import HardwareService
-from ..cal import binimage, meta, names
-from ..cal.diff import describe, diff
+from ..cal import binimage, names
 from ..cal.parser import CalFile
-from ..checks.rules import ERROR, run_all
-from ..logger.channels import DEFAULT_NAMES, SIMULATED, load_channels, pick
-from ..logger.logfile import LogWriter
-from ..logger.sources import SerialSource, SimulatedSource
+from ..checks.rules import ERROR
+from ..logger.channels import load_channels
 from .emulator import EmulatorTab
-from .panels import (BanksDialog, BoostPanel, DynoView, HistoryDialog, KnockPanel, WatchdogPanel,
-                     WidebandDialog)
-from . import crash, theme, ui9, ui10, ui11, ui12, widgets
+from .panels import (BanksDialog, HistoryDialog, WidebandDialog)
+from . import crash, theme, chrome, commands, startpage, hwdialogs, widgets
 from .busy import HardwareBusyWidget
 from . import icons as app_icons
 from .dashboard import Dashboard
-from .widgets import GridView, StripChart, TableEditor
+
+from .settings import _settings, str_list
+
+# Log-tab classes moved to app/logtab.py; re-exported so tsmec.app.main keeps its names.
+from .logtab import AnalyzeTab, LogTab, SIM, _Pump  # noqa: F401
+# Tune-tab classes moved to app/tunetab.py; re-exported so tsmec.app.main keeps its names.
+from .tunetab import AutoTunePanel, CompareDialog, SettingsDialog, TuneTab, fuel_tables  # noqa: F401
+# Document lifecycle methods moved to app/document.py; MainWindow mixes them in below.
+from .document import DocumentMixin
 
 
-def _settings() -> QSettings:
-    from .settings import open_settings     # TSMEC_SETTINGS (.ini, tests) or Pentatune/Pentatune
-    return open_settings()
 
 
-def str_list(v) -> list[str]:
-    """A QSettings list value: a one-item list comes back as a plain string, and none as None."""
-    if not v:
-        return []
-    return [v] if isinstance(v, str) else [str(x) for x in v]
-
-
-# ---------------------------------------------------------------- Tune
-
-class TuneTab(QWidget):
-    findings_changed = Signal(list)
-    edited = Signal()
-    table_shown = Signal(str)            # a table opened in the editor (the help pane follows it)
-    point_selected = Signal(str, int)    # one curve point picked (the log highlights its samples)
-
-    def __init__(self):
-        super().__init__()
-        self.cal: CalFile | None = None
-        self.dirty = False
-        self.ed: TableEditor | None = None
-        self.live: dict | None = None        # last logged sample, for the table cursor
-        self.trace: dict[str, int] = {}      # table -> point the Ostrich saw read
-        self.items: dict[str, QTreeWidgetItem] = {}
-        split = QSplitter()
-        left = QWidget()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
-        self.search = QLineEdit(placeholderText="Search tables (short name, name or description)  Ctrl+F")
-        self.search.textChanged.connect(self._filter)
-        self.changed_only = QCheckBox("Changed only")
-        self.changed_only.setToolTip("Show only tables that differ from the saved file")
-        self.changed_only.toggled.connect(lambda _: self._filter(self.search.text()))
-        srow = QHBoxLayout()
-        srow.addWidget(self.search, 1)
-        srow.addWidget(self.changed_only)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Table", "What it is", "Value"])
-        self.tree.setColumnWidth(0, 150)
-        self.tree.setColumnWidth(1, 220)
-        self.tree.setColumnWidth(2, 260)
-        self.tree.setColumnHidden(2, True)     # View > Value column; the value is in each tooltip
-        self.tree.currentItemChanged.connect(self._select)
-        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._tree_menu)
-        ll.addLayout(srow)
-        ll.addWidget(self.tree)
-        self.saved: CalFile | None = None    # the file as last saved, for "what changed"
-        self.history: list[str] = []         # back / forward through what was opened
-        self.hpos = -1
-        self._navigating = False
-        self.simple = False                  # Simple view: hide tables the firmware never reads
-        self.notes: dict[str, str] = {}      # per-table notes, from <tune>.notes.json
-        self.follow = "off"                  # follow mode: "fuel" / "spark" opens the table the ECU is using
-        self.ost_values: dict | None = None  # what the connected Ostrich holds, per table (None: not connected)
-        self.bin_values: dict | None = None  # the last BIN built or written, per table
-        pm = QPixmap(10, 10)
-        pm.fill(QColor("#f2994a"))
-        self._dot = QIcon(pm)
-        self.editor = QScrollArea()
-        self.editor.setWidgetResizable(True)
-        self.editor.setWidget(QLabel("Open a calibration (.mpt or .tpl) to start."))
-        self.pinned = QTabWidget()            # tables kept open beside the main editor
-        self.pinned.setTabsClosable(True)
-        self.pinned.tabCloseRequested.connect(self._unpin)
-        self.pinned.hide()
-        split.addWidget(left)
-        split.addWidget(self.editor)
-        split.addWidget(self.pinned)
-        split.setSizes([330, 1000, 0])
-        self.split = split
-        QVBoxLayout(self).addWidget(split)
-
-    def load(self, path: str):
-        self.set_cal(CalFile.load(path))
-
-    def set_cal(self, cal: CalFile, dirty: bool = False):
-        if cal is not self.cal:
-            from ..cal import editstate, locks, tablenotes
-            self.notes = tablenotes.load(cal.path)
-            locks.load(cal)
-            lb = editstate.last_bin(cal)
-            self.bin_values = lb[0] if lb else None
-            self.ost_values = None
-            self._load_saved(cal)
-            self.history, self.hpos = [], -1
-            while self.pinned.count():
-                self._unpin(0)
-        self.cal = cal
-        self.dirty = dirty
-        self.groups = meta.group_descriptions(cal)
-        self.tree.clear()
-        self.items.clear()
-        groups: dict[tuple, QTreeWidgetItem] = {}
-        for t in self.cal.tables:
-            parent = self.tree.invisibleRootItem()
-            for depth in range(len(t.path)):
-                key = tuple(t.path[:depth + 1])
-                if key not in groups:
-                    groups[key] = QTreeWidgetItem(parent, [t.path[depth]])
-                    groups[key].setFirstColumnSpanned(True)
-                    gpath = "\\".join(t.path[:depth + 1]).replace(" ", "_") + "\\"
-                    desc = self.groups.get(gpath) or self.groups.get(gpath.replace("_", " "))
-                    if desc:
-                        groups[key].setToolTip(0, desc)
-                        groups[key].setData(0, Qt.UserRole + 1, desc)
-                parent = groups[key]
-            it = QTreeWidgetItem(parent, [t.cname, names.display_name(t), ""])
-            it.setData(0, Qt.UserRole, t.cname)
-            self.items[t.cname] = it
-            self._set_summary(t.cname)
-            if names.unused(t):
-                it.setText(1, names.display_name(t) + "  (unused)")
-            if names.description(t).basis == "name" or names.unused(t):
-                it.setForeground(1, QBrush(QColor("#999")))
-            self.items[t.cname] = it
-        self.tree.sortItems(0, Qt.AscendingOrder)
-        self._add_views()
-        self._add_features()
-        self.recheck()
-        self.mark_changes()
-        self._filter(self.search.text())
-
-    def set_simple(self, on: bool):
-        self.simple = on
-        self._filter(self.search.text())
-
-    def nav_items(self) -> list[tuple[str, str, str]]:
-        """(title, kind, key) for every computed view and feature page in the tree."""
-        out = []
-
-        def walk(item):
-            for i in range(item.childCount()):
-                c = item.child(i)
-                key = c.data(0, Qt.UserRole)
-                if isinstance(key, str) and key.startswith(("view:", "feature:")):
-                    out.append((c.text(0), "View" if key.startswith("view:") else "Feature", key))
-                walk(c)
-        walk(self.tree.invisibleRootItem())
-        return out
-
-    def _add_views(self):
-        """A "Computed views" branch: built-ins plus the tune's views.yaml."""
-        from ..cal import views as V
-        self.views, err = V.load_views(self.cal)
-        self.view_eval = V.Evaluator(self.cal)
-        root = QTreeWidgetItem(["Computed views"])
-        root.setToolTip(0, "Grids worked out from several tables. Read only; edit the source tables.")
-        self.tree.insertTopLevelItem(0, root)
-        root.setFirstColumnSpanned(True)
-        self._view_root = root   # PySide doesn't take ownership here; without this, gc deletes the branch
-        groups = {}
-        for v in self.views:
-            parent = groups.get(v.group)
-            if parent is None:
-                parent = groups[v.group] = QTreeWidgetItem(root, [v.group])
-                parent.setFirstColumnSpanned(True)
-            it = QTreeWidgetItem(parent, [v.name, "Computed view"])
-            it.setData(0, Qt.UserRole, "view:" + v.id)
-            it.setToolTip(0, v.expression)
-        edit = QTreeWidgetItem(root, ["Edit my views (views.yaml)..."])
-        edit.setData(0, Qt.UserRole, "views:edit")
-        if err:
-            edit.setText(1, "error")
-            edit.setToolTip(0, err)
-            edit.setForeground(0, QBrush(QColor("#d64545")))
-
-    def _add_features(self):
-        """A "Firmware features" branch: one page per feature (launch, anti-lag, ...)."""
-        from ..cal import firmware_features as ff
-        root = QTreeWidgetItem(["Firmware features"])
-        root.setToolTip(0, "Each feature's tables and option bits on one page, described from the firmware")
-        self.tree.insertTopLevelItem(1, root)
-        self._feature_root = root
-        root.setFirstColumnSpanned(True)
-        for f in ff.features(self.cal):
-            if not f.tables and not f.bits:
-                continue
-            it = QTreeWidgetItem(root, [f.title, "Feature page"])
-            it.setData(0, Qt.UserRole, "feature:" + f.key)
-
-    def _open_feature(self, key: str):
-        from .tools7 import FeaturePage
-        page = FeaturePage(self.cal, key)
-        page.jump.connect(self.show_table)
-        page.changed.connect(self._changed)
-        self.editor.setWidget(page)
-        self.ed = None
-
-    # ----- what changed since the last save -----
-    def _load_saved(self, cal: CalFile):
-        try:
-            self.saved = CalFile.load(cal.path) if cal.path and Path(cal.path).exists() else None
-        except Exception:   # a file that changed on disk under us: no comparison
-            self.saved = None
-
-    def mark_saved(self):
-        """After a save: the file on disk is the new baseline."""
-        self._load_saved(self.cal)
-        self.mark_changes()
-        if self.ed:
-            self._open_editor(self.ed.t.cname)
-
-    def changed_tables(self) -> list[str]:
-        if not self.cal or not self.saved:
-            return []
-        out = []
-        for t in self.cal.tables:
-            s = self.saved.by_name.get(t.cname)
-            if s is None or [d.value for d in s.data] != [d.value for d in t.data]:
-                out.append(t.cname)
-        return out
-
-    def where(self) -> dict:
-        """Per table: is this edit missing from the file, the Ostrich, the last BIN (cal/editstate.py)."""
-        from ..cal import editstate
-        if not self.cal:
-            return {}
-        return editstate.where(self.items, set(self.changed_tables()),
-                               editstate.differing(self.cal, self.ost_values) if self.ost_values else None,
-                               editstate.differing(self.cal, self.bin_values) if self.bin_values else None)
-
-    BADGES = (("file", " ●", "not saved to the file"), ("ostrich", " ⇡", "not on the Ostrich yet"),
-              ("bin", " ◇", "not in the last BIN"))
-
-    def mark_changes(self):
-        from ..cal import startup
-        changed = set(self.changed_tables())
-        where = self.where()
-        lk = getattr(self.cal, "locks", {}) if self.cal else {}
-        for n, it in self.items.items():
-            f = it.font(0)
-            f.setBold(n in changed)
-            for col in (0, 1, 2):
-                it.setFont(col, f)
-            w = where.get(n)
-            marks = "".join(m for key, m, _ in self.BADGES if w and getattr(w, key))
-            it.setText(0, n + marks + (" 🔒" if lk.get(n) else "") + (" 🔑" if startup.when_read(n) == "key" else "")
-                       + (" 📝" if self.notes.get(n) else ""))
-            tip = [w.text()] if w and (self.ost_values or self.bin_values or w.file) else []
-            if startup.when_read(n):
-                tip.append(startup.note(n))
-            extra = "".join(f"<br>{escape(x)}" for x in tip)
-            it.setData(0, Qt.UserRole + 3, extra)
-            base = it.data(0, Qt.UserRole + 2) or ""
-            for col in (0, 1, 2):
-                it.setToolTip(col, base + extra)
-        if self.ed and self.ed.t.cname in where:
-            self.ed.set_where(where[self.ed.t.cname].text())
-        self.changed_only.setText(f"Changed only ({len(changed)})" if changed else "Changed only")
-        if self.changed_only.isChecked():
-            self._filter(self.search.text())
-
-    # ----- navigation: back / forward, recent, favourites, pinned -----
-    def _remember(self, key: str):
-        if self._navigating or not key:
-            return
-        if 0 <= self.hpos < len(self.history) and self.history[self.hpos] == key:
-            return
-        crash.crumb(f"opened {key}")
-        self.history = self.history[:self.hpos + 1] + [key]
-        self.hpos = len(self.history) - 1
-        if not key.startswith(("view", "feature")):
-            s = _settings()
-            recent = [k for k in str_list(s.value("recent_tables")) if k != key]
-            s.setValue("recent_tables", ([key] + recent)[:12])
-
-    def go(self, key: str):
-        """Open a table, view or feature page by its tree key."""
-        def find(item):
-            for i in range(item.childCount()):
-                c = item.child(i)
-                if c.data(0, Qt.UserRole) == key:
-                    return c
-                hit = find(c)
-                if hit:
-                    return hit
-            return None
-        it = self.items.get(key) or find(self.tree.invisibleRootItem())
-        if it:
-            self.tree.setCurrentItem(it)
-
-    def back(self, step: int = -1):
-        i = self.hpos + step
-        if 0 <= i < len(self.history):
-            self.hpos = i
-            self._navigating = True
-            try:
-                self.go(self.history[i])
-            finally:
-                self._navigating = False
-
-    @staticmethod
-    def favourites() -> list[str]:
-        return str_list(_settings().value("favourites"))
-
-    def toggle_favourite(self, name: str):
-        fav = self.favourites()
-        fav = [f for f in fav if f != name] if name in fav else fav + [name]
-        _settings().setValue("favourites", fav)
-
-    def pin(self, name: str):
-        if not self.cal or name not in self.cal.by_name:
-            return
-        for i in range(self.pinned.count()):
-            if self.pinned.tabText(i) == name:
-                self.pinned.setCurrentIndex(i)
-                return
-        ed = TableEditor(self.cal, self.cal.by_name[name], self.saved, self.notes.get(name, ""))
-        ed.changed.connect(self._changed)
-        ed.note_requested.connect(self.edit_note)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setWidget(ed)
-        self.pinned.addTab(area, name)
-        self.pinned.setCurrentWidget(area)
-        if self.pinned.isHidden():
-            self.pinned.show()
-            w = sum(self.split.sizes())
-            self.split.setSizes([int(w * 0.25), int(w * 0.4), int(w * 0.35)])
-
-    def _unpin(self, i: int):
-        w = self.pinned.widget(i)
-        self.pinned.removeTab(i)
-        if w:
-            w.deleteLater()
-        if not self.pinned.count():
-            self.pinned.hide()
-
-    def _refresh_pinned(self):
-        for i in range(self.pinned.count()):
-            name = self.pinned.tabText(i)
-            ed = TableEditor(self.cal, self.cal.by_name[name], self.saved, self.notes.get(name, ""))
-            ed.changed.connect(self._changed)
-            ed.note_requested.connect(self.edit_note)
-            self.pinned.widget(i).setWidget(ed)
-
-    def _tree_menu(self, pos):
-        it = self.tree.itemAt(pos)
-        key = it and it.data(0, Qt.UserRole)
-        if not key or key not in self.items:
-            return
-        from PySide6.QtWidgets import QMenu
-        m = QMenu(self)
-        fav = key in self.favourites()
-        m.addAction("Remove from favourites" if fav else "Add to favourites", lambda: self.toggle_favourite(key))
-        m.addAction("Open beside (pin)", lambda: self.pin(key))
-        m.addAction("Edit note..." if self.notes.get(key) else "Add note...", lambda: self.edit_note(key))
-        if key in self.changed_tables() and self.saved and key in self.saved.by_name:
-            m.addAction("Revert to saved", lambda: self._revert(key))
-        m.exec(self.tree.viewport().mapToGlobal(pos))
-
-    def _revert(self, name: str):
-        from ..cal import transfer
-        transfer.copy_tables(self.saved, self.cal, [name], respect_locks=False)
-        self.refresh_all()
-
-    def _summary(self, name: str) -> str:
-        return describe(self.cal, self.cal.by_name[name])
-
-    def _set_summary(self, name: str):
-        """Value column and the hover tooltip (name, description, current value, note)."""
-        t, it = self.cal.by_name[name], self.items[name]
-        val = self._summary(name)
-        it.setText(2, val)
-        tip = (f"<b>{t.cname}</b> &nbsp;{escape(names.display_name(t))}<br>{escape(names.description(t).text)}"
-               f"<br><br><b>Now:</b> {escape(val[:300])}")
-        if self.notes.get(name):
-            tip += f"<br><b>📝 Note:</b> {escape(self.notes[name])}"
-        it.setData(0, Qt.UserRole + 2, tip)
-        extra = it.data(0, Qt.UserRole + 3) or ""
-        for col in (0, 1, 2):
-            it.setToolTip(col, tip + extra)
-
-    # ----- per-table notes -----
-    def edit_note(self, name: str):
-        from PySide6.QtWidgets import QInputDialog
-        text, ok = QInputDialog.getMultiLineText(self, f"Note for {name}",
-                                                 "Kept beside the tune in a .notes.json file (MP Tuner never sees it):",
-                                                 self.notes.get(name, ""))
-        if ok:
-            self.set_note(name, text)
-
-    def set_note(self, name: str, text: str):
-        from ..cal import tablenotes
-        if not self.cal or not self.cal.path:
-            return
-        self.notes = tablenotes.set_note(self.cal.path, name, text)
-        if name in self.items:
-            self._set_summary(name)
-        self.mark_changes()
-        if self.ed and self.ed.t.cname == name:
-            self._open_editor(name)
-        self._refresh_pinned()
-
-    # ----- follow mode -----
-    def set_follow(self, kind: str):
-        self.follow = kind if kind in ("fuel", "spark") else "off"
-        if self.live:
-            self.set_live(self.live)
-
-    def _follow(self, sample: dict | None):
-        from ..cal.cursor import follow_table
-        name = follow_table(self.cal, sample, self.follow) if self.cal and self.follow != "off" else None
-        if not name or (self.ed and self.ed.t.cname == name):
-            return
-        g = self.ed._grid if self.ed else None
-        if g is not None and g.state() == QTableWidget.EditingState:
-            return      # don't yank the table away while you're typing in it
-        self._navigating = True
-        try:
-            self.go(name)
-        finally:
-            self._navigating = False
-
-    def _select(self, cur, _prev):
-        name = cur and cur.data(0, Qt.UserRole)
-        if name and name != "views:edit":
-            self._remember(name)
-        if name == "views:edit":
-            from .views import ViewsFileDialog
-            if ViewsFileDialog(self, self.cal).exec() == QDialog.Accepted:
-                self.set_cal(self.cal, self.dirty)
-            return
-        if name and name.startswith("view:"):
-            self._open_view(name[5:])
-        elif name and name.startswith("feature:"):
-            self._open_feature(name[8:])
-        elif name:
-            self._open_editor(name)
-        elif cur:
-            desc = cur.data(0, Qt.UserRole + 1) or "No description for this group."
-            lab = QLabel(f"<b>{cur.text(0)}</b><p>{desc}</p>")
-            lab.setWordWrap(True)
-            lab.setAlignment(Qt.AlignTop)
-            self.editor.setWidget(lab)
-            self.ed = None
-
-    def refresh_all(self):
-        """After a whole-tune change (conversion, undo of one): every summary and the open editor."""
-        self.dirty = True
-        for n in self.items:
-            self._set_summary(n)
-        cur = self.current()
-        if cur and cur.startswith("view:"):
-            self._open_view(cur[5:])
-        elif cur and cur.startswith("feature:"):
-            self._open_feature(cur[8:])
-        elif cur and not cur.startswith("views:"):
-            self._open_editor(cur)
-        self._refresh_pinned()
-        self.recheck()
-        self.mark_changes()
-        self.edited.emit()
-
-    def _open_view(self, vid: str):
-        from .views import ViewEditor
-        v = next((v for v in self.views if v.id == vid), None)
-        if v:
-            self.view_eval.invalidate()
-            ed = ViewEditor(self.cal, v, self.view_eval)
-            ed.jump.connect(self.show_table)
-            ed.applied.connect(self.refresh_all)
-            self.editor.setWidget(ed)
-            self.ed = None
-
-    def _open_editor(self, name: str):
-        ed = TableEditor(self.cal, self.cal.by_name[name], self.saved, self.notes.get(name, ""))
-        ed.changed.connect(self._changed)
-        ed.note_requested.connect(self.edit_note)
-        ed.point_selected.connect(self.point_selected)
-        self.editor.setWidget(ed)
-        self.ed = ed
-        w = self.where().get(name)
-        if w:
-            ed.set_where(w.text())
-        self.table_shown.emit(name)
-        if name in self.trace:
-            ed.set_active(self.trace[name])
-        elif self.live:
-            ed.set_cursor(self.live)
-
-    def set_live(self, sample: dict | None):
-        """A logged sample (live or replayed): move the cursor on the open table."""
-        self.live = sample
-        self._follow(sample)
-        if self.ed and self.ed.t.cname not in self.trace:
-            self.ed.set_cursor(sample)
-
-    def set_trace(self, active: dict[str, int]):
-        """Points the Ostrich saw the ECU read; the trace wins over the logged estimate."""
-        self.trace = active
-        if self.ed and self.ed.t.cname in active:
-            self.ed.set_active(active[self.ed.t.cname])
-        for n, it in self.items.items():
-            it.setIcon(0, self._dot if n in active else QIcon())
-
-    def current(self) -> str | None:
-        it = self.tree.currentItem()
-        return it.data(0, Qt.UserRole) if it else None
-
-    def show_table(self, name: str):
-        it = self.items.get(name)
-        if it:
-            self.tree.setCurrentItem(it)
-
-    def _changed(self, name: str):
-        self.dirty = True
-        if name in self.items:
-            self._set_summary(name)
-        self.recheck()
-        self.mark_changes()
-        self.edited.emit()
-
-    def undo(self, redo: bool = False):
-        if not self.cal:
-            return
-        names = self.cal.redo() if redo else self.cal.undo()
-        if not names:
-            return
-        self.refresh_all()
-
-    def recheck(self):
-        findings = run_all(self.cal)
-        flagged = {n for f in findings for n in f.tables}
-        for n, it in self.items.items():
-            it.setForeground(0, QBrush(QColor(theme.colors()["bad"])) if n in flagged else QBrush())
-        self.findings_changed.emit(findings)
-
-    def _filter(self, text: str):
-        if not self.cal:
-            return
-        text = text.lower()
-        changed = set(self.changed_tables()) if self.changed_only.isChecked() else set()
-        for n, it in self.items.items():
-            t = self.cal.by_name[n]
-            hit = (not text or text in n.lower() or text in t.lname.lower() or text in t.desc.lower()
-                   or text in names.display_name(t).lower() or text in names.description(t).text.lower())
-            if hit and self.changed_only.isChecked():
-                hit = n in changed
-            if hit and self.simple and names.unused(t) and text != n.lower():
-                hit = False
-            it.setHidden(not hit)
-            p = it.parent()
-            while p and hit:
-                p.setHidden(False)
-                p.setExpanded(bool(text) or self.changed_only.isChecked())
-                p = p.parent()
-
-        def tidy(item) -> bool:      # hide groups left with nothing visible in them
-            if item.childCount() == 0:
-                return not item.isHidden()
-            vis = [tidy(item.child(i)) for i in range(item.childCount())]
-            any_vis = any(vis)
-            if item is not root:
-                item.setHidden(not any_vis)
-            return any_vis
-        root = self.tree.invisibleRootItem()
-        for i in range(root.childCount()):
-            top = root.child(i)
-            if top.data(0, Qt.UserRole) is None and top.text(0) not in ("Computed views", "Firmware features"):
-                tidy(top)
-
-
-# ---------------------------------------------------------------- Log
-
-class _Pump(QObject):
-    sample = Signal(float, dict)
-    failed = Signal(str)
-    stopped = Signal()
-
-
-SIM = "Simulated data"
 HW_THREADED_ENV = "TSMEC_HW_THREADED"     # GUI hardware worker mode; unset is enabled (S7 slice 7)
 _HW_THREADED_TRUE = frozenset(("1", "true", "yes", "on"))
 _HW_THREADED_FALSE = frozenset(("0", "false", "no", "off"))
@@ -671,1102 +96,6 @@ _BUSY_KINDS = ("Busy", "Dropped")
 LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
 
 
-class AutoTunePanel(QWidget):
-    """Collects wideband AFR per fuel point from live data or a replayed log, then corrects the fuel tables."""
-    applied = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.at = None
-        lay = QVBoxLayout(self)
-        self.collect = QCheckBox("Collect from live logging")
-        self.collect.setChecked(True)
-        lay.addWidget(self.collect)
-        row = QHBoxLayout()
-        self.run_log = QPushButton("Run replayed log")
-        self.run_log.setEnabled(False)
-        self.apply_btn = QPushButton("Apply to tune")
-        self.apply_btn.clicked.connect(self.apply)
-        reset = QPushButton("Reset")
-        reset.clicked.connect(self.reset)
-        for b in (self.run_log, self.apply_btn, reset):
-            row.addWidget(b)
-        lay.addLayout(row)
-        g = QHBoxLayout()
-        from PySide6.QtWidgets import QDoubleSpinBox
-        self.lag = QDoubleSpinBox()
-        self.lag.setRange(0, 2)
-        self.lag.setSingleStep(0.05)
-        self.lag.setValue(0.2)
-        self.lag.setSuffix(" s")
-        self.lag.setToolTip("Wideband delay: each AFR reading is matched to the conditions this long before it")
-        self.spread = QDoubleSpinBox()
-        self.spread.setRange(0.1, 5)
-        self.spread.setSingleStep(0.1)
-        self.spread.setValue(1.0)
-        self.spread.setToolTip("Hold back a point whose AFR readings scatter more than this (std dev, AFR)")
-        for w in (QLabel("WB lag"), self.lag, QLabel("Max scatter"), self.spread):
-            g.addWidget(w)
-        g.addStretch(1)
-        lay.addLayout(g)
-        f = QHBoxLayout()
-        from ..analysis import filters
-        self.filter = QLineEdit()
-        self.filter.setPlaceholderText("Filter, e.g. abs(slope(TPSV, 0.3)) < 0.5 and COOL > 170")
-        self.preset = QComboBox()
-        self.preset.addItem("Presets...", "")
-        for k, v in filters.PRESETS.items():
-            self.preset.addItem(k, v)
-        self.preset.activated.connect(self._preset)
-        f.addWidget(self.filter, 1)
-        f.addWidget(self.preset)
-        lay.addLayout(f)
-        for w in (self.lag, self.spread):
-            w.valueChanged.connect(self._rebuild)
-        self.filter.editingFinished.connect(self._rebuild)
-        self._cal = None
-        self._buf: list[dict] = []
-        self._log_mask = None
-        self.status = QLabel("Open a calibration to auto tune.")
-        self.status.setWordWrap(True)
-        lay.addWidget(self.status)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Throttle, MAP abs", "Samples", "AFR", "Target", "Fuel"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        lay.addWidget(self.table)
-        self._shown = 0
-
-    def _preset(self, i: int):
-        text = self.preset.itemData(i)
-        if text:
-            cur = self.filter.text().strip()
-            self.filter.setText(f"{cur} and {text}" if cur else text)
-            self._rebuild()
-        self.preset.setCurrentIndex(0)
-
-    def _accept(self, row: dict) -> bool:
-        """The filter for one row: from the whole replayed log, or live from the last few seconds."""
-        if self._log_mask is not None:
-            return self._log_mask(row)
-        if not self._filter:
-            return True
-        try:
-            return self._filter.mask(self._buf, [r["t"] for r in self._buf])[-1]
-        except Exception:
-            return False
-
-    def _rebuild(self, *_):
-        from ..analysis.filters import FilterError, compile_filter
-        self._filter = None
-        text = self.filter.text().strip()
-        if text:
-            try:
-                self._filter = compile_filter(text)
-                self.filter.setStyleSheet("")
-            except FilterError as e:
-                self.filter.setStyleSheet("color:#d64545")
-                self.filter.setToolTip(str(e))
-        self.set_cal(self._cal)
-
-    def run_rows(self, rows: list[dict]):
-        """Feed a whole replayed log, with the filter evaluated over the log."""
-        from ..analysis.filters import FilterError, row_filter
-        if not self.at:
-            return
-        text = self.filter.text().strip()
-        try:
-            self._log_mask = row_filter(text, [rows]) if text else None
-        except FilterError as e:
-            QMessageBox.warning(self, "Filter", str(e))
-            return
-        try:
-            for r in rows:
-                self.feed(r, live=False)
-        finally:
-            self._log_mask = None
-        self.refresh()
-
-    def set_cal(self, cal):
-        from ..cal.autotune import AutoTune
-        self._cal = cal
-        if not hasattr(self, "_filter"):
-            self._filter = None
-        try:
-            self.at = AutoTune(cal, lag=self.lag.value(), max_spread=self.spread.value(),
-                               accept=self._accept) if cal else None
-            from .livedata import STORE
-            STORE.autotune = self.at        # the fuel table editors show its cells
-        except (KeyError, ValueError) as e:  # a cal without fuel targets
-            self.at = None
-            self.status.setText(f"Auto tune unavailable for this calibration: {e}")
-            return
-        self.refresh()
-
-    def feed(self, row: dict, live: bool = True):
-        if self.at and (self.collect.isChecked() or not live):
-            if live:
-                import time
-                row = dict(row, t=row.get("t", time.monotonic()))
-                if self._filter:
-                    self._buf = [r for r in self._buf if r["t"] >= row["t"] - 5] + [row]
-            self.at.feed(row)
-            self._shown += 1
-            if self._shown % 20 == 0:
-                self.refresh()
-
-    def refresh(self):
-        at = self.at
-        if not at:
-            return
-        why = ", ".join(f"{k} {v}" for k, v in sorted(at.skipped.items(), key=lambda kv: -kv[1])[:3])
-        ready = at.ready()
-        noisy = at.noisy()
-        self.status.setText(f"{at.used} of {at.seen} samples used" + (f" (skipped: {why})" if why else "") +
-                            f". {len(ready)} point(s) have {at.min_samples}+ samples. Corrections are capped at "
-                            f"±{at.limit * 100:.0f}% per Apply; warm engine and steady throttle only." +
-                            (f" {len(noisy)} point(s) held back: AFR too scattered." if noisy else ""))
-        rows = [c for c in at.cells.values() if c.samples]
-        rows.sort(key=lambda c: (list(fuel_tables()).index(c.which), c.point))
-        self.table.setRowCount(len(rows))
-        for i, c in enumerate(rows):
-            f = c.factor
-            vals = (f"{c.which.title()} {c.map_abs:.1f} psi", str(c.samples), f"{c.measured:.2f}",
-                    f"{c.target:.2f}", f"{(f - 1) * 100:+.1f}%")
-            for j, v in enumerate(vals):
-                it = QTableWidgetItem(v)
-                if c.samples < at.min_samples:
-                    it.setForeground(QBrush(QColor("#999")))
-                elif j == 4 and abs(f - 1) > 0.05:
-                    it.setForeground(QBrush(QColor("#d64545")))
-                self.table.setItem(i, j, it)
-        self.apply_btn.setEnabled(bool(ready))
-
-    before_apply = None     # the main window keeps a restore point first; False stops the apply
-
-    def apply(self):
-        if not self.at:
-            return
-        if self.before_apply and self.at.ready() and not self.before_apply():
-            return      # no restore point and the user chose not to go on without one
-        n = self.at.apply()
-        self.refresh()
-        if n:
-            self.applied.emit()
-            self.status.setText(f"Applied corrections to {n} fuel point(s) as one undo step. Log again and repeat "
-                                "until the corrections are small.")
-
-    def reset(self):
-        if self.at:
-            self.at.reset()
-            self.refresh()
-
-
-def fuel_tables():
-    from ..cal.fuel import TABLES
-    return TABLES
-
-
-class LogTab(QWidget):
-    """MP Scan's job: live gauges and charts from the ECU, recording, and replay of a saved log."""
-    sample_seen = Signal(dict)
-    GAUGES = (("RPM", "rpm", 0, 8000), ("BOOST", "psi", -15, 30), ("AFRatio", "AFR", 10, 18),
-              ("FINADV", "deg", -10, 45), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
-    # more channels the dashboard can show (anything else logged is added with a 0-100 range)
-    EXTRA = (("COOL", "degF", -40, 260), ("MAP", "psi", 0, 45), ("BARO", "psi", 10, 16), ("TPSV", "V", 0, 5),
-             ("VEHSPD", "mph", 0, 160), ("WBAFR", "AFR", 10, 18), ("BATTV", "V", 8, 16))
-
-    def __init__(self, asm_path):
-        super().__init__()
-        self.asm_path = asm_path      # callable returning the ASM path or ""
-        self.map_bar = 2.0
-        self.afr = (10.0, 20.0)
-        self.overboost: float | None = None
-        self.cal: CalFile | None = None
-        self.notes_getter = lambda: {}          # table notes for pull packs (set by the main window)
-        self.known_good_getter = lambda: False
-        lay = QVBoxLayout(self)
-        row = QHBoxLayout()
-        self.port = QComboBox()
-        self.port.setMinimumWidth(180)
-        refresh = QPushButton("Refresh ports")
-        refresh.clicked.connect(self.refresh_ports)
-        pickb = QPushButton("Channels...")
-        pickb.clicked.connect(self.pick_channels)
-        self.record = QCheckBox("Record to file")
-        self.btn = QPushButton("Start")
-        self.btn.clicked.connect(self.toggle)
-        replay = QPushButton("Replay log...")
-        replay.clicked.connect(self.open_replay)
-        mark = QPushButton("Marker (M)")
-        mark.setToolTip("Mark this moment in the log, with an optional note (recording or replay)")
-        mark.setShortcut("M")
-        mark.clicked.connect(self.add_marker)
-        from ..logger.rolling import PROFILES, Rolling, WotTrigger
-        self.profile = QComboBox()
-        self.profile.setToolTip("Channel profile: a named set of channels to log (takes effect at the next Start)")
-        self._fill_profiles()
-        self.profile.activated.connect(self._pick_profile)
-        for w in (QLabel("Source"), self.port, refresh, pickb, self.profile, self.record, self.btn, mark):
-            row.addWidget(w)
-        row.addStretch(1)
-        row.addWidget(replay)
-        lay.addLayout(row)
-        row2 = QHBoxLayout()
-        self.rolling = Rolling(600)
-        self.save_last = QPushButton("Save last 10 min")
-        self.save_last.setToolTip("The last 10 minutes are always kept while logging, recording or not: save them "
-                                  "as a log after something happened")
-        self.save_last.clicked.connect(self._save_last_clicked)   # clicked(bool) would arrive as `path`
-        self.wot = QCheckBox("WOT trigger")
-        self.wot.setToolTip("At full throttle (TPS 4.0 V+): mark the recording, or if not recording, save the pull "
-                            "(with 5 s before it) to the reports folder. Re-arms when the throttle is closed and "
-                            "rpm is below 2000.")
-        self.wot.setChecked(_settings().value("log/wot_trigger", False) in (True, "true"))
-        self.wot.toggled.connect(lambda on: _settings().setValue("log/wot_trigger", on))
-        self.trigger = WotTrigger()
-        self.pull_writer: LogWriter | None = None
-        self.reconnect = QCheckBox("Reconnect if the link drops")
-        self.reconnect.setToolTip("If the logger cable or ECU drops out, keep trying every 3 s (up to a minute) and "
-                                  "carry on in the same recording")
-        self.reconnect.setChecked(_settings().value("log/reconnect", True) not in (False, "false"))
-        self.reconnect.toggled.connect(lambda on: _settings().setValue("log/reconnect", on))
-        for w in (self.save_last, self.wot, self.reconnect):
-            row2.addWidget(w)
-        row2.addStretch(1)
-        lay.addLayout(row2)
-        self.PROFILES = PROFILES
-        self.replay_bar = QWidget()
-        rb = QHBoxLayout(self.replay_bar)
-        rb.setContentsMargins(0, 0, 0, 0)
-        self.play = QPushButton("Play")
-        self.play.clicked.connect(self._play)
-        self.slider = QSlider(Qt.Horizontal)
-        self.slider.valueChanged.connect(self._show_at)
-        self.cursor = QLabel()
-        self.marks = QComboBox()
-        self.marks.setToolTip("Jump to a marker")
-        self.marks.activated.connect(self._jump_mark)
-        for w in (self.play, self.slider, self.cursor, self.marks):
-            rb.addWidget(w)
-        rb.setStretch(1, 1)
-        self.replay_bar.hide()
-        lay.addWidget(self.replay_bar)
-        from .ui15 import HitBar
-        self.hitbar = HitBar()
-        self.hitbar.jump.connect(lambda i: self.slider.setValue(i))
-        self.hitbar.range_changed.connect(self._range)
-        self.hits_label = QLabel("Select a curve point in the Tune tab to see the samples that used it; drag "
-                                 "across this bar to pick a time range (double-click clears it).")
-        self.hits_label.setStyleSheet("color: gray")
-        self.hits_label.setWordWrap(True)
-        self.next_hit = QPushButton("Next hit")
-        self.next_hit.clicked.connect(self._next_hit)
-        self.next_hit.setEnabled(False)
-        hb = QHBoxLayout()
-        hb.addWidget(self.hits_label, 1)
-        hb.addWidget(self.next_hit)
-        self.hits_box = QWidget()
-        hv = QVBoxLayout(self.hits_box)
-        hv.setContentsMargins(0, 0, 0, 0)
-        hv.addWidget(self.hitbar)
-        hv.addLayout(hb)
-        self.hits_box.hide()
-        lay.addWidget(self.hits_box)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.status = QLabel("")
-        lay.addWidget(self.status)
-        self.banner = QLabel("")
-        self.banner.setStyleSheet("background:#d64545;color:white;font-weight:bold;padding:6px;border-radius:4px")
-        self.banner.setWordWrap(True)
-        self.banner.hide()
-        self.banner_timer = QTimer(self)
-        self.banner_timer.setSingleShot(True)
-        self.banner_timer.timeout.connect(self.banner.hide)
-        lay.addWidget(self.banner)
-        self.dash = Dashboard()
-        self.dash.setToolTip("Right-click a gauge to change its channel, range, warning or style; "
-                             "the layout is saved")
-        self.dash.set_channels(self.GAUGES + self.EXTRA)
-        self.dash.load(_settings())
-        self.dash.changed.connect(lambda: self.dash.save(_settings()))
-        lay.addWidget(self.dash)
-        split = QSplitter()
-        charts = QWidget()
-        cl = QVBoxLayout(charts)
-        self.charts = {
-            "RPM": StripChart("RPM", "rpm", 0, 7000),
-            "BOOST": StripChart("Boost", "psi", -15, 30),
-            "AFRatio": StripChart("AFR", "", 10, 18),
-            "WGDC": StripChart("WG duty", "%", 0, 100),
-            "FINADV": StripChart("Spark", "deg", -10, 45),
-            "KNOCK": StripChart("Knock retard", "deg", 0, 10),
-        }
-        for c in self.charts.values():
-            cl.addWidget(c)
-        self.values = QTableWidget(0, 2)
-        self.values.setHorizontalHeaderLabels(["Channel", "Value"])
-        self.values.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.values.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.autotune = AutoTunePanel()
-        self.autotune.run_log.clicked.connect(self._autotune_log)
-        self.watchdog = WatchdogPanel()
-        self.watchdog.alarm.connect(self._alarm)
-        self.boost = BoostPanel()
-        self.boost.run_log.clicked.connect(lambda: self._tune_log(self.boost))
-        self.knock = KnockPanel()
-        self.knock.run_log.clicked.connect(lambda: self._tune_log(self.knock))
-        side = QTabWidget()
-        side.addTab(self.values, "Values")
-        side.addTab(self.watchdog, "Alarms")
-        side.addTab(self.autotune, "Fuel")
-        side.addTab(self.boost, "Boost")
-        side.addTab(self.knock, "Knock")
-        from .tools7 import LearnedPanel
-        self.learned = LearnedPanel()
-        side.addTab(self.learned, "Learned")
-        self.side = side
-        split.addWidget(charts)
-        split.addWidget(side)
-        split.setSizes([760, 420])
-        lay.addWidget(split, 1)
-        self.src = None
-        self.wb = None
-        self._last_t = 0.0
-        self.last_seen = 0.0     # monotonic time of the last sample, for the status light
-        self.last_vals: dict = {}
-        self.replay_path = ""
-        self.writer: LogWriter | None = None
-        self.rows: list[dict] = []
-        self._rows: dict[str, int] = {}
-        self._wb_missing_since: float | None = None
-        self._wb_down = False
-        self._retry = None            # (port, channels, attempts) while reconnecting
-        self._chans = None
-        self.pump = None
-        self._gen = 0
-        self._store_n = 0
-        self.refresh_ports()
-
-    def refresh_ports(self):
-        if self.src:
-            return               # the combo shows the port being logged; it's refreshed after Stop
-        self.port.clear()
-        self.port.addItem(SIM)
-        from .. import portwatch
-        for p in portwatch.comports():
-            self.port.addItem(p.device)
-        want = _settings().value("log_port", "")
-        if want and self.port.findText(want) >= 0:
-            self.port.setCurrentIndex(self.port.findText(want))
-
-    def set_cal(self, cal: CalFile | None):
-        self.cal = cal
-        self.map_bar = cal.map_bar if cal else 2.0
-        from ..logger.channels import afr_range
-        self.afr = afr_range(cal)
-        self.overboost = cal.value("MPSHFT") if cal and "MPSHFT" in cal.by_name else None
-        self.charts["BOOST"].limit = self.overboost
-        self.charts["BOOST"].update()
-        self.dash.set_channel_warn("BOOST", self.overboost)
-        self.autotune.set_cal(cal)
-        self.watchdog.set_cal(cal)
-        self.boost.set_cal(cal)
-        self.knock.set_cal(cal)
-        asm = self.asm_path()
-        if asm and Path(asm).exists():
-            from ..cal.tuningmode import adaptive_channels
-            try:
-                self.learned.set_channels(adaptive_channels(asm, self.map_bar))
-            except Exception:   # an ASM the tags can't be read from: just no learned view
-                self.learned.set_channels([])
-
-    def _alarm(self, a):
-        self.banner.setText(f"⚠  {a.message}")
-        self.banner.show()
-        self.banner_timer.start(6000)
-
-    def _start_wideband(self) -> str:
-        port, kind = _settings().value("wb_port", ""), _settings().value("wb_kind", "aem")
-        if not port:
-            return ""
-        from ..logger.wideband import WidebandReader
-        try:
-            self.wb = WidebandReader(port, kind)
-        except Exception as e:
-            QMessageBox.warning(self, "Wideband", f"Couldn't open the wideband on {port}: {e}\nLogging without it.")
-            return ""
-        return f", wideband on {port}"
-
-    def _chosen(self) -> list[str]:
-        v = _settings().value("channels", "")
-        return [n for n in v.split(",") if n] if isinstance(v, str) and v else list(DEFAULT_NAMES)
-
-    def _channels(self):
-        asm = self.asm_path()
-        if asm and Path(asm).exists():
-            return pick(load_channels(asm, self.map_bar, self.afr), self._chosen()), Path(asm).name
-        return SIMULATED, None
-
-    def pick_channels(self):
-        from .dialogs import ChannelPicker
-        asm = self.asm_path()
-        if not asm or not Path(asm).exists():
-            QMessageBox.information(self, "Channels", "Set the firmware ASM in File > Settings first: the channel "
-                                                      "list comes from its ;MPScan tags.")
-            return
-        dlg = ChannelPicker(self, load_channels(asm, self.map_bar, self.afr), self._chosen())
-        if dlg.exec() == QDialog.Accepted:
-            _settings().setValue("channels", ",".join(dlg.chosen()))
-
-    @property
-    def gauges(self) -> dict:
-        """Channel -> gauge widget on the dashboard (first gauge per channel)."""
-        out = {}
-        for slot, g in zip(self.dash.slots, self.dash.gauges):
-            out.setdefault(slot.channel, g)
-        return out
-
-    def _set_names(self, names):
-        known = {n for n, *_ in self.GAUGES + self.EXTRA}
-        more = tuple((n, "", 0, 100) for n in names if n not in known)
-        if more:
-            self.dash.set_channels(self.GAUGES + self.EXTRA + more)
-        self.values.setRowCount(len(names))
-        for i, n in enumerate(names):
-            self.values.setItem(i, 0, QTableWidgetItem(n))
-            self.values.setItem(i, 1, QTableWidgetItem(""))
-        self._rows = {n: i for i, n in enumerate(names)}
-
-    def toggle(self):
-        if self._retry:          # stop while reconnecting
-            self._retry = None
-            if self.src:
-                self.src.close()        # a reconnect attempt may already be running
-            self.src = None
-            self._gen += 1             # its late signals are ignored
-            self._finish_stop()
-            return
-        if self.src:
-            self.src.close()
-            self.btn.setEnabled(False)
-            self.status.setText("Stopping...")
-            return
-        self._stop_replay()
-        chans, asm_name = self._channels()
-        if self.port.currentText() == SIM:
-            self.src = SimulatedSource(chans if asm_name else SIMULATED)
-            where = "simulated data"
-        else:
-            if not asm_name:
-                QMessageBox.warning(self, "Log", "Set the firmware ASM in Settings first: channel addresses come from it.")
-                return
-            try:
-                self.src = SerialSource(self.port.currentText(), chans)
-            except Exception as e:  # port busy, missing driver, no pyserial
-                QMessageBox.critical(self, "Log", f"Couldn't open {self.port.currentText()}: {e}")
-                return
-            where = f"{self.port.currentText()} (channels from {asm_name})"
-            from .. import portwatch
-            portwatch.confirm(_settings(), "log", self.port.currentText())
-        where += self._start_wideband()
-        names = [c.name for c in self.src.channels] + (["WBAFR"] if self.wb else [])
-        self._set_names(names)
-        for c in self.charts.values():
-            c.set_window([])
-        if self.record.isChecked():
-            path, _ = QFileDialog.getSaveFileName(self, "Record log to", f"tsmec_{datetime.now():%Y%m%d_%H%M%S}.csv",
-                                                  "Log (*.csv)")
-            if path:
-                self.writer = LogWriter(path, names, note=where)
-                _settings().setValue("last_log", path)
-        self.dash.clear_values()     # fresh high/low marks and no stale values from the last session
-        self.rolling.clear()
-        self.watchdog.dog.reset()       # t restarts at 0: old alarm times would mute the new session
-        self.trigger = type(self.trigger)()
-        self._chans = chans
-        self.btn.setText("Stop")
-        self.status.setText(f"Logging from {where}" + (f", recording to {self.writer.f.name}" if self.writer else ""))
-        from . import eventlog
-        from .keepawake import AWAKE
-        eventlog.add("log", f"Logging started from {where}" + (f", recording to {Path(self.writer.f.name).name}"
-                                                                if self.writer else ""))
-        AWAKE.hold("logging")
-        self._run_source()
-
-    def _stale(self) -> bool:
-        """A signal from a run that was stopped or replaced."""
-        s = self.sender()
-        return isinstance(s, _Pump) and getattr(s, "gen", self._gen) != self._gen
-
-    def _run_source(self):
-        self._gen += 1
-        pump = _Pump()
-        pump.gen = self._gen
-        pump.sample.connect(self._on_sample)
-        pump.failed.connect(self._on_failed)
-        pump.stopped.connect(self._on_stopped)
-        self.pump = pump
-        src = self.src
-        self._t_offset = self._last_t if self._retry else 0.0
-
-        def run():
-            try:
-                for t, vals in src.samples():
-                    pump.sample.emit(t, vals)
-            except Exception as e:  # link errors end the session, they don't crash the app
-                pump.failed.emit(str(e))
-            pump.stopped.emit()
-        threading.Thread(target=run, daemon=True).start()
-
-    @staticmethod
-    def _derived(vals: dict) -> dict:
-        boost = vals["MAP"] - vals.get("BARO", 14.7) if "MAP" in vals else vals.get("BOOST")
-        knock = max((vals[k] for k in ("RT1", "RT2", "RT3", "RT4", "PkRT") if k in vals), default=vals.get("KNOCK"))
-        return {"BOOST": boost, "KNOCK": knock, "AFRatio": vals.get("WBAFR", vals.get("AFRatio"))}
-
-    def _show_values(self, vals: dict):
-        d = self._derived(vals)
-        self.dash.set_values({**vals, **{k: v for k, v in d.items() if v is not None}})
-        for n, v in vals.items():
-            i = self._rows.get(n)
-            if i is not None:
-                self.values.item(i, 1).setText(f"{v:.2f}")
-
-    def add_marker(self):
-        from ..analysis import logtools
-        if self.writer:
-            path, t = self.writer.f.name, self._last_t
-        elif self.rows:
-            path, t = self.replay_path, self.rows[self.slider.value()].get("t", float(self.slider.value()))
-        else:
-            self.status.setText("Markers go into a log: record or replay one first.")
-            return
-        from PySide6.QtWidgets import QInputDialog
-        text, ok = QInputDialog.getText(self, "Marker", f"Note for t = {t:.2f} s (optional):")
-        if not ok:
-            return
-        marks = logtools.read_markers(path)
-        logtools.write_markers(path, marks + [(t, text or f"Marker {len(marks) + 1}")])
-        self._fill_marks(path)
-        self.status.setText(f"Marker at {t:.2f} s saved next to {Path(path).name}")
-
-    def _fill_marks(self, path: str):
-        from ..analysis import logtools
-        self.marks.clear()
-        ms = logtools.read_markers(path) if path else []
-        self.marks.addItem(f"{len(ms)} marker(s)", None)
-        for t, text in sorted(ms):
-            self.marks.addItem(f"{t:.1f}s  {text}", t)
-
-    def _jump_mark(self, i: int):
-        t = self.marks.itemData(i)
-        if t is None or not self.rows:
-            return
-        best = min(range(len(self.rows)), key=lambda k: abs(self.rows[k].get("t", k) - t))
-        self.slider.setValue(best)
-
-    def _on_sample(self, t, vals):
-        if self._stale():
-            return
-        t += getattr(self, "_t_offset", 0.0)      # after a reconnect the recording's clock carries on
-        self._last_t = t
-        self.last_seen = time.monotonic()
-        if self._retry:
-            from . import eventlog
-            eventlog.add("connect", f"Logger link back after {self._retry[2]} attempt(s)")
-            self.status.setText("Link back: logging again" + (f", still recording to {self.writer.f.name}"
-                                                             if self.writer else ""))
-            self._retry = None
-        if self.wb:
-            self.wb.merge(vals)
-            self._watch_wideband("WBAFR" in vals)
-        if self.writer:
-            self.writer.write(t, vals)
-        self.rolling.add(t, vals)
-        self._feed_trigger(t, vals)
-        from .livedata import STORE
-        STORE.recent.append(dict(vals, t=t))
-        self._store_n += 1
-        if self._store_n % 20 == 0:     # not len(): a full deque would emit on every sample
-            STORE.changed.emit()
-        derived = self._derived(vals)
-        for n, c in self.charts.items():
-            v = derived.get(n, vals.get(n))
-            if v is not None:
-                c.push(v)
-        self._show_values(vals)
-        self.autotune.feed(vals)
-        self.boost.feed(vals)
-        self.knock.feed(vals)
-        self.learned.feed(vals)
-        self.last_vals = vals
-        self.watchdog.feed(vals, t)
-        self.sample_seen.emit(vals)
-
-    def _on_failed(self, msg):
-        if self._stale():
-            return
-        from . import eventlog
-        eventlog.add("fault", f"Logger link failed: {msg}")
-        port = self.port.currentText()
-        if self.reconnect.isChecked() and port != SIM and self.src is not None and self._chans:
-            n = self._retry[2] if self._retry else 0
-            if n >= 20:
-                eventlog.add("fault", f"Gave up reconnecting the logger after {n} tries: {msg}")
-                self._retry = None
-                QMessageBox.warning(self, "Log stopped", f"Gave up reconnecting after {n} tries: {msg}")
-                return                  # _on_stopped finishes the stop
-            self._retry = (port, self._chans, n)
-            self.status.setText(f"Link dropped ({msg}). Reconnecting...")
-            self.banner.setText(f"⚠  Logger link dropped: reconnecting ({msg})")
-            self.banner.show()
-            self.banner_timer.start(6000)
-            return
-        QMessageBox.warning(self, "Log stopped", msg)
-
-    def _try_reconnect(self):
-        from . import eventlog
-        if not self._retry:
-            return
-        port, chans, n = self._retry
-        n += 1
-        self._retry = (port, chans, n)
-        try:
-            self.src = SerialSource(port, chans)
-        except Exception as e:
-            if n >= 20:
-                eventlog.add("fault", f"Gave up reconnecting the logger after {n} tries: {e}")
-                self._retry = None
-                self._finish_stop()
-                return
-            self.status.setText(f"Reconnecting to {port} (try {n}): {e}")
-            QTimer.singleShot(3000, self._try_reconnect)
-            return
-        self._run_source()
-
-    def _on_stopped(self):
-        if self._stale():
-            return
-        self.src = None
-        if self._retry:          # the link dropped: keep the recording open and try again
-            QTimer.singleShot(3000, self._try_reconnect)
-            return
-        self._finish_stop()
-
-    def _finish_stop(self):
-        from . import eventlog
-        from .keepawake import AWAKE
-        AWAKE.release("logging")
-        self._close_pull()
-        if self.wb:
-            self.wb.close()
-            self.wb = None
-        eventlog.add("log", "Logging stopped" + (f", saved {Path(self.writer.f.name).name}" if self.writer else ""))
-        if self.writer:
-            self.writer.close()
-            msg = f"Saved {self.writer.f.name}"
-            if self.cal is not None and self.cal.path:
-                from ..analysis import pullpack
-                try:
-                    pullpack.write(self.writer.f.name, self.cal, self.notes_getter(), self.known_good_getter())
-                    msg += " with the tune that was running (pull pack)"
-                except OSError as e:
-                    msg += f" (couldn't save the pull pack: {e})"
-            self.status.setText(msg)
-            self.writer = None
-        else:
-            self.status.setText("Stopped")
-        self.btn.setText("Start")
-        self.btn.setEnabled(True)
-
-    # ----- replay -----
-    def open_replay(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Replay log", "", "Logs (*.csv *.mpl);;All files (*)")
-        if path:
-            self.replay(path)
-
-    def replay(self, path: str):
-        if self.src:
-            QMessageBox.information(self, "Replay", "Stop live logging first.")
-            return
-        _settings().setValue("last_log", path)
-        try:
-            _, rows = load_log(path)
-        except Exception as e:
-            QMessageBox.critical(self, "Couldn't read log", str(e))
-            return
-        if not rows:
-            QMessageBox.information(self, "Replay", "That log has no rows.")
-            return
-        self.rows = rows
-        self.replay_path = path
-        self._fill_marks(path)
-        from .livedata import STORE
-        STORE.set_replay(rows)
-        self.hitbar.set_rows(len(rows))
-        self.hits_box.show()
-        names = sorted({k for r in rows[:50] for k in r if k != "t"})
-        self._set_names(names)
-        self.series = {}
-        for n in self.charts:
-            self.series[n] = [self._derived(r).get(n, r.get(n)) for r in rows]
-        self.replay_bar.show()
-        for p in (self.autotune, self.boost, self.knock):
-            p.run_log.setEnabled(True)
-        self.slider.setRange(0, len(rows) - 1)
-        self.slider.setValue(0)
-        self._show_at(0)
-        self.status.setText(f"Replaying {Path(path).name}: {len(rows)} samples. Drag the slider or press Play.")
-
-    def _show_at(self, i: int):
-        if not self.rows:
-            return
-        i = max(0, min(i, len(self.rows) - 1))
-        for n, c in self.charts.items():
-            c.set_window([v for v in self.series[n][max(0, i - 299):i + 1] if v is not None])
-        r = self.rows[i]
-        self._show_values(r)
-        self.learned.feed(r)
-        self.sample_seen.emit(r)
-        t = r.get("t")
-        self.cursor.setText(f"{i + 1}/{len(self.rows)}" + (f"  t={t:.2f}s" if t is not None else ""))
-
-    def _play(self):
-        if self.timer.isActive():
-            self.timer.stop()
-            self.play.setText("Play")
-        else:
-            if self.slider.value() >= self.slider.maximum():
-                self.slider.setValue(0)
-            self.timer.start(50)
-            self.play.setText("Pause")
-
-    def _tick(self):
-        if self.slider.value() >= self.slider.maximum():
-            self._play()
-            return
-        self.slider.setValue(self.slider.value() + 1)
-
-    def _selected_rows(self) -> list[dict]:
-        """The replayed log, or the part of it picked on the hit bar."""
-        r = self.hitbar.range
-        return self.rows[r[0]:r[1] + 1] if r else self.rows
-
-    def _autotune_log(self):
-        if not self.rows or not self.autotune.at:
-            return
-        self.autotune.run_rows(self._selected_rows())
-        self.side.setCurrentWidget(self.autotune)
-        from .livedata import STORE
-        STORE.changed.emit()
-
-    def _tune_log(self, panel):
-        if not self.rows or not panel.tool:
-            return
-        for r in self._selected_rows():
-            panel.feed(r, live=False)
-        panel.refresh()
-        self.side.setCurrentWidget(panel)
-
-    def _stop_replay(self):
-        self.timer.stop()
-        self.play.setText("Play")
-        self.replay_bar.hide()
-        for p in (self.autotune, self.boost, self.knock):
-            p.run_log.setEnabled(False)
-        self.rows = []
-        self.hits_box.hide()
-        self.hitbar.set_rows(0)
-        from .livedata import STORE
-        if STORE.replay:
-            STORE.set_replay([])
-
-    # ----- round 15: rolling buffer, WOT trigger, profiles, point hits, wideband watch -----
-    def _save_last_clicked(self):
-        self.save_rolling()
-
-    def save_rolling(self, path: str | None = None) -> int:
-        if not self.rolling.rows:
-            self.status.setText("Nothing to save yet: start logging first (the last 10 minutes are kept).")
-            return 0
-        if path is None:
-            path, _ = QFileDialog.getSaveFileName(self, "Save the last 10 minutes as",
-                                                  f"tsmec_last10_{datetime.now():%Y%m%d_%H%M%S}.csv", "Log (*.csv)")
-            if not path:
-                return 0
-        n = self.rolling.save(path, note="last 10 minutes (rolling buffer)")
-        from . import eventlog
-        eventlog.add("log", f"Saved the last {self.rolling.span() / 60:.1f} min ({n} samples) to {Path(path).name}")
-        self.status.setText(f"Saved {n} samples to {path}")
-        return n
-
-    def _feed_trigger(self, t: float, vals: dict):
-        if not self.wot.isChecked():
-            return
-        ev = self.trigger.feed(vals)
-        if self.pull_writer and ev is None:
-            self.pull_writer.write(t, vals)
-        if ev == "start":
-            from . import eventlog
-            n = self.trigger.pulls
-            if self.writer:
-                from ..analysis import logtools
-                path = self.writer.f.name
-                logtools.write_markers(path, logtools.read_markers(path) + [(t, f"WOT pull {n}")])
-                self.status.setText(f"WOT pull {n} marked at {t:.1f} s")
-                eventlog.add("log", f"WOT pull {n} marked at {t:.1f} s")
-            else:
-                from ..hwcheck import reports_dir
-                d = reports_dir() / "pulls"
-                d.mkdir(exist_ok=True)
-                path = d / f"pull_{datetime.now():%Y%m%d_%H%M%S}_{n}.csv"
-                self.pull_writer = LogWriter(path, list(self.rolling.names), note=f"WOT pull {n} (trigger)")
-                for r in self.rolling.since(t - 5):      # 5 s before the pull
-                    self.pull_writer.write(r["t"], {k: v for k, v in r.items() if k != "t"})
-                self.status.setText(f"WOT pull {n}: saving to {path.name}")
-                eventlog.add("log", f"WOT pull {n}: saving to {path.name}")
-        elif ev == "rearm":
-            self._close_pull()
-
-    def _close_pull(self):
-        if self.pull_writer:
-            self.pull_writer.close()
-            self.status.setText(f"Pull saved: {self.pull_writer.f.name}")
-            self.pull_writer = None
-
-    def _watch_wideband(self, ok: bool):
-        from . import eventlog
-        now = time.monotonic()
-        if ok:
-            self._wb_missing_since = None
-            if self._wb_down:
-                self._wb_down = False
-                eventlog.add("wideband", "Wideband readings back")
-            return
-        if self._wb_missing_since is None:
-            self._wb_missing_since = now
-        elif not self._wb_down and now - self._wb_missing_since > 2.0:
-            self._wb_down = True
-            eventlog.add("wideband", "Wideband dropout: no reading for 2 s")
-            self.banner.setText("⚠  Wideband dropout: no AFR reading. Trying to reopen it.")
-            self.banner.show()
-            self.banner_timer.start(6000)
-        if self._wb_down and self.wb is not None and not self.wb.alive and now - self._wb_missing_since > 5.0:
-            self._wb_missing_since = now      # try again in 5 s if this fails
-            port = self.wb.port
-            try:
-                self.wb.close()
-            except Exception:       # the dropped adapter may refuse to close; the reopen just below reports its own failure
-                pass
-            from ..logger.wideband import WidebandReader
-            try:
-                self.wb = WidebandReader(_settings().value("wb_port", "") or port, _settings().value("wb_kind", "aem"))
-                eventlog.add("connect", "Wideband reopened")
-            except Exception as e:
-                eventlog.add("wideband", f"Couldn't reopen the wideband: {e}")
-
-    def _fill_profiles(self):
-        self.profile.clear()
-        self.profile.addItem("Channels: custom", None)
-        from ..logger.rolling import PROFILES
-        s = _settings()
-        saved = {k[len("profiles/"):]: str_list(s.value(k)) for k in s.allKeys() if k.startswith("profiles/")}
-        for name, chans in {**PROFILES, **saved}.items():
-            self.profile.addItem(f"Profile: {name}", chans)
-        self.profile.addItem("Save current channels as a profile...", "save")
-        cur = self._chosen()
-        for i in range(self.profile.count()):
-            if self.profile.itemData(i) == cur:
-                self.profile.setCurrentIndex(i)
-
-    def _pick_profile(self, i: int):
-        data = self.profile.itemData(i)
-        if data == "save":
-            from PySide6.QtWidgets import QInputDialog
-            name, ok = QInputDialog.getText(self, "Channel profile", "Name for the current channel set:")
-            if ok and name.strip():
-                _settings().setValue(f"profiles/{name.strip()}", self._chosen())
-            self._fill_profiles()
-            return
-        if data:
-            self.set_profile(data)
-
-    def set_profile(self, chans: list[str]):
-        _settings().setValue("channels", ",".join(chans))
-        self.status.setText(f"Channel profile set ({len(chans)} channels); it applies at the next Start.")
-
-    def show_hits(self, table: str, point: int) -> list[int]:
-        """Mark the replayed samples where the ECU used this curve point the most."""
-        if not self.rows or not self.cal or table not in self.cal.by_name:
-            return []
-        from ..cal import cursor
-        t = self.cal.by_name[table]
-        hits = cursor.point_hits(t, self.rows, point)
-        self.hitbar.set_hits(hits)
-        self._hits = hits
-        self.next_hit.setEnabled(bool(hits))
-        if hits:
-            span = [self.rows[i].get("t", i) for i in (hits[0], hits[-1])]
-            self.hits_label.setText(f"{len(hits)} samples used point {point + 1} of {table} the most "
-                                    f"(t {span[0]:.1f} to {span[1]:.1f} s). Next hit jumps to them.")
-        else:
-            self.hits_label.setText(f"No samples in this log used point {point + 1} of {table}.")
-        return hits
-
-    def _next_hit(self):
-        hits = getattr(self, "_hits", [])
-        if hits:
-            cur = self.slider.value()
-            self.slider.setValue(next((i for i in hits if i > cur), hits[0]))
-
-    def _range(self, r):
-        from .livedata import STORE
-        STORE.set_range(r)
-        if r:
-            a, b = (self.rows[i].get("t", i) for i in r)
-            self.hits_label.setText(f"Range t {a:.1f} to {b:.1f} s ({r[1] - r[0] + 1} samples): Run replayed log "
-                                    "(Fuel, Boost, Knock) and the editor's log scatter use only this part.")
-        else:
-            self.hits_label.setText("Range cleared: the whole log is used.")
-
-
-# ---------------------------------------------------------------- Analyze
-
-class AnalyzeTab(QWidget):
-    def __init__(self):
-        super().__init__()
-        lay = QVBoxLayout(self)
-        row = QHBoxLayout()
-        b = QPushButton("Open log...")
-        b.clicked.connect(self.open_log)
-        self.label = QLabel("Open a suite log or any CSV with RPM, MAP and AFR columns.")
-        row.addWidget(b)
-        row.addWidget(self.label)
-        row.addStretch(1)
-        lay.addLayout(row)
-        split = QSplitter(Qt.Vertical)
-        self.summary = QPlainTextEdit(readOnly=True)
-        self.summary.setMaximumHeight(140)
-        self.grid = GridView("{:.1f}", "Mean AFR")
-        self.dyno = DynoView()
-        views = QTabWidget()
-        views.addTab(self.grid, "AFR by rpm and boost")
-        views.addTab(self.dyno, "Dyno")
-        from .loganalysis import HistogramPanel, LogCompare
-        self.hist = HistogramPanel()
-        self.compare = LogCompare()
-        views.addTab(self.hist, "Histogram")
-        views.addTab(self.compare, "Compare logs")
-        self.views = views
-        split.addWidget(self.summary)
-        split.addWidget(views)
-        lay.addWidget(split)
-
-    def open_log(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open log", "", "Logs (*.csv *.mpl);;All files (*)")
-        if path:
-            self.load(path)
-
-    def load(self, path: str):
-        try:
-            header, rows = load_log(path)
-        except Exception as e:
-            QMessageBox.critical(self, "Couldn't read log", str(e))
-            return
-        rep = analyze(rows)
-        self.dyno.set_rows(rows)
-        self.hist.set_rows(rows)
-        self.compare.set_rows(rows, path)
-        self.label.setText(f"{Path(path).name}  ·  {rep.samples} samples")
-        self.summary.setPlainText("\n".join(format_report(rep).split("\n\n")[0:1]))
-        used_i = sorted({i for i, _ in rep.cells})
-        used_j = sorted({j for _, j in rep.cells}, reverse=True)
-        if not used_i:
-            self.grid.clear()
-            return
-        ri = {i: k for k, i in enumerate(used_i)}
-        cj = {j: k for k, j in enumerate(used_j)}
-        vals, tips = {}, {}
-        for (i, j), c in rep.cells.items():
-            if c.afr_mean is None:
-                continue
-            vals[(ri[i], cj[j])] = c.afr_mean
-            tips[(ri[i], cj[j])] = (f"{c.n} samples, AFR {c.afr_min:.1f} to {c.afr_max:.1f}, "
-                                    f"knock up to {c.knock_max:.1f}°")
-        z = [[vals.get((r, c)) for c in range(len(used_j))] for r in range(len(used_i))]
-        self.grid.set_grid([f"{rep.rpm_bins[i]:.0f} rpm" for i in used_i],
-                           [f"{rep.boost_bins[j]:+.0f} psi" for j in used_j], z, tips)
-
-
-# ---------------------------------------------------------------- dialogs
-
-class SettingsDialog(QDialog):
-    KEYS = (("asm", "Firmware ASM", "Assembly (*.asm)"), ("asx", "ASxxxx folder (as6811, aslink)", None),
-            ("out", "Build output folder", None))
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setWindowTitle("Settings")
-        self.setMinimumWidth(620)
-        s = _settings()
-        form = QFormLayout(self)
-        self.edits = {}
-        for key, label, filt in self.KEYS:
-            e = QLineEdit(s.value(key, ""))
-            b = QPushButton("Browse...")
-            b.clicked.connect(lambda _=False, e=e, filt=filt, label=label: self._browse(e, filt, label))
-            row = QHBoxLayout()
-            row.addWidget(e)
-            row.addWidget(b)
-            form.addRow(label, row)
-            self.edits[key] = e
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.accepted.connect(self._save)
-        bb.rejected.connect(self.reject)
-        form.addRow(bb)
-
-    def _browse(self, edit, filt, label):
-        if filt:
-            p, _ = QFileDialog.getOpenFileName(self, label, edit.text(), filt)
-        else:
-            p = QFileDialog.getExistingDirectory(self, label, edit.text())
-        if p:
-            edit.setText(p)
-
-    def _save(self):
-        s = _settings()
-        for k, e in self.edits.items():
-            s.setValue(k, e.text().strip())
-        self.accept()
-
-
-class CompareDialog(QDialog):
-    jump = Signal(str)
-
-    def __init__(self, parent, a: CalFile, b: CalFile):
-        super().__init__(parent)
-        self.setWindowTitle(f"Compare: {a.path.name}  vs  {b.path.name}")
-        self.resize(1000, 600)
-        rows = diff(a, b)
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"{len(rows)} table(s) differ. Double-click a row to open it."))
-        t = QTableWidget(len(rows), 4)
-        t.setHorizontalHeaderLabels(["Table", "This tune", "Other tune", "Status"])
-        t.setEditTriggers(QTableWidget.NoEditTriggers)
-        for i, r in enumerate(rows):
-            for j, v in enumerate((r.cname, r.a, r.b, r.status)):
-                it = QTableWidgetItem(v)
-                it.setToolTip(f"{r.lname}\n{v}")
-                t.setItem(i, j, it)
-        t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        t.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        t.cellDoubleClicked.connect(lambda i, _j: self.jump.emit(rows[i].cname))
-        lay.addWidget(t)
-
-
 class _PortPump(QObject):
     done = Signal(object, object)    # (roles before the scan, Scan)
 
@@ -1777,7 +106,7 @@ class _BuildPump(QObject):
 
 # ---------------------------------------------------------------- window
 
-class MainWindow(QMainWindow):
+class MainWindow(DocumentMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
@@ -1817,7 +146,7 @@ class MainWindow(QMainWindow):
         self.dock.setObjectName("safety_dock")
         self.dock.setWidget(dw)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.dock)
-        self.undo_panel = ui10.HistoryPanel()
+        self.undo_panel = commands.HistoryPanel()
         self.undo_panel.jumped.connect(lambda: (self.tune.refresh_all(), self._title()))
         self.undo_dock = QDockWidget("Undo history", self)
         self.undo_dock.setObjectName("undo_dock")
@@ -1843,7 +172,7 @@ class MainWindow(QMainWindow):
         self.tune.point_selected.connect(self.log.show_hits)
         self.dock.raise_()
         self.tune.edited.connect(self.undo_panel.refresh)
-        self.palette_box = ui10.CommandPalette(self, self.commands)
+        self.palette_box = commands.CommandPalette(self, self.commands)
         self.log.notes_getter = lambda: dict(self.tune.notes)
         self.log.known_good_getter = self._is_known_good
         self.analyze.compare.compare_tunes.connect(self._compare_pair)
@@ -1912,11 +241,11 @@ class MainWindow(QMainWindow):
         self._hw_stopped = False
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
         self.ost_label = QLabel("Ostrich: not connected")
-        self.tuning_badge = ui9.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
+        self.tuning_badge = chrome.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
                                       "Turn it off before the final build.")
-        self.ecu_light = ui9.Light("ECU")
-        self.wb_light = ui9.Light("Wideband")
-        self.ost_light = ui9.Light("Ostrich")
+        self.ecu_light = chrome.Light("ECU")
+        self.wb_light = chrome.Light("Wideband")
+        self.ost_light = chrome.Light("Ostrich")
         self.ost_light.clicked.connect(lambda: self.ostrich_menu.popup(self.ost_light.mapToGlobal(
             self.ost_light.rect().topLeft())))
         self.health = QPushButton("Safety checks")
@@ -2037,8 +366,8 @@ class MainWindow(QMainWindow):
         tm = m.addMenu("Theme")
         from PySide6.QtGui import QActionGroup
         grp = QActionGroup(self)
-        cur = self.settings.value(ui9.THEME_KEY, "system")
-        for key, label in ui9.THEME_LABELS.items():
+        cur = self.settings.value(chrome.THEME_KEY, "system")
+        for key, label in chrome.THEME_LABELS.items():
             a = tm.addAction(label)
             a.setCheckable(True)
             a.setChecked(key == cur)
@@ -2131,7 +460,7 @@ class MainWindow(QMainWindow):
         act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
         m = self.menuBar().addMenu("&Help")
         act(m, "Open reports folder (hardware checks, crash reports)",
-            lambda: ui12.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
+            lambda: hwdialogs.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
         self.toolbar.addSeparator()
         for a in self.ws_acts.values():
             self.toolbar.addAction(a)
@@ -2181,7 +510,7 @@ class MainWindow(QMainWindow):
             self.tune.pin(cur)
 
     def set_theme(self, mode: str):
-        self.settings.setValue(ui9.THEME_KEY, mode)
+        self.settings.setValue(chrome.THEME_KEY, mode)
         theme.apply(QApplication.instance(), mode)
         for a, name in getattr(self, "_icon_acts", []):
             a.setIcon(app_icons.icon(name))      # redrawn in the new text colour
@@ -2196,7 +525,7 @@ class MainWindow(QMainWindow):
             self._reopen()
 
     def units_dialog(self):
-        dlg = ui9.UnitsDialog(self, self.settings)
+        dlg = chrome.UnitsDialog(self, self.settings)
         if dlg.exec() == QDialog.Accepted:
             self.apply_units()
 
@@ -2220,16 +549,16 @@ class MainWindow(QMainWindow):
         def go(key):
             self.tabs.setCurrentWidget(self.tune)
             tune.go(key)
-        cmds = ui10.table_commands(tune.cal, go)
+        cmds = commands.table_commands(tune.cal, go)
         if tune.cal:
-            cmds += [ui10.Command(title, kind, lambda k=key: go(k)) for title, kind, key in tune.nav_items()]
-        menu = ui10.menu_commands(self.menuBar())
+            cmds += [commands.Command(title, kind, lambda k=key: go(k)) for title, kind, key in tune.nav_items()]
+        menu = commands.menu_commands(self.menuBar())
         for c in menu:
             if c.action in self._hw_off_actions:       # threaded: the palette lists them; running one must say why
                 what = c.action.text().replace("&", "")
                 c.run = partial(self._hw_unsupported, f'"{what}"')
         cmds += menu
-        cmds += [ui10.Command(f"Tab > {self.tabs.tabText(i)}", "Action", lambda i=i: self.tabs.setCurrentIndex(i))
+        cmds += [commands.Command(f"Tab > {self.tabs.tabText(i)}", "Action", lambda i=i: self.tabs.setCurrentIndex(i))
                  for i in range(self.tabs.count()) if self.tabs.isTabVisible(i)]
         return cmds
 
@@ -2316,7 +645,7 @@ class MainWindow(QMainWindow):
     def show_start_page(self):
         if self.tune.cal:
             return
-        page = ui11.StartPage(str_list(self.settings.value("recent_cals")), self.settings.value("last_log", ""), [
+        page = startpage.StartPage(str_list(self.settings.value("recent_cals")), self.settings.value("last_log", ""), [
             ("Open a tune...", "An MP Tuner .mpt or .tpl file", self.open_cal),
             ("Open a BIN with a tune as template...", "Read a chip image into a copy of a tune", self.open_bin),
             ("Replay a log...", "Gauges and charts from a saved log",
@@ -2347,7 +676,7 @@ class MainWindow(QMainWindow):
             self.log_win.activateWindow()
             return
         self.tabs.removeTab(self.tabs.indexOf(self.log))
-        self.log_win = ui10.PopOut(f"{APP_NAME}: Log", self.log)
+        self.log_win = commands.PopOut(f"{APP_NAME}: Log", self.log)
         self.log_win.closed.connect(self._log_back)
         g = self.settings.value("ui/log_geometry")
         if g:
@@ -2411,27 +740,6 @@ class MainWindow(QMainWindow):
             s.setValue("ui/pinned", [self.tune.pinned.tabText(i) for i in range(self.tune.pinned.count())])
             s.setValue("ui/last_table", self.tune.current() or "")
 
-    def review_before_save(self) -> bool:
-        """Show what's about to be saved. False if the user cancels."""
-        tune = self.tune
-        if not self.review_act.isChecked() or not tune.saved or not tune.changed_tables():
-            return True
-        dlg = ui10.ReviewDialog(self, tune.saved, tune.cal, meta.revision_notes(tune.cal) is not None)
-        dlg.revert.connect(tune._revert)
-        if dlg.exec() != QDialog.Accepted:
-            return False
-        self.apply_review(dlg)
-        return True
-
-    def apply_review(self, dlg):
-        if dlg.dont.isChecked():
-            self.review_act.setChecked(False)
-            self.settings.setValue("ui/review_save", False)
-        note = dlg.note.toPlainText().strip()
-        if note and dlg.note.isEnabled():
-            old = (meta.revision_notes(self.tune.cal) or "").rstrip()
-            meta.set_revision_notes(self.tune.cal, (old + "\n" if old else "") + f"{datetime.now():%Y-%m-%d}: {note}")
-
     # ----- hardware readiness -----
     def hardware_check(self):
         ports = [self.log.port.itemText(i) for i in range(self.log.port.count())]
@@ -2445,24 +753,16 @@ class MainWindow(QMainWindow):
         found = {"logger": self.settings.value("log_port", ""), "ostrich": self.settings.value("ost_port", "")}
         self._hw_check_open = True       # the background scan mustn't probe the port under test
         try:
-            ui12.HardwareCheckDialog(self, ports, self.tune.cal, chans, found).exec()
+            hwdialogs.HardwareCheckDialog(self, ports, self.tune.cal, chans, found).exec()
         finally:
             self._hw_check_open = False
 
     def actuator_tests(self):
-        from . import ui13
+        from . import actuators
         ports = [self.log.port.itemText(i) for i in range(self.log.port.count())]
         busy = "Stop logging first: the DRB link and the hi-speed logger share the cable." if self.log.src else ""
-        self.actuator_dlg = ui13.ActuatorDialog(self, ports, busy)
+        self.actuator_dlg = actuators.ActuatorDialog(self, ports, busy)
         self.actuator_dlg.show()
-
-    def known_good(self):
-        from ..cal import knowngood
-        return knowngood.load(self.tune.cal.path) if self.tune.cal else None
-
-    def _is_known_good(self) -> bool:
-        kg = self.known_good()
-        return bool(kg) and not diff(kg[0], self.tune.cal)
 
     # Menu slots. A QAction's triggered(bool) would land in these methods' first optional argument: the
     # checked flag (False) arrived as note=False, reason=False and, worst, confirm=False (no question asked).
@@ -2475,35 +775,6 @@ class MainWindow(QMainWindow):
     def _menu_copy_b(self):
         self.ostrich_copy_b()
 
-    def mark_known_good(self, note: str | None = None):
-        from ..cal import knowngood
-        if not self.tune.cal:
-            return
-        if note is None:
-            from PySide6.QtWidgets import QInputDialog
-            note, ok = QInputDialog.getText(self, "Mark as known good",
-                                            "What ran fine? (e.g. 3 WOT pulls to 18 psi, no knock)")
-            if not ok:
-                return
-        info = knowngood.mark(self.tune.cal, note)
-        self.statusBar().showMessage(f"Marked as known good ({info['marked']}). Pre-flight and Revert to known "
-                                     "good now compare against this version.", 6000)
-
-    def revert_known_good(self):
-        from ..cal import transfer
-        kg = self.known_good()
-        if not kg:
-            QMessageBox.information(self, "Known good", "No known-good version yet: File > Mark as known good "
-                                    "after a run that went well.")
-            return
-        names_ = [d.cname for d in diff(kg[0], self.tune.cal) if d.status == "changed"]
-        if not names_:
-            self.statusBar().showMessage("Already the same as the known-good version", 4000)
-            return
-        transfer.copy_tables(kg[0], self.tune.cal, names_, respect_locks=False)
-        self._whole_change(f"Reverted {len(names_)} table(s) to the known-good version "
-                           f"({kg[1].get('marked', '?')}); Ctrl+Z to undo")
-
     def preflight(self, action: str, image: bytes | None = None) -> bool:
         """The pre-flight screen; True to go ahead."""
         kg = self.known_good()
@@ -2511,7 +782,7 @@ class MainWindow(QMainWindow):
             base, label = kg[0], f"the known-good tune ({kg[1].get('marked', '?')})"
         else:
             base, label = self.tune.saved, "the saved file"
-        return ui12.PreflightDialog(self, action, self.tune.cal, base, label, image).exec() == QDialog.Accepted
+        return hwdialogs.PreflightDialog(self, action, self.tune.cal, base, label, image).exec() == QDialog.Accepted
 
     def _compare_pair(self, a, b):
         dlg = CompareDialog(self, a, b)
@@ -2519,10 +790,10 @@ class MainWindow(QMainWindow):
 
     def setup_assistant(self) -> bool:
         ports = [self.log.port.itemText(i) for i in range(self.log.port.count())]
-        dlg = ui9.SetupDialog(self, self.settings, ports)
+        dlg = chrome.SetupDialog(self, self.settings, ports)
         if dlg.exec() != QDialog.Accepted:
             return False
-        theme.apply(QApplication.instance(), self.settings.value(ui9.THEME_KEY, "system"))
+        theme.apply(QApplication.instance(), self.settings.value(chrome.THEME_KEY, "system"))
         self.log.refresh_ports()
         self.apply_units()
         return True
@@ -2582,7 +853,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Fault codes", "Set the firmware ASM in File > Settings: the code "
                                     "table and fault list come from it.")
             return
-        from .tools7 import FaultsDialog
+        from .tunetools import FaultsDialog
         rows = self.log.rows
         dlg = FaultsDialog(self, cal, asm, rows[self.log.slider.value()] if rows else self.log.last_vals)
         dlg.exec()
@@ -2614,12 +885,12 @@ class MainWindow(QMainWindow):
 
     def pump_shot(self):
         if self.tune.cal:
-            from .tools7 import PumpShotDialog
+            from .tunetools import PumpShotDialog
             PumpShotDialog(self, self.tune.cal).exec()
 
     def narrowband(self):
         if self.tune.cal:
-            from .tools7 import NarrowbandDialog
+            from .tunetools import NarrowbandDialog
             dlg = NarrowbandDialog(self, self.tune.cal)
             dlg.exec()
             if dlg.changed:
@@ -2631,7 +902,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Copy tables from", "", "Calibrations (*.mpt *.tpl)")
         if not path:
             return
-        from .tools7 import CopyTablesDialog, show_text
+        from .tunetools import CopyTablesDialog, show_text
         try:
             src = CalFile.load(Path(path))
         except Exception as e:
@@ -2644,83 +915,6 @@ class MainWindow(QMainWindow):
             self.tune.recheck()
             self._title()
             show_text(self, "Copied (one undo step)", "\n".join(f"{n}: {r}" for n, r in dlg.report))
-
-    def _title(self):
-        cal = self.tune.cal
-        name = cal.path.name if cal else ""
-        self.setWindowTitle(f"{name}{' *' if self.tune.dirty else ''} — {APP_NAME} {__version__}")
-
-    # ----- file -----
-    def open_cal(self):
-        if not self._maybe_save():
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "Open calibration", "", "Calibration (*.mpt *.tpl);;All files (*)")
-        if path:
-            self._load(path)
-
-    def _load(self, path: str):
-        try:
-            self.tune.load(path)
-        except Exception as e:  # show, don't crash, on a malformed file
-            QMessageBox.critical(self, "Couldn't open", str(e))
-            if str(self.settings.value("last_cal") or "") == path:
-                self.settings.remove("last_cal")         # don't retry a file that won't load on every start
-            recent = [p for p in str_list(self.settings.value("recent_cals")) if p != path]
-            self.settings.setValue("recent_cals", recent)
-            return
-        crash.crumb(f"opened tune {Path(path).name}")
-        self.settings.setValue("last_cal", path)
-        recent = [p for p in str_list(self.settings.value("recent_cals")) if p != path]
-        self.settings.setValue("recent_cals", [path] + recent[:7])
-        self._loaded()
-
-    def _loaded(self):
-        cal = self.tune.cal
-        model = meta.describe_model(cal)
-        self.statusBar().showMessage(f"{cal.path.name}  ·  {len(cal.tables)} tables  ·  {cal.map_bar:g}-bar MAP  ·  "
-                                     f"{cal.header.get('mpinjsize', '?')} lb/hr" + (f"  ·  {model}" if model else ""))
-        self.log.set_cal(cal)
-        self.analyze.hist.set_cal(cal)
-        from ..cal import tuningmode
-        self.tuning_act.setChecked(tuningmode.is_enabled(cal))
-        self.undo_panel.set_cal(cal)
-        self._title()
-        if self._hw_connected():
-            self._bind_ostrich()
-        self._restore_tune_view()
-
-    def _template(self, title: str) -> str | None:
-        """The open tune, or ask for one, to read a BIN with."""
-        if self.tune.cal and not self.tune.dirty:
-            r = QMessageBox.question(self, title, f"Use {self.tune.cal.path.name} as the template?\n\nThe template "
-                                     "supplies the table layout and names, so it has to match the BIN's firmware.",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
-            if r == QMessageBox.Cancel:
-                return None
-            if r == QMessageBox.Yes:
-                return str(self.tune.cal.path)
-        path, _ = QFileDialog.getOpenFileName(self, "Template tune for this BIN", "",
-                                              "Calibration (*.mpt *.tpl);;All files (*)")
-        return path or None
-
-    def open_bin(self):
-        if not self._maybe_save():
-            return
-        bin_path, _ = QFileDialog.getOpenFileName(self, "Open BIN", "", "ROM image (*.bin);;All files (*)")
-        if not bin_path:
-            return
-        tmpl = self._template("Open BIN")
-        if not tmpl:
-            return
-        try:
-            cal, notes = binimage.load(tmpl, bin_path)
-        except Exception as e:
-            QMessageBox.critical(self, "Couldn't read BIN", str(e))
-            return
-        self.tune.set_cal(cal, dirty=True)
-        self._loaded()
-        QMessageBox.information(self, Path(bin_path).name, "\n".join(notes) + f"\n\nSave writes {cal.path.name}; "
-                                "use Save as to pick another name.")
 
     # ----- finding devices -----
     def set_auto_ports(self, on: bool):
@@ -3444,7 +1638,7 @@ class MainWindow(QMainWindow):
         ost = editstate.image_values(cal, bytes(self.live.image))
         names = sorted(editstate.differing(cal, ost))
         if names and choices is None:
-            from .ui15 import OstrichCompareDialog
+            from .ostcompare import OstrichCompareDialog
             dlg = OstrichCompareDialog(self, cal, ost, names)
             if dlg.exec() != QDialog.Accepted:
                 return None
@@ -4181,122 +2375,6 @@ class MainWindow(QMainWindow):
         self._restore_point(f"Built {bin_path.name}")
         self.tune.mark_changes()
 
-    def _restore_point(self, note: str, confirm: bool = False) -> bool:
-        """An automatic snapshot (File > History) before or after something big. False when it could not be
-        taken (the user is told in the status bar); with `confirm` they are also asked whether to carry on
-        without the safety net, and True then means they chose to. True when saved or nothing to snapshot."""
-        from ..cal import history
-        cal = self.tune.cal
-        if not cal or not cal.path:
-            return True
-        try:
-            history.save(cal, note)
-            return True
-        except OSError as e:
-            err = e
-        msg = f"No restore point taken ({note}): {err}"
-        self.statusBar().showMessage(msg, 15000)
-        from . import eventlog
-        eventlog.add("alarm", msg)
-        if not confirm:
-            return False
-        return QMessageBox.question(
-            self, "No restore point",
-            f"{note}: a restore point could not be saved ({err}).\n\nIf you carry on, File > History will not "
-            "hold the tune as it is now, so this step cannot be rolled back from there.\n\n"
-            "Continue without a restore point?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
-
-    def _snapshot(self):
-        from ..cal import history
-        try:
-            history.save(self.tune.cal)
-        except OSError as e:  # read-only folder: saving still worked
-            self.statusBar().showMessage(f"Saved, but no snapshot: {e}", 6000)
-
-    def _write_tune(self, path=None) -> bool:
-        """Write the tune, keeping a History copy of the file it replaces. False (after telling the user) when
-        the write fails; the edits stay open and dirty."""
-        from ..cal import history
-        cal = self.tune.cal
-        target = Path(path or cal.path)
-        try:
-            history.save_disk(target)      # the bytes on disk now, before they are overwritten
-        except OSError:
-            pass                           # no snapshot folder: the save itself is what matters
-        try:
-            cal.save(path)
-        except (OSError, UnicodeError) as e:
-            QMessageBox.critical(self, "Couldn't save", f"{target.name} was not saved: {e}\n\nYour edits are still "
-                                 "open. Free some space or fix the folder's permissions, or use Save as to pick "
-                                 "another place.")
-            return False
-        return True
-
-    def save(self) -> bool:
-        """Save the open tune. True when it is on disk (or there was nothing to save); False when the review
-        was cancelled or the write failed, so callers must not carry on as if it were saved."""
-        if not self.tune.cal:
-            return True
-        if not self.review_before_save():
-            return False
-        if not self._write_tune():
-            return False
-        self._snapshot()
-        self.tune.dirty = False
-        self.tune.mark_saved()
-        self.statusBar().showMessage(f"Saved {self.tune.cal.path.name}", 4000)
-        self._title()
-        return True
-
-    def save_as(self):
-        if not self.tune.cal:
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "Save calibration as", str(self.tune.cal.path), "Calibration (*.mpt *.tpl)")
-        if path:
-            if not self._write_tune(path):
-                return
-            self.tune.cal.path = Path(path)
-            self._snapshot()
-            self.tune.dirty = False
-            self.tune.mark_saved()
-            self.settings.setValue("last_cal", path)
-            self._title()
-
-    def _maybe_save(self) -> bool:
-        if not self.tune.dirty:
-            return True
-        r = QMessageBox.question(self, "Unsaved changes", "Save changes to the calibration?",
-                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
-        if r == QMessageBox.Cancel:
-            return False
-        if r == QMessageBox.Save:
-            return self.save()
-        return True
-
-    def compare(self):
-        if not self.tune.cal:
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "Compare with", str(self.tune.cal.path.parent),
-                                              "Calibration or BIN (*.mpt *.tpl *.bin);;All files (*)")
-        if not path:
-            return
-        try:
-            if path.lower().endswith(".bin"):  # read with this tune's layout
-                other, _ = binimage.load(self.tune.cal.path, path)
-                other.path = Path(path)
-            else:
-                other = CalFile.load(path)
-        except Exception as e:
-            QMessageBox.critical(self, "Couldn't open", str(e))
-            return
-        self._compare_with(other)
-
-    def _compare_with(self, other: CalFile):
-        dlg = CompareDialog(self, self.tune.cal, other)
-        dlg.jump.connect(lambda n: (self.tabs.setCurrentWidget(self.tune), self.tune.show_table(n)))
-        dlg.show()
-
     def verify_bin(self):
         path, _ = QFileDialog.getOpenFileName(self, "Verify BIN", "", "ROM image (*.bin);;All files (*)")
         if not path:
@@ -4475,7 +2553,7 @@ def apply_preferences(app) -> None:
     """Theme, units and heat colours from the saved settings (before any window is built)."""
     from ..cal import units
     s = _settings()
-    theme.apply(app, s.value(ui9.THEME_KEY, "system"))
+    theme.apply(app, s.value(chrome.THEME_KEY, "system"))
     widgets.UNITS = units.load(s)
     widgets.HEAT = str(s.value("ui/heat", True)).lower() not in ("false", "0")
 
@@ -4504,7 +2582,7 @@ def run(argv: list[str] | None = None) -> int:
     if args and Path(args[-1]).suffix.lower() in (".mpt", ".tpl"):
         w._load(args[-1])
     w.show()
-    if not _settings().value(ui9.SETUP_KEY, False):
+    if not _settings().value(chrome.SETUP_KEY, False):
         QTimer.singleShot(0, w.setup_assistant)   # first run only; also under File > Setup assistant
     return app.exec()
 

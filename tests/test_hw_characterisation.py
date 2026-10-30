@@ -424,12 +424,12 @@ def test_banks_dialog_shows_state_and_copies(connected, monkeypatch):
 
 # ----- hardware check dialog -----
 def test_hardware_check_dialog_runs_the_simulated_ostrich(sim_win):
-    from tsmec.app import ui12
+    from tsmec.app import hwdialogs
     w, _sims = sim_win
     cal = CalFile.load(w.tune.cal.path)
-    dlg = ui12.HardwareCheckDialog(w, ["Simulated data"], cal)
+    dlg = hwdialogs.HardwareCheckDialog(w, ["Simulated data"], cal)
     dlg.what.setCurrentIndex(dlg.what.findData("ostrich"))
-    dlg.port.setCurrentIndex(dlg.port.findText(ui12.SIM_OSTRICH))
+    dlg.port.setCurrentIndex(dlg.port.findText(hwdialogs.SIM_OSTRICH))
     rep = dlg.run()
     assert rep.kind == "ostrich" and rep.ok and dlg.steps.count() >= 5
     assert "All steps passed" in dlg.result.text()

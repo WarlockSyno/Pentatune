@@ -96,7 +96,7 @@ def qapp():
 
 
 def test_actuator_dialog_simulated(qapp):
-    from tsmec.app.ui13 import SIM_ECU, ActuatorDialog
+    from tsmec.app.actuators import SIM_ECU, ActuatorDialog
     d = ActuatorDialog(None, [])
     d.port.setCurrentText(SIM_ECU)
     d.list.setCurrentRow(0)                 # ignition coil: needs the box ticked

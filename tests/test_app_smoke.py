@@ -329,7 +329,7 @@ def test_histogram_compare_and_markers(window, car_mpt, tmp_path, monkeypatch):
 
 def test_feature_pages_faults_and_tuning_mode(window, car_mpt):
     from PySide6.QtCore import Qt
-    from tsmec.app.tools7 import FaultsDialog, NarrowbandDialog, PumpShotDialog
+    from tsmec.app.tunetools import FaultsDialog, NarrowbandDialog, PumpShotDialog
     from tsmec.cal import tuningmode
     w, app = window
     w._load(str(car_mpt))
@@ -435,7 +435,7 @@ def test_nudge_units_and_heat(window, car_mpt):
 
 @pytest.mark.synth_twin("test_synth_app_tools.py::test_fix_button_lights_setup_and_theme")
 def test_fix_button_lights_setup_and_theme(window, car_mpt):
-    from tsmec.app import theme, ui9
+    from tsmec.app import theme, chrome
     w, app = window
     w._load(str(car_mpt))
     rows = [i for i, f in enumerate(w.fixes) if f]
@@ -454,7 +454,7 @@ def test_fix_button_lights_setup_and_theme(window, car_mpt):
     w.tuning_mode(True)
     w.update_lights()
     assert not w.tuning_badge.isHidden()
-    dlg = ui9.SetupDialog(w, w.settings, ["(simulated)"])
+    dlg = chrome.SetupDialog(w, w.settings, ["(simulated)"])
     dlg.asm.setText("/tmp/x.asm")
     dlg.theme.setCurrentIndex(dlg.theme.findData("dark"))
     dlg.units["temperature"].setCurrentIndex(dlg.units["temperature"].findData("C"))
@@ -474,7 +474,7 @@ def test_fix_button_lights_setup_and_theme(window, car_mpt):
 def test_palette_maths_drag_and_history(window, car_mpt):
     from PySide6.QtCore import QItemSelectionModel
     from PySide6.QtWidgets import QTableWidget
-    from tsmec.app import ui10
+    from tsmec.app import commands
     from tsmec.app.celltools import CellTools
     from tsmec.app.widgets import CurvePlot, TableEditor
     from tsmec.cal import curves
@@ -484,10 +484,10 @@ def test_palette_maths_drag_and_history(window, car_mpt):
     cmds = w.commands()
     kinds = {c.kind for c in cmds}
     assert {"Table", "Feature", "Action"} <= kinds, [(w.tune.tree.topLevelItem(i).text(0), w.tune.tree.topLevelItem(i).childCount()) for i in range(3)]
-    hit = ui10.match(cmds, "tmphld")[0]
+    hit = commands.match(cmds, "tmphld")[0]
     assert hit.kind == "Table" and hit.title.startswith("TMPHLD")
-    assert any("Theme" in c.title for c in ui10.match(cmds, "dark"))
-    assert ui10.match(cmds, "launch")[0].kind in ("Feature", "Table")
+    assert any("Theme" in c.title for c in commands.match(cmds, "dark"))
+    assert commands.match(cmds, "launch")[0].kind in ("Feature", "Table")
     w.command_palette()
     w.palette_box.edit.setText("wottbl")
     w.palette_box.run_current()
@@ -524,14 +524,14 @@ def test_palette_maths_drag_and_history(window, car_mpt):
 
 def test_review_simple_popout_and_window_memory(window, car_mpt):
     from PySide6.QtWidgets import QTreeWidgetItem
-    from tsmec.app import ui10
+    from tsmec.app import commands
     from tsmec.cal import meta, tabletools
     w, app = window
     w._load(str(car_mpt))
     tune, cal = w.tune, w.tune.cal
     tabletools.nudge(cal, cal.by_name["WOTTBL"], [2], 5)
     tune.refresh_all()
-    dlg = ui10.ReviewDialog(w, tune.saved, cal, meta.revision_notes(cal) is not None)
+    dlg = commands.ReviewDialog(w, tune.saved, cal, meta.revision_notes(cal) is not None)
     assert dlg.grid.rowCount() == 1 and dlg.grid.item(0, 0).text().startswith("WOTTBL")
     dlg.revert.connect(tune._revert)
     dlg.grid.cellWidget(0, 3).click()
@@ -571,12 +571,12 @@ def test_review_simple_popout_and_window_memory(window, car_mpt):
 def test_layout_round11(window, car_mpt):
     import json
     from PySide6.QtWidgets import QLabel
-    from tsmec.app import ui11
+    from tsmec.app import startpage
     from tsmec.cal import tablenotes
     from tsmec.cal.cursor import follow_table
     w, app = window
     # start page before a tune is open
-    assert isinstance(w.tune.editor.widget(), ui11.StartPage)
+    assert isinstance(w.tune.editor.widget(), startpage.StartPage)
     w.start_page.open_path.emit(str(car_mpt))
     tune, cal = w.tune, w.tune.cal
     assert cal is not None and str(car_mpt) in list(w.settings.value("recent_cals") or [])
@@ -623,18 +623,18 @@ def test_layout_round11(window, car_mpt):
 
 def test_hardware_readiness_gui(window, car_mpt, tmp_path, monkeypatch):
     from tsmec.analysis import pullpack
-    from tsmec.app import ui12
+    from tsmec.app import hwdialogs
     from tsmec.cal import tabletools
     monkeypatch.setenv("TSMEC_REPORTS", str(tmp_path / "reports"))
     w, app = window
     w._load(str(car_mpt))
     cal = w.tune.cal
-    dlg = ui12.HardwareCheckDialog(w, ["COM3"], cal)
-    dlg.port.setCurrentText(ui12.SIM_LOGGER)
+    dlg = hwdialogs.HardwareCheckDialog(w, ["COM3"], cal)
+    dlg.port.setCurrentText(hwdialogs.SIM_LOGGER)
     rep = dlg.run()
     assert rep.ok and dlg.saved_to.exists() and "All steps passed" in dlg.result.text()
     dlg.what.setCurrentIndex(1)
-    dlg.port.setCurrentText(ui12.SIM_OSTRICH)
+    dlg.port.setCurrentText(hwdialogs.SIM_OSTRICH)
     assert dlg.run().ok and dlg.steps.count() == 7
     dlg.port.setCurrentText("/dev/does-not-exist")
     assert dlg.run().failed.name == "Open the port" and "Stopped at" in dlg.result.text()
@@ -645,12 +645,12 @@ def test_hardware_readiness_gui(window, car_mpt, tmp_path, monkeypatch):
     w.tune.refresh_all()
     assert not w._is_known_good()
     kg = w.known_good()
-    pf = ui12.PreflightDialog(w, "Build BIN", cal, kg[0], "the known-good tune", None)
+    pf = hwdialogs.PreflightDialog(w, "Build BIN", cal, kg[0], "the known-good tune", None)
     assert pf.grid.rowCount() == 1 and "safety errors" in pf.problems and "anyway" in pf.go.text()
     from tsmec.ostrich import demo_image
-    pf = ui12.PreflightDialog(w, "Write to Ostrich", cal, kg[0], "the known-good tune", demo_image(cal))
+    pf = hwdialogs.PreflightDialog(w, "Write to Ostrich", cal, kg[0], "the known-good tune", demo_image(cal))
     assert "checksum" not in pf.problems
-    pf = ui12.PreflightDialog(w, "Write to Ostrich", cal, kg[0], "x", bytes(0x8000))
+    pf = hwdialogs.PreflightDialog(w, "Write to Ostrich", cal, kg[0], "x", bytes(0x8000))
     assert "reset vector" in pf.problems
     w.revert_known_good()
     assert w._is_known_good()

@@ -18,7 +18,7 @@ def _ys(cal, name="WOTTBL"):
 
 
 def test_fix_button_lights_setup_and_theme(window, synth_lf):
-    from tsmec.app import theme, ui9
+    from tsmec.app import theme, chrome
     w, app = window
     w._load(str(synth_lf))
     rows = [i for i, f in enumerate(w.fixes) if f]
@@ -37,7 +37,7 @@ def test_fix_button_lights_setup_and_theme(window, synth_lf):
     w.tuning_mode(True)
     w.update_lights()
     assert not w.tuning_badge.isHidden()
-    dlg = ui9.SetupDialog(w, w.settings, ["(simulated)"])
+    dlg = chrome.SetupDialog(w, w.settings, ["(simulated)"])
     dlg.asm.setText("x.asm")
     dlg.theme.setCurrentIndex(dlg.theme.findData("dark"))
     dlg.units["temperature"].setCurrentIndex(dlg.units["temperature"].findData("C"))
@@ -124,7 +124,7 @@ def test_changes_navigation_and_pinning(window, synth_lf):
 def test_palette_maths_drag_and_history(window, synth_lf):
     from PySide6.QtCore import QItemSelectionModel
     from PySide6.QtWidgets import QTableWidget
-    from tsmec.app import ui10
+    from tsmec.app import commands
     from tsmec.app.celltools import CellTools
     from tsmec.app.widgets import CurvePlot, TableEditor
     w, app = window
@@ -132,9 +132,9 @@ def test_palette_maths_drag_and_history(window, synth_lf):
     cal = w.tune.cal
     cmds = w.commands()
     assert {"Table", "Action"} <= {c.kind for c in cmds}
-    hit = ui10.match(cmds, "fantmp1")[0]
+    hit = commands.match(cmds, "fantmp1")[0]
     assert hit.kind == "Table" and hit.title.startswith("FANTMP1")
-    assert any("Theme" in c.title for c in ui10.match(cmds, "dark"))
+    assert any("Theme" in c.title for c in commands.match(cmds, "dark"))
     w.command_palette()
     w.palette_box.edit.setText("wottbl")
     w.palette_box.run_current()
