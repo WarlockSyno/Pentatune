@@ -125,3 +125,28 @@ def test_missing_or_malformed_metainfo_is_an_error_not_a_traceback(tmp_path, cap
     assert RC.metainfo_version(tmp_path) is None
     _version, errors = RC.check_version(tmp_path)
     assert any("metainfo" in e for e in errors)
+
+
+def test_duplicate_changelog_heading_is_refused(tmp_path):
+    dup = ("## [Unreleased]\n\n## [0.2.0] - 2026-11-01\n\n### Added\n- one\n\n"
+           "## [0.2.0] - 2026-10-01\n\n- two\n")
+    root = _tree(tmp_path, changelog=dup)
+    assert RC.changelog_heading_count(root, "0.2.0") == 2
+    _version, errors = RC.check_version(root)
+    assert len(errors) == 1 and "CHANGELOG" in errors[0] and "2" in errors[0]
+    assert RC.main(["--root", str(root), "notes", "0.2.0"]) == 1
+
+
+def test_single_changelog_heading_passes_the_duplicate_guard(tmp_path):
+    root = _tree(tmp_path)
+    assert RC.changelog_heading_count(root, "0.2.0") == 1
+    assert RC.check_version(root, tag="v0.2.0") == ("0.2.0", [])
+
+
+def test_lenient_version_check_skips_metainfo_and_changelog(tmp_path):
+    root = _tree(tmp_path, release="0.1.9", changelog="## [Unreleased]\n")
+    # a manual branch run mid-version-bump: only __version__ itself is checked
+    assert RC.check_version(root, lenient=True) == ("0.2.0", [])
+    # an explicit tag forces the strict path even with --lenient
+    _version, errors = RC.check_version(root, lenient=True, tag="v0.2.0")
+    assert errors and any("metainfo" in e for e in errors) and any("CHANGELOG" in e for e in errors)

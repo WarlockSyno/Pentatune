@@ -6,8 +6,9 @@ name: release
 #   - Run it by hand (Actions > release > Run workflow): builds everything and uploads the
 #     files as workflow artifacts only. No release is created.
 # Before anything is published the `version` job checks that __version__, the AppStream metainfo
-# <release>, a CHANGELOG heading and the tag agree (scripts/release_check.py), the `check` job runs
-# scripts/check_all.py, and the release job refuses to continue if any of the five assets is missing.
+# <release>, a CHANGELOG heading and the tag agree (scripts/release_check.py; a manual branch run
+# checks __version__ only, --lenient), the `check` job runs scripts/check_all.py, the build jobs
+# wait for `check`, and the release job refuses to continue if any of the five assets is missing.
 # The release notes are the CHANGELOG section for the version.
 # CI never sees the private fixtures; nothing here reads tests/fixtures.
 # The build jobs install packaging/requirements-release.txt (exact versions, regenerated with the command in
@@ -34,11 +35,15 @@ jobs:
       - id: v
         shell: bash
         run: |
-          tag_args=()
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then tag_args=(--tag "${GITHUB_REF_NAME}"); fi
-          # exits 1 (listing every disagreement) unless __version__, the metainfo <release>, a
-          # CHANGELOG "## [version]" heading and the tag all agree
-          version=$(python scripts/release_check.py version "${tag_args[@]}")
+          tag_args=(); other_args=()
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag_args=(--tag "${GITHUB_REF_NAME}")
+          else
+            # a manual branch run has no tag to agree with and the metainfo/CHANGELOG may be mid-bump
+            other_args=(--lenient)
+          fi
+          # exits 1 (listing every disagreement) unless the checks pass
+          version=$(python scripts/release_check.py version "${tag_args[@]}" "${other_args[@]}")
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Building Pentatune ${version}"
 
@@ -60,7 +65,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
 
   windows:
-    needs: version
+    needs: [version, check]
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -141,7 +146,7 @@ jobs:
           if-no-files-found: error
 
   appimage:
-    needs: version
+    needs: [version, check]
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -168,7 +173,7 @@ jobs:
           if-no-files-found: error
 
   flatpak:
-    needs: version
+    needs: [version, check]
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.version.outputs.version }}

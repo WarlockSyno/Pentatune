@@ -5,9 +5,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 will follow SemVer once the suite starts tagging releases. Dates are when the
 work landed on `main`.
 
-## [Unreleased]
+## [0.1.0] - 2026-10-29
 
 ### Changed
+- CI (#36): the release build jobs wait for the `check` job (`needs: check`), `ruff check` runs once
+  (as the first gate of `scripts/check_all.py`) instead of a separate ci.yml step, and a manual
+  `release.yml` run now checks only `__version__` (`--lenient`) so a branch whose version bump is
+  still in flight can build; tag runs keep the full `__version__`/metainfo/CHANGELOG/tag agreement.
+- Release tooling (#36): `release_check.py` refuses when the CHANGELOG has two `## [version]`
+  headings for one version, and this file now has a single `[0.1.0]` section (the placeholder
+  `Initial import` section is merged into it).
 - Internal (#19, S7 slice 7): the GUI hardware worker is now the default. Unset or `1`/`true`/`yes`/`on` enables threaded mode; `0`/`false`/`no`/`off` explicitly keeps the synchronous path, and invalid values retain the synchronous fallback.
 - Internal (#19, S7 slice 6 review F1 to F3): with `TSMEC_HW_THREADED=1`, quit abandons and joins cancellable work, waits for an uncancellable One ROM commit instead of destroying its QThread, stale results cannot clear a gate for in-flight work, and close stays refused until an abort has actually settled. The default inline path is unchanged.
 - Internal (#19, S7 slice 6): with `TSMEC_HW_THREADED=1`, bulk hardware actions show busy and block progress in the status bar, conflicting actions are gated without disabling PANIC or bank safety actions, and close/quit joins the worker; Ostrich writes wait up to 15 s before a safe abandon with the S6 mixed-ROM warning, while One ROM flash commits refuse close. The default inline path is unchanged.
@@ -73,6 +80,13 @@ work landed on `main`.
   under xcb (Xvfb) and offscreen and the CLI runs; Windows was not built or run here.
 
 ### Added
+- Initial import of Pentatune: the Python/PySide6 tuning suite for T-SMEC
+  (Dodge SMEC). Calibration parser and editor with lossless save-back,
+  MAP-sensor and injector conversion, fuel/boost/knock auto-tune, the Ostrich
+  2.0 and One ROM drivers, the SCI hi-speed logger, a routine-level 68HC11
+  firmware emulator, safety checks with one-click fixes, a build pipeline
+  with a built-in 68HC11 assembler, the desktop app, and the `tsmec`/
+  `pentatune` CLI.
 - Windows console CLI (#15): the PyInstaller folder now holds a second executable, `pentatune-cli` (console
   subsystem, same Analysis and libraries), next to the windowed `pentatune.exe`. `pentatune-cli check tune.mpt`
   and `--help` print in a terminal, from the portable zip and the installed copy; `pentatune.exe` stays the GUI and
@@ -229,14 +243,3 @@ work landed on `main`.
   (previously exit 134/135 after the test summary, with no failing test).
 - Decel fuel cut and the key-off `Stop_Routine` made reachable in the
   scenario runner; fixed the interrupt-race lint's interpreter guard.
-
-## [0.1.0] - 2026-10-09
-
-### Added
-- Initial import of Pentatune: the Python/PySide6 tuning suite for T-SMEC
-  (Dodge SMEC). Calibration parser and editor with lossless save-back,
-  MAP-sensor and injector conversion, fuel/boost/knock auto-tune, the Ostrich
-  2.0 and One ROM drivers, the SCI hi-speed logger, a routine-level 68HC11
-  firmware emulator, safety checks with one-click fixes, a build pipeline
-  with a built-in 68HC11 assembler, the desktop app, and the `tsmec`/
-  `pentatune` CLI.
