@@ -197,3 +197,24 @@ def test_ci_runs_once_per_change_not_twice_for_a_pull_request_branch():
     assert set(triggers) == {"push", "pull_request"}
     assert triggers["push"] == {"branches": ["main"]}
     assert not triggers["pull_request"] or "branches" not in triggers["pull_request"]   # every PR, whatever its base
+
+
+def test_release_builds_wait_for_check_and_ci_lints_once():
+    """#36: the release build jobs must not start before the check job, and ruff runs once, as the
+    first gate of scripts/check_all.py, not as a separate ci.yml step."""
+    wf = workflow("release.yml")
+    for job in ("windows", "appimage", "flatpak"):
+        needs = wf["jobs"][job]["needs"]
+        assert "check" in needs and "version" in needs, (job, needs)
+    standalone = [s for _j, s in all_steps(workflow("ci.yml")) if str(s.get("run", "")).strip() == "ruff check ."]
+    assert standalone == []
+    check_all = (ROOT / "scripts" / "check_all.py").read_text(encoding="utf-8")
+    assert 'GATE_ORDER = ("ruff"' in check_all
+
+
+def test_release_version_job_is_lenient_only_for_manual_runs():
+    steps = workflow("release.yml")["jobs"]["version"]["steps"]
+    run = "\n".join(str(s.get("run", "")) for s in steps)
+    assert "--lenient" in run and "GITHUB_REF_TYPE" in run
+    # the tag path still passes --tag, so a tag run never takes the lenient shortcut
+    assert "--tag" in run
