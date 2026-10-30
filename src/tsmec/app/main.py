@@ -30,7 +30,7 @@ from ..checks.rules import ERROR
 from ..logger.channels import load_channels
 from .emulator import EmulatorTab
 from .panels import (BanksDialog, HistoryDialog, WidebandDialog)
-from . import crash, theme, ui9, ui10, ui11, ui12, widgets
+from . import crash, theme, chrome, commands, startpage, hwdialogs, widgets
 from .busy import HardwareBusyWidget
 from . import icons as app_icons
 from .dashboard import Dashboard
@@ -146,7 +146,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.dock.setObjectName("safety_dock")
         self.dock.setWidget(dw)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.dock)
-        self.undo_panel = ui10.HistoryPanel()
+        self.undo_panel = commands.HistoryPanel()
         self.undo_panel.jumped.connect(lambda: (self.tune.refresh_all(), self._title()))
         self.undo_dock = QDockWidget("Undo history", self)
         self.undo_dock.setObjectName("undo_dock")
@@ -172,7 +172,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.tune.point_selected.connect(self.log.show_hits)
         self.dock.raise_()
         self.tune.edited.connect(self.undo_panel.refresh)
-        self.palette_box = ui10.CommandPalette(self, self.commands)
+        self.palette_box = commands.CommandPalette(self, self.commands)
         self.log.notes_getter = lambda: dict(self.tune.notes)
         self.log.known_good_getter = self._is_known_good
         self.analyze.compare.compare_tunes.connect(self._compare_pair)
@@ -241,11 +241,11 @@ class MainWindow(DocumentMixin, QMainWindow):
         self._hw_stopped = False
         self.live: ImageView | None = None   # what the device was last known to hold, against the open tune
         self.ost_label = QLabel("Ostrich: not connected")
-        self.tuning_badge = ui9.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
+        self.tuning_badge = chrome.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
                                       "Turn it off before the final build.")
-        self.ecu_light = ui9.Light("ECU")
-        self.wb_light = ui9.Light("Wideband")
-        self.ost_light = ui9.Light("Ostrich")
+        self.ecu_light = chrome.Light("ECU")
+        self.wb_light = chrome.Light("Wideband")
+        self.ost_light = chrome.Light("Ostrich")
         self.ost_light.clicked.connect(lambda: self.ostrich_menu.popup(self.ost_light.mapToGlobal(
             self.ost_light.rect().topLeft())))
         self.health = QPushButton("Safety checks")
@@ -366,8 +366,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         tm = m.addMenu("Theme")
         from PySide6.QtGui import QActionGroup
         grp = QActionGroup(self)
-        cur = self.settings.value(ui9.THEME_KEY, "system")
-        for key, label in ui9.THEME_LABELS.items():
+        cur = self.settings.value(chrome.THEME_KEY, "system")
+        for key, label in chrome.THEME_LABELS.items():
             a = tm.addAction(label)
             a.setCheckable(True)
             a.setChecked(key == cur)
@@ -460,7 +460,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
         m = self.menuBar().addMenu("&Help")
         act(m, "Open reports folder (hardware checks, crash reports)",
-            lambda: ui12.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
+            lambda: hwdialogs.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
         self.toolbar.addSeparator()
         for a in self.ws_acts.values():
             self.toolbar.addAction(a)
@@ -510,7 +510,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.tune.pin(cur)
 
     def set_theme(self, mode: str):
-        self.settings.setValue(ui9.THEME_KEY, mode)
+        self.settings.setValue(chrome.THEME_KEY, mode)
         theme.apply(QApplication.instance(), mode)
         for a, name in getattr(self, "_icon_acts", []):
             a.setIcon(app_icons.icon(name))      # redrawn in the new text colour
@@ -525,7 +525,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             self._reopen()
 
     def units_dialog(self):
-        dlg = ui9.UnitsDialog(self, self.settings)
+        dlg = chrome.UnitsDialog(self, self.settings)
         if dlg.exec() == QDialog.Accepted:
             self.apply_units()
 
@@ -549,16 +549,16 @@ class MainWindow(DocumentMixin, QMainWindow):
         def go(key):
             self.tabs.setCurrentWidget(self.tune)
             tune.go(key)
-        cmds = ui10.table_commands(tune.cal, go)
+        cmds = commands.table_commands(tune.cal, go)
         if tune.cal:
-            cmds += [ui10.Command(title, kind, lambda k=key: go(k)) for title, kind, key in tune.nav_items()]
-        menu = ui10.menu_commands(self.menuBar())
+            cmds += [commands.Command(title, kind, lambda k=key: go(k)) for title, kind, key in tune.nav_items()]
+        menu = commands.menu_commands(self.menuBar())
         for c in menu:
             if c.action in self._hw_off_actions:       # threaded: the palette lists them; running one must say why
                 what = c.action.text().replace("&", "")
                 c.run = partial(self._hw_unsupported, f'"{what}"')
         cmds += menu
-        cmds += [ui10.Command(f"Tab > {self.tabs.tabText(i)}", "Action", lambda i=i: self.tabs.setCurrentIndex(i))
+        cmds += [commands.Command(f"Tab > {self.tabs.tabText(i)}", "Action", lambda i=i: self.tabs.setCurrentIndex(i))
                  for i in range(self.tabs.count()) if self.tabs.isTabVisible(i)]
         return cmds
 
@@ -645,7 +645,7 @@ class MainWindow(DocumentMixin, QMainWindow):
     def show_start_page(self):
         if self.tune.cal:
             return
-        page = ui11.StartPage(str_list(self.settings.value("recent_cals")), self.settings.value("last_log", ""), [
+        page = startpage.StartPage(str_list(self.settings.value("recent_cals")), self.settings.value("last_log", ""), [
             ("Open a tune...", "An MP Tuner .mpt or .tpl file", self.open_cal),
             ("Open a BIN with a tune as template...", "Read a chip image into a copy of a tune", self.open_bin),
             ("Replay a log...", "Gauges and charts from a saved log",
@@ -676,7 +676,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.log_win.activateWindow()
             return
         self.tabs.removeTab(self.tabs.indexOf(self.log))
-        self.log_win = ui10.PopOut(f"{APP_NAME}: Log", self.log)
+        self.log_win = commands.PopOut(f"{APP_NAME}: Log", self.log)
         self.log_win.closed.connect(self._log_back)
         g = self.settings.value("ui/log_geometry")
         if g:
@@ -753,15 +753,15 @@ class MainWindow(DocumentMixin, QMainWindow):
         found = {"logger": self.settings.value("log_port", ""), "ostrich": self.settings.value("ost_port", "")}
         self._hw_check_open = True       # the background scan mustn't probe the port under test
         try:
-            ui12.HardwareCheckDialog(self, ports, self.tune.cal, chans, found).exec()
+            hwdialogs.HardwareCheckDialog(self, ports, self.tune.cal, chans, found).exec()
         finally:
             self._hw_check_open = False
 
     def actuator_tests(self):
-        from . import ui13
+        from . import actuators
         ports = [self.log.port.itemText(i) for i in range(self.log.port.count())]
         busy = "Stop logging first: the DRB link and the hi-speed logger share the cable." if self.log.src else ""
-        self.actuator_dlg = ui13.ActuatorDialog(self, ports, busy)
+        self.actuator_dlg = actuators.ActuatorDialog(self, ports, busy)
         self.actuator_dlg.show()
 
     # Menu slots. A QAction's triggered(bool) would land in these methods' first optional argument: the
@@ -782,7 +782,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             base, label = kg[0], f"the known-good tune ({kg[1].get('marked', '?')})"
         else:
             base, label = self.tune.saved, "the saved file"
-        return ui12.PreflightDialog(self, action, self.tune.cal, base, label, image).exec() == QDialog.Accepted
+        return hwdialogs.PreflightDialog(self, action, self.tune.cal, base, label, image).exec() == QDialog.Accepted
 
     def _compare_pair(self, a, b):
         dlg = CompareDialog(self, a, b)
@@ -790,10 +790,10 @@ class MainWindow(DocumentMixin, QMainWindow):
 
     def setup_assistant(self) -> bool:
         ports = [self.log.port.itemText(i) for i in range(self.log.port.count())]
-        dlg = ui9.SetupDialog(self, self.settings, ports)
+        dlg = chrome.SetupDialog(self, self.settings, ports)
         if dlg.exec() != QDialog.Accepted:
             return False
-        theme.apply(QApplication.instance(), self.settings.value(ui9.THEME_KEY, "system"))
+        theme.apply(QApplication.instance(), self.settings.value(chrome.THEME_KEY, "system"))
         self.log.refresh_ports()
         self.apply_units()
         return True
@@ -853,7 +853,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             QMessageBox.information(self, "Fault codes", "Set the firmware ASM in File > Settings: the code "
                                     "table and fault list come from it.")
             return
-        from .tools7 import FaultsDialog
+        from .tunetools import FaultsDialog
         rows = self.log.rows
         dlg = FaultsDialog(self, cal, asm, rows[self.log.slider.value()] if rows else self.log.last_vals)
         dlg.exec()
@@ -885,12 +885,12 @@ class MainWindow(DocumentMixin, QMainWindow):
 
     def pump_shot(self):
         if self.tune.cal:
-            from .tools7 import PumpShotDialog
+            from .tunetools import PumpShotDialog
             PumpShotDialog(self, self.tune.cal).exec()
 
     def narrowband(self):
         if self.tune.cal:
-            from .tools7 import NarrowbandDialog
+            from .tunetools import NarrowbandDialog
             dlg = NarrowbandDialog(self, self.tune.cal)
             dlg.exec()
             if dlg.changed:
@@ -902,7 +902,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Copy tables from", "", "Calibrations (*.mpt *.tpl)")
         if not path:
             return
-        from .tools7 import CopyTablesDialog, show_text
+        from .tunetools import CopyTablesDialog, show_text
         try:
             src = CalFile.load(Path(path))
         except Exception as e:
@@ -1638,7 +1638,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         ost = editstate.image_values(cal, bytes(self.live.image))
         names = sorted(editstate.differing(cal, ost))
         if names and choices is None:
-            from .ui15 import OstrichCompareDialog
+            from .ostcompare import OstrichCompareDialog
             dlg = OstrichCompareDialog(self, cal, ost, names)
             if dlg.exec() != QDialog.Accepted:
                 return None
@@ -2553,7 +2553,7 @@ def apply_preferences(app) -> None:
     """Theme, units and heat colours from the saved settings (before any window is built)."""
     from ..cal import units
     s = _settings()
-    theme.apply(app, s.value(ui9.THEME_KEY, "system"))
+    theme.apply(app, s.value(chrome.THEME_KEY, "system"))
     widgets.UNITS = units.load(s)
     widgets.HEAT = str(s.value("ui/heat", True)).lower() not in ("false", "0")
 
@@ -2582,7 +2582,7 @@ def run(argv: list[str] | None = None) -> int:
     if args and Path(args[-1]).suffix.lower() in (".mpt", ".tpl"):
         w._load(args[-1])
     w.show()
-    if not _settings().value(ui9.SETUP_KEY, False):
+    if not _settings().value(chrome.SETUP_KEY, False):
         QTimer.singleShot(0, w.setup_assistant)   # first run only; also under File > Setup assistant
     return app.exec()
 

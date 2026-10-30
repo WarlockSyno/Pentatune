@@ -118,7 +118,7 @@ class LogTab(QWidget):
         rb.setStretch(1, 1)
         self.replay_bar.hide()
         lay.addWidget(self.replay_bar)
-        from .ui15 import HitBar
+        from .ostcompare import HitBar
         self.hitbar = HitBar()
         self.hitbar.jump.connect(lambda i: self.slider.setValue(i))
         self.hitbar.range_changed.connect(self._range)
@@ -189,7 +189,7 @@ class LogTab(QWidget):
         side.addTab(self.autotune, "Fuel")
         side.addTab(self.boost, "Boost")
         side.addTab(self.knock, "Knock")
-        from .tools7 import LearnedPanel
+        from .tunetools import LearnedPanel
         self.learned = LearnedPanel()
         side.addTab(self.learned, "Learned")
         self.side = side

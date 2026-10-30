@@ -193,7 +193,7 @@ class TuneTab(QWidget):
             it.setData(0, Qt.UserRole, "feature:" + f.key)
 
     def _open_feature(self, key: str):
-        from .tools7 import FeaturePage
+        from .tunetools import FeaturePage
         page = FeaturePage(self.cal, key)
         page.jump.connect(self.show_table)
         page.changed.connect(self._changed)

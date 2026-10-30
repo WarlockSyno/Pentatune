@@ -11,7 +11,7 @@ from .. import APP_NAME, __version__
 from ..cal import binimage, meta
 from ..cal.diff import diff
 from ..cal.parser import CalFile
-from . import crash, ui10
+from . import crash, commands
 from .settings import str_list
 from .tunetab import CompareDialog
 
@@ -24,7 +24,7 @@ class DocumentMixin:
         tune = self.tune
         if not self.review_act.isChecked() or not tune.saved or not tune.changed_tables():
             return True
-        dlg = ui10.ReviewDialog(self, tune.saved, tune.cal, meta.revision_notes(tune.cal) is not None)
+        dlg = commands.ReviewDialog(self, tune.saved, tune.cal, meta.revision_notes(tune.cal) is not None)
         dlg.revert.connect(tune._revert)
         if dlg.exec() != QDialog.Accepted:
             return False

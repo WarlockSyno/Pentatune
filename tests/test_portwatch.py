@@ -122,7 +122,7 @@ def test_settings_round_trip(tmp_path):
 def test_window_scan_updates_settings_and_connects_without_picker(monkeypatch):
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
-    from tsmec.app import main, ui9
+    from tsmec.app import main, chrome
     from tsmec import ostrich
     w = main.MainWindow()
     w.review_act.setChecked(False)
@@ -148,12 +148,12 @@ def test_window_scan_updates_settings_and_connects_without_picker(monkeypatch):
         assert probed == []                               # connected: nothing is probed
         w.ostrich_disconnect()
         # setup assistant: Auto-detect is the default; picking a port pins it
-        dlg = ui9.SetupDialog(w, w.settings, ["Simulated data", "/dev/ttyUSB1", "/dev/ttyUSB2"])
+        dlg = chrome.SetupDialog(w, w.settings, ["Simulated data", "/dev/ttyUSB1", "/dev/ttyUSB2"])
         assert dlg.log_port.currentText().startswith("Auto-detect")
         dlg.log_port.setCurrentText("/dev/ttyUSB1")
         dlg.save()
         assert pw.load(w.settings)["log"] == Role("/dev/ttyUSB1", "A506XEZ1", manual=True)
-        dlg = ui9.SetupDialog(w, w.settings, ["/dev/ttyUSB2"])
+        dlg = chrome.SetupDialog(w, w.settings, ["/dev/ttyUSB2"])
         assert dlg.log_port.currentText() == "/dev/ttyUSB1"
         dlg.log_port.setCurrentIndex(0)
         dlg.save()
@@ -178,8 +178,8 @@ def test_tune_opens_without_pyyaml(monkeypatch, car_mpt):
 def test_hardware_check_starts_on_the_found_port():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
-    from tsmec.app import ui12
-    dlg = ui12.HardwareCheckDialog(None, ["Simulated data", "/dev/ttyS4", "/dev/ttyUSB1", "/dev/ttyUSB2"], None, None,
+    from tsmec.app import hwdialogs
+    dlg = hwdialogs.HardwareCheckDialog(None, ["Simulated data", "/dev/ttyS4", "/dev/ttyUSB1", "/dev/ttyUSB2"], None, None,
                                    {"logger": "/dev/ttyUSB2", "ostrich": "/dev/ttyUSB1"})
     assert dlg.port.currentText() == "/dev/ttyUSB2"
     dlg.what.setCurrentIndex(dlg.what.findData("ostrich"))
