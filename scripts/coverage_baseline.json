@@ -22,7 +22,7 @@
     "src/tsmec/app/keepawake.py": 49.02,
     "src/tsmec/app/livedata.py": 100.0,
     "src/tsmec/app/loganalysis.py": 73.29,
-    "src/tsmec/app/main.py": 69.59,
+    "src/tsmec/app/main.py": 80.25,
     "src/tsmec/app/panels.py": 73.38,
     "src/tsmec/app/theme.py": 96.55,
     "src/tsmec/app/tools7.py": 51.3,
@@ -109,7 +109,8 @@
     "src/tsmec/logger/wideband.py": 90.82,
     "src/tsmec/onerom.py": 77.6,
     "src/tsmec/ostrich.py": 88.19,
-    "src/tsmec/portwatch.py": 85.83
+    "src/tsmec/portwatch.py": 85.83,
+    "src/tsmec/app/logtab.py": 65.71
   },
   "meta": {
     "coverage": "7.16.2",
