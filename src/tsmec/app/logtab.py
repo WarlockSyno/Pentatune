@@ -19,6 +19,7 @@ from ..logger.sources import SerialSource, SimulatedSource
 from .dashboard import Dashboard
 from .panels import BoostPanel, DynoView, KnockPanel, WatchdogPanel
 from .settings import _settings, str_list
+from .tunetab import AutoTunePanel
 from .widgets import GridView, StripChart
 
 # ---------------------------------------------------------------- Log
@@ -174,7 +175,6 @@ class LogTab(QWidget):
         self.values.setHorizontalHeaderLabels(["Channel", "Value"])
         self.values.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.values.setEditTriggers(QTableWidget.NoEditTriggers)
-        from .main import AutoTunePanel      # slice 2 moves it to .tunetab; deferred until then
         self.autotune = AutoTunePanel()
         self.autotune.run_log.clicked.connect(self._autotune_log)
         self.watchdog = WatchdogPanel()
