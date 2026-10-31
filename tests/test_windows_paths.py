@@ -28,7 +28,7 @@ def test_atomic_write_reports_failure_when_the_target_is_held_open(tmp_path):
     with open(target, "rb") as held:          # no FILE_SHARE_DELETE on Windows
         with pytest.raises(OSError):
             atomic_write(target, b"edited")
-    assert held.read() == b"original"
+        assert held.read() == b"original"     # while the handle is still open
     assert target.read_bytes() == b"original"
     leftovers = [p.name for p in tmp_path.iterdir() if p.name != "tune.bin"]
     assert leftovers == []
