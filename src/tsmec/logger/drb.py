@@ -29,6 +29,11 @@ CMD_CLEAR = 0x17
 CLEAR_COUNT = 0x19            # BitFlags_4e must pass 0x18
 ERASED = 0xE0
 COUNTING = 0xFF
+REPEAT_SETTLE = 0.05          # > 2 main-loop passes: any in-flight answer-repeat
+                              # lands inside this window and the second flush drops it
+ECHO_DRAIN = 0.03             # the two command echoes land within ~2 loop passes
+LIVENESS_WINDOW = 0.15        # ~13 repeat periods: the stream's flip shows here
+READ_SLICE = 0.02             # per-read cap used inside the bounded windows below
 
 
 @dataclass(frozen=True)
@@ -63,9 +68,11 @@ BY_SUB = {t.sub: t for t in TESTS}
 class Drb:
     """The low-speed DRB link. `port` is pyserial-like (or SimulatedEcu)."""
 
-    def __init__(self, port, settle: float = 0.15):
+    def __init__(self, port, settle: float = 0.15,
+                 repeat_settle: float = REPEAT_SETTLE):
         self.port = port
         self.settle = settle
+        self.repeat_settle = repeat_settle
         self.port.baudrate = LOW_BAUD
 
     def _send(self, b: int):
@@ -83,14 +90,82 @@ class Drb:
         return r[0]
 
     def actuator(self, sub: int) -> bool:
-        """Start (or keep going) sub-test `sub`; 0 stops. True if the ECU took it."""
-        self.port.reset_input_buffer()
-        self._send(CMD_ATM)
-        self._send(sub)
-        a = self._answer()
-        time.sleep(self.settle)
-        self.port.reset_input_buffer()     # it repeats the answer every loop while the test runs
-        return a == sub if sub else True
+        """Start (or keep going) sub-test `sub`; 0 stops. True if the ECU took it.
+
+        The ECU repeats its answer byte every ~11 ms loop while a test runs, and
+        keeps repeating the idle 0x00 for a while after a stop, so a stale
+        repeat can land between a flush and this command's echo. Each attempt
+        flushes, waits one repeat period, flushes again, and a repeat that
+        still slips through fails the echo check into a bounded retry.
+        Observed on the car 2026-10-30; the retry never sends the sub-test
+        twice to the ECU without a fresh 0x13 in front of it."""
+        last: LinkError | None = None
+        for _ in range(3):
+            self.port.reset_input_buffer()
+            time.sleep(self.repeat_settle)     # an in-flight repeat lands...
+            self.port.reset_input_buffer()     # ...and the second flush drops it
+            try:
+                self._send(CMD_ATM)
+                self._send(sub)
+            except LinkError as e:
+                last = e
+                continue
+            a = self._answer()
+            time.sleep(self.settle)
+            self.port.reset_input_buffer()     # it repeats the answer every loop while the test runs
+            return a == sub if sub else True
+        assert last is not None
+        raise last
+
+    def _read_window(self, cap: float) -> bytes:
+        """Everything the port delivers within `cap` seconds, then stop.
+
+        A bounded drain. After a stop the ECU can keep repeating idle 0x00 for
+        minutes (836 bytes seen in an 8 s window once), so nothing here may
+        wait for the line to go quiet. The port's read timeout is temporarily
+        shortened so a single blocked read cannot blow the cap."""
+        old = getattr(self.port, "timeout", None)
+        try:
+            self.port.timeout = READ_SLICE
+            deadline = time.monotonic() + cap
+            out = bytearray()
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                r = self.port.read(1)
+                if r:
+                    out += r
+                else:
+                    time.sleep(min(READ_SLICE, left))    # nothing there: pace the poll
+            return bytes(out)
+        finally:
+            self.port.timeout = old
+
+    def keep_alive(self, sub: int) -> bool:
+        """Re-send the running sub-test `sub` and report whether the ECU still
+        runs it, judged by the repeat-stream content instead of the echo.
+
+        While a test latches, the ECU repeats the active sub byte every ~11 ms
+        loop, so the strict first-byte echo check loses the race on every
+        attempt (live 2026-11-01: 'echo of 0x13 came back as 0x09' three times
+        in a row). This path never checks echoes. It sends the split pair (a
+        back-to-back 0x13+sub burst loses the sub byte: measured on the car,
+        10 failed stops, then the split send landed first try), drains the
+        command echoes with a bounded read, then watches the repeat stream:
+        the sub byte appearing means the ECU took or re-took the test (True),
+        only idle 0x00 repeats means it expired or refused (False). A window
+        with no bytes at all raises LinkError: that is a dead link, not a
+        released test."""
+        self._read_window(self.repeat_settle)          # bounded drain ahead of the send
+        self.port.write(bytes([CMD_ATM]))
+        time.sleep(self.repeat_settle)                 # split send: separate loop windows
+        self.port.write(bytes([sub]))
+        self._read_window(ECHO_DRAIN)                  # drop the echoes, keep the verdict honest
+        stream = self._read_window(LIVENESS_WINDOW)
+        if not stream:
+            raise LinkError(f"no response to the {sub:#04x} keep-alive: key on? cable? logger stopped?")
+        return sub in stream
 
     def stop(self):
         self.actuator(0)

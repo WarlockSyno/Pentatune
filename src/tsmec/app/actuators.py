@@ -120,9 +120,16 @@ class ActuatorDialog(QDialog):
         if not self.running:
             return
         try:
-            self._open().actuator(self.running)
+            alive = self._open().keep_alive(self.running)
         except Exception as e:
             self._fail(e)
+            return
+        if not alive:
+            # the repeat stream carries only idle 0x00: the ECU expired or refused the test
+            self.running = 0
+            self.timer.stop()
+            self._say("The ECU is no longer running the test.", "warn")
+            self._buttons()
 
     def stop(self):
         self.timer.stop()
