@@ -1,7 +1,7 @@
 # Interrupt-race candidates: demonstrations and clearances
 
-Ticket 01 (.scratch/interrupt-races). The four candidates the shared-state lint
-flagged in T-SMEC v19, each settled on the ticket-04 board model: the real image
+Ticket 01 (.scratch/interrupt-races). The interrupt-race candidates flagged by
+shared-state lint in T-SMEC v19, settled on the ticket-04 board model: the real image
 on `Chip`, the interrupt injected at an exact instruction boundary, the
 interleaving captured as it happened. Demonstrations live in
 `src/tsmec/emu/races.py`, tests in `tests/test_race_candidates.py`, verdicts in
@@ -48,7 +48,7 @@ IncrementLoopCounters_MM, or have the ISR set a "reset pending" byte that main
 honours instead of writing the counter directly; either closes the window
 without changing the semantics.
 
-## Candidate 2: Pattern_SparkCut (LaunchControl_Off $D337 vs the ISR rotation) - CONFIRMED
+## Candidate 2: Pattern_SparkCut (LaunchControl_Off $D337 vs the ISR rotation) - STOCK CONFIRMED / PATCHED CLEARED
 
 Interleaving (captured, `candidate2_sparkcut_lost_reload`):
 
@@ -80,11 +80,40 @@ tenths of a percent per Off pass; a handful of Off passes per staging event
 makes the race plausible over a season of launches. It self-heals at the next
 pattern reload. Matters for consistent launches, not for safety.
 
-Fix (not implemented): `sei`/`cli` around the clr/bset pair in LaunchControl_Off
-(latency cost: a few cycles of masked distributor edges), or make the pattern
-owned exclusively by the ISR - main sets a request flag and the ISR applies the
-all-ones pattern on its next entry, so the pair (counter, pattern) is never
-torn.
+**Accepted fix (decision record 2026-11-01): consistency check / reload gate before
+using the spark-cut pattern.** The image loaded from the stock fixture is patched
+in memory at test time only. A four-byte trampoline at $D37F enters the unused
+$D4EA ROM cave. The gate preserves the existing zero-counter reload path and
+also sends a nonzero counter with the impossible all-ones pattern ($FF) through
+the existing `SetBaseandPattern` table reload. The poisoned pattern is therefore
+never rotated. The fixture is not modified; the patch asserts stock bytes at the
+site and in the cave before applying.
+
+**Replay proof (`test_candidate2_off_pass_erases_the_isr_reloaded_cut_pattern`):**
+
+| Image | race verdict | post-interleave state | four following cylinder events (AllowSpark) |
+|---|---|---|---|
+| stock | CONFIRMED | counter 4, pattern $FF | [2, 2, 2, 2] (all four fire; the intended three cuts are lost) |
+| patched | CLEARED | counter 4, pattern $FF until the next edge | [0, 0, 2, 0] (three cuts, one fire; $FF is reloaded before use) |
+| stock control | control | fresh table pattern $40, base 4 | [0, 2, 0, 0] (three cuts, one fire) |
+| patched control | control | same table reload path | three cuts, one fire |
+
+The repaired race matches the control's cut count and differs only by a one-event
+phase shift: the gate reloads the bad pattern on the first event, just as the
+ordinary zero-counter path reloads and returns without rotating that event. The
+next three events consume the table pattern. Deterministic replay compares both
+stock and patched images; the test also proves that only the site/cave bytes
+differ from stock. The static candidate verdict is now CLEARED for the patched
+image; the stock repro remains CONFIRMED as the before-fix proof.
+
+**Playbook proof level: intended.** The measured stock golden check passes all five
+pairs: `5 of 5 identical`, Python assembler, with only the standard checksum
+bytes masked ($800C and $FF50). The golden gate assembles the unpatched source;
+the replay separately compares each test-time patched image with stock and
+proves no differing byte outside the $D37F site and $D4EA cave. Intended
+behavioral difference: the race no longer permits four consecutive fires;
+table-selected three-of-four cutting is restored, with a one-event phase shift
+during the recovery edge.
 
 ## Candidate 3: EngineRpm_HB / InjectorPulsewidth_HB / DwellTime_HB - torn half-word CLEARED, InjectorPulsewidth two-writer CONFIRMED
 
@@ -195,7 +224,7 @@ once per start-to-run transition. No fuel, spark or protection consequence.
 Fix decision parked with the owner alongside the other confirmed firmware
 races (interrupt-races 02): firmware is out of scope for the suite.
 
-## Candidate 6: DesiredNewAisPosition (spark-scatter adjust $C583 vs the decel kick's +2 store $95AF) - CONFIRMED
+## Candidate 6: DesiredNewAisPosition (spark-scatter adjust $C583 vs the decel kick's +2 store $95AF) - STOCK CONFIRMED / PATCHED CLEARED
 
 Added 2026-10-30 (interrupt-races 04). Per spark event, `HandleSparkScatter`
 ($C502 entry, reached from the spark ISR after the advance calc) can adjust
@@ -230,12 +259,42 @@ branches away at the `bvc`. The kick fires only when `Counter_MainLoop &
 but the same two-writer shape exists on every AIS-control write while the mod
 is armed. Replays bit-for-bit identically.
 
-Real-world meaning: one scatter idle correction lost per collision; the closed
-AIS loop reschedules, so the consequence is one control round of idle wobble at
-worst. Document-only; the fix decision parks with the owner (firmware out of
-scope). The triage's second (lint-invisible) writer on this byte — the AIS
-step-move idiom at L1944-1953 — shares the mechanism and stays tagged until
-separately demonstrated.
+**Accepted fix (decision record 2026-11-01): read-modify-write on the AIS byte
+in the decel kick.** The test-time image patch replaces the four bytes at
+$95AD (`adda #2; staa $95`) with a jump to free ROM at $D4FA. The cave performs
+`bset $95,#$02` (one atomic read-modify-write), reloads A from
+`DesiredNewAisPosition`, and jumps back to the existing `staa $0D` at $95B1,
+preserving the kick's Current := Desired behavior. The gate above the patch site
+has already proved the desired and current bytes are zero; if the ISR's +1
+correction lands first, BSET produces 3 instead of overwriting it with 2. The
+patch asserts the stock bytes and free cave before writing; no fixture or
+checked-in binary is changed.
+
+**Replay proof (`test_candidate6_scatter_ais_target_lost_to_decel_kick`):**
+
+| Image | race verdict | captured AIS writes at the boundary | final DesiredNewAisPosition |
+|---|---|---|---|
+| stock | CONFIRMED | ISR correction 0→1; blind kick store 1→2 | 2 (correction lost), control = 3 |
+| patched | CLEARED | ISR correction 0→1; atomic BSET 1→3; Current := 3 | 3 (correction preserved), control = 3 |
+
+The same instruction-boundary edge is used for both images; the stock run is
+still CONFIRMED and the patched run is CLEARED. The decoded write watch verifies
+the writers and order, and the replay test asserts exact final values plus a
+stock/patched byte diff limited to the $95AD site and $D4FA cave. The patched
+trace's final `staa $0D` confirms Current tracks the resulting target. The
+repro specifically proves the edge before the kick's RMW store; the second
+lint-invisible idiom noted at L1944-1953 is not changed or promoted by this
+repro.
+
+**Playbook proof level: intended.** The measured stock golden check passes all five
+pairs: `5 of 5 identical`, Python assembler, with only the standard checksum
+bytes masked ($800C and $FF50). The golden gate assembles the unpatched source;
+the replay separately proves that the derived image differs from stock only at
+the $95AD site and $D4FA cave. Intended behavioral difference: the patched race
+yields DesiredNewAisPosition = 3 rather than 2, retaining the ISR's +1 scatter
+correction in the kicked target. The stock image remains unmodified, and its
+confirmed replay remains in the same test.
+
 
 ## Candidate 7: DRBSerialMode (logger 0xFE handback vs the DRB poller's five whole-byte stores) - CLEARED
 

@@ -1,13 +1,14 @@
 {
- "note": "verdicts sidecar for lint_baseline.json, written by the interrupt-races ticket; the baseline itself is untouched. Keyed by routine|addr|var|kind. See tests/race_candidates_report.md 2026-10-29: complete - all 238 findings carry verdicts (14 proven/cleared from candidates 1-4, 224 classified from the static access census). Reason convention: L#### = line number in tests/fixtures/T-SMEC_v19.asm; full census and method in .scratch/shared-state-triage/triage-report.md. Candidates 5-8 are static leads, filed as interrupt-races tickets 03-06, not yet demonstrated.",
+ "note": "verdicts sidecar for lint_baseline.json, written by the interrupt-races ticket; the baseline itself is untouched. Keyed by routine|addr|var|kind. See tests/race_candidates_report.md 2026-11-01: all 238 findings carry verdicts (14 proven/cleared from candidates 1-4, 224 classified from the static access census). Reason convention: L#### = line number in tests/fixtures/T-SMEC_v19.asm; full census and method in .scratch/shared-state-triage/triage-report.md. Candidates 5-8 were later investigated; 5 and 8 remain CONFIRMED and DEFERRED, 6 is CLEARED by the accepted read-modify-write fix, and 7 is cleared by guard exclusion. Candidate 2 is CLEARED by the accepted spark-cut pattern reload gate. Stock fixture images remain unchanged; fixes are derived in memory in the replay tests.",
  "candidates": {
   "candidate-1-keyon-engine-running-time": "CONFIRMED",
-  "candidate-2-pattern-sparkcut": "CONFIRMED",
+  "candidate-2-pattern-sparkcut": "CLEARED",
   "candidate-3-word-two-writer": "CONFIRMED",
   "candidate-4-oc1-flag-rmws": "CLEARED",
   "candidate-5-counter-mainloop-start-reset": "CONFIRMED",
   "candidate-8-pte-pulsewidth-start-clear": "CONFIRMED",
-  "candidate-6-desired-ais-spark-scatter-clamp": "CONFIRMED"
+  "candidate-6-desired-ais-spark-scatter-clamp": "CLEARED",
+  "candidate-7-drb-serial-handback": "CLEARED"
  },
  "verdicts": {
   "IncrementLoopCounters_MM|0xCB8A|KeyOnOrEngineRunningTime|read-modify-write": {
@@ -18,9 +19,9 @@
   },
   "LaunchControl_MM|0xD337|Pattern_SparkCut|read-modify-write": {
    "candidate": "candidate-2-pattern-sparkcut",
-   "verdict": "CONFIRMED",
+   "verdict": "CLEARED",
    "test": "test_candidate2_off_pass_erases_the_isr_reloaded_cut_pattern",
-   "evidence": "demonstrated: edge in the $D334..$D337 clr/bset window erases the ISR's reloaded pattern; poisoned {counter=base, pattern=$FF}"
+   "evidence": "stock: race reproduces, with {counter=base, pattern=$FF} and all four rotations firing; patched: the reload gate catches $FF before use, reloads the table pattern, and three of four rotations are cut as intended (phase one event later than the control); test-time image patch only"
   },
   "CALCULATE_RPM_SPEED_AND|0xCBC0|EngineRpm_HB|16-bit write": {
    "candidate": "candidate-3-word-two-writer",
@@ -179,11 +180,11 @@
    "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
   },
   "KickUpAisBy2DuringDecel_MM|0x95A7|DesiredNewAisPosition|read-modify-write": {
-   "verdict": "CONFIRMED",
-   "reason": "credited main idiom L1988-1992 (decel kick) races the distributor ISR's clamp store in HandleSparkScatter (L8094-8100, per spark event); an edge inside the idiom window loses the ISR's AIS target, and the census also found an invisible second idiom on the same byte (L1944-1953, branch-target split)",
+   "verdict": "CLEARED",
+   "reason": "accepted fix (decision record 2026-11-01): test-time image patch replaces the blind +2 store with one atomic bset DesiredNewAisPosition,#$02 read-modify-write; the kick's guard proves both AIS bytes are zero, so if the ISR's scatter correction lands first (1), BSET incorporates it (3) instead of overwriting it with 2",
    "candidate": "candidate-6-desired-ais-spark-scatter-clamp",
    "test": "test_candidate6_scatter_ais_target_lost_to_decel_kick",
-   "evidence": "demonstrated 2026-10-30: edge inside the decel-kick idiom; the ISR's spark-scatter correction ($C583, one step) is erased by the kick's +2 (after=2, control=3); one AIS control round, document-only"
+   "evidence": "stock: race reproduces, after=2/control=3; patched: same boundary yields desired=3 with the scatter correction preserved and current=3; test-time image patch only"
   },
   "KickUpAisBy2DuringDecel_MM|0x95B3|BitFlags_51|read-modify-write": {
    "verdict": "benign",
