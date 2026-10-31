@@ -165,3 +165,135 @@ Real-world meaning: none - the flagged OC1 flag accesses are false positives
 of "exposed does not mean splittable". No fix needed; the finding stays in the
 baseline (the lint is deliberately conservative) with the clearance recorded in
 the sidecar.
+
+## Candidate 5: Counter_MainLoop (inc $CB7F vs the start-to-run reset $BC57) - CONFIRMED
+
+Added 2026-10-30 (interrupt-races 03; the second shared-state lint pass). The
+start-to-run block in the distributor ISR zeroes `KeyOnOrEngineRunningTime`
+(candidate 1) and then `Counter_MainLoop` on the very next store, and main's
+`inc Counter_MainLoop` ($CB7F) is the FIRST instruction of
+`IncrementLoopCounters_MM`. Exactly the confirmed candidate-1 mechanism, one
+store over.
+
+Interleaving (captured, `candidate5_counter_mainloop_start_reset`):
+
+| step | context | pc | what | effect |
+|---|---|---|---|---|
+| 1 | main | call site | boundary | `jsr IncrementLoopCounters_MM` in flight |
+| 2 | IC1 | $CB7F | dispatch | distributor falling edge, start-to-run |
+| 3 | IC1 | $BC57 | `staa $80` | the ISR's phase reset: 0x40 -> 0x00 |
+| 4 | main | $CB7F | `inc $80` | lands on the reset: 0x00 -> 0x01 |
+
+Control: the same edge injected one instruction later (after the inc) leaves
+0x00 as the final value. Race replays bit-for-bit identical
+(`test_demonstrations_replay_identically` now covers it).
+
+Real-world meaning: cosmetic but real. The counter reading 1 instead of 0
+shifts the loop-schedule phase (the A2D channel rotation's `bita #0x03` at
+L7418 and every other `Counter_MainLoop`-gated branch) by one 10.75 ms pass,
+once per start-to-run transition. No fuel, spark or protection consequence.
+Fix decision parked with the owner alongside the other confirmed firmware
+races (interrupt-races 02): firmware is out of scope for the suite.
+
+## Candidate 6: DesiredNewAisPosition (spark-scatter adjust $C583 vs the decel kick's +2 store $95AF) - CONFIRMED
+
+Added 2026-10-30 (interrupt-races 04). Per spark event, `HandleSparkScatter`
+($C502 entry, reached from the spark ISR after the advance calc) can adjust
+`DesiredNewAisPosition` through the fine-tune clamp (`SaveDesiredAisPosition`,
+$C583 `staa $95`), the T-SMEC spark-scatter idle-control mod; main's stock
+decel kick (`KickUpAisBy2DuringDecel_MM`, entry $9595) stores its +2 target
+into the same byte ($95AF `staa $95`, after `ldaa/oraa` both-zero checks). The
+sidecar flags the idiom's read site ($95A7).
+
+Interleaving (captured by the write watch, `candidate6_scatter_ais_target_lost_to_decel_kick`):
+
+| step | context | pc | what | effect |
+|---|---|---|---|---|
+| 1 | main | $95AD | boundary | one instruction short of the kick's staa |
+| 2 | IC1 | $C583 | dispatch | distributor falling edge, spark event |
+| 3 | IC1 | $C583 | `staa $95` | the scatter correction: one AIS step (0x01) |
+| 4 | main | $95AF | `staa $95` | the decel kick erases it: +2 |
+
+Control: the same edge parked past both kick stores (the ISR adjusts only when
+desired equals current) lands the correction on top — watch captures 0x02, 0x02
+then the ISR's 0x03, and 3 is the final value.
+
+Steering notes (all demonstrated on the board model): the engine-running pass
+dirties every ISR gate RAM byte between park and boundary (off-idle $4F.0x80,
+fall-to-idle $50.0x04, AIS change-gear + feedback timer, the pulse-overflow
+count over SSIPRD 51, the filtered coolant, the idle targets), so the boundary
+restores them before the edge; rpm is held BELOW the idle target so the scatter
+lookup walks the SPKADD advance table — the SPKRET retard path returns a
+negative correction that can never V-overflow a positive scatter add and always
+branches away at the `bvc`. The kick fires only when `Counter_MainLoop &
+0x7F == 0` and both AIS bytes are zero, so this collision is rare in service —
+but the same two-writer shape exists on every AIS-control write while the mod
+is armed. Replays bit-for-bit identically.
+
+Real-world meaning: one scatter idle correction lost per collision; the closed
+AIS loop reschedules, so the consequence is one control round of idle wobble at
+worst. Document-only; the fix decision parks with the owner (firmware out of
+scope). The triage's second (lint-invisible) writer on this byte — the AIS
+step-move idiom at L1944-1953 — shares the mechanism and stays tagged until
+separately demonstrated.
+
+## Candidate 7: DRBSerialMode (logger 0xFE handback vs the DRB poller's five whole-byte stores) - CLEARED
+
+Added 2026-10-30 (interrupt-races 05). The triage feared that a stale
+whole-byte `DRBSerialMode` store (the DRB poller's five `stab $be` sites,
+$9DA2/$9DB8/$9DE0/$9DEB/$9DF0) landing after the logger's 0xFE handback
+(`bclr $be,#$B0` at $9177, in the OC1 AIS-drive routine's serial block) would
+resurrect the FastSerial/TestType bits and hang the logger-to-DRB handback.
+
+**Cleared by structural exclusion, demonstrated dynamically.** The handback's
+own gate (the `brclr $be,#$80` at $9158) and the poller's guard (the
+`bitb #$C0` at $9D79) are complementary on the FastSerial bit:
+
+- the handback only fires while FastSerial is set — exactly when the poller's
+  guard early-exits and none of the five stores can execute;
+- once the handback clears the byte, every poller read sees the cleared value,
+  so no store can carry the cleared bits.
+
+Walked on the board model with one 0xFE fed through the model's serial input
+(`feed_serial`) and nine passes recorded: the bclr fired exactly once (0xB1 →
+0x01, the counter bits kept), no poller store executed inside the handback
+window (the first store lands ~2900 steps later), and no `DRBSerialMode` write
+after the handback carried any of the cleared bits — the byte ends at 0x03
+(counter ticking, mode bits clear). The five store addresses in the image match
+the triage's exactly, and the walk replays bit-for-bit identically.
+
+The triage's FastSerial-resurrection framing overstated the reachable harm: the
+poller cannot touch the byte while the logger owns it, so the stale value it
+could store is always the post-handback one. Diagnostic-session blast radius:
+none demonstrated. Verdict: CLEARED (guard/gate mutual exclusion on
+FastSerial), with the single-bit findings on this byte already benign.
+
+## Candidate 8: Pulsewidth_PartThrottleEnrichment (start-to-run clear $BC59/$BC5B vs main's word stores $B950/$AAEC) - CONFIRMED (TransFuel store)
+
+Added 2026-10-30 (interrupt-races 06; the second shared-state lint pass). The
+same start-to-run block as candidate 5, two stores further down: after the
+counter reset the ISR zeroes the PTE pulsewidth word ($BC59 `staa $7b`, $BC5B
+`staa $7c`), while main stores its computed transient-fuel word in two places
+($B950 std $7b in the TransFuel tail, $AAEC std $7b in the start calc).
+
+Interleaving (captured, `candidate8_pte_clear_erased_by_stale_word`, raced at
+the $B950 TransFuel store):
+
+| step | context | pc | what | effect |
+|---|---|---|---|---|
+| 1 | main | $B94E | boundary | one instruction short of the std |
+| 2 | IC1 | $B950 | dispatch | distributor falling edge, start-to-run |
+| 3 | IC1 | $BC59 | `staa $7b` | the ISR's clear: HB 0x00 |
+| 4 | IC1 | $BC5B | `staa $7c` | the ISR's clear: LB 0x00 |
+| 5 | main | $B950 | `std $7b` | the stale word erases the clear: 0x1234 |
+
+Control: the same edge after the std leaves 0x0000 as the final value. The
+stale word is a forged register pair (0x1234) so the erased value is visible
+regardless of what the cal computes at this state. Replays bit-for-bit
+identically.
+
+Real-world meaning: one transient-fuel recompute carries stale enrichment for
+one 10.75 ms pass, once per start-to-run transition; the next recompute
+overwrites it (self-healing). Document-only; the fix decision parks with the
+owner (firmware out of scope). The $AAEC start-calc store shares the mechanism
+and stays tagged until separately demonstrated.

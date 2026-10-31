@@ -29,6 +29,8 @@ CMD_CLEAR = 0x17
 CLEAR_COUNT = 0x19            # BitFlags_4e must pass 0x18
 ERASED = 0xE0
 COUNTING = 0xFF
+REPEAT_SETTLE = 0.05          # > 2 main-loop passes: any in-flight answer-repeat
+                              # lands inside this window and the second flush drops it
 
 
 @dataclass(frozen=True)
@@ -63,9 +65,11 @@ BY_SUB = {t.sub: t for t in TESTS}
 class Drb:
     """The low-speed DRB link. `port` is pyserial-like (or SimulatedEcu)."""
 
-    def __init__(self, port, settle: float = 0.15):
+    def __init__(self, port, settle: float = 0.15,
+                 repeat_settle: float = REPEAT_SETTLE):
         self.port = port
         self.settle = settle
+        self.repeat_settle = repeat_settle
         self.port.baudrate = LOW_BAUD
 
     def _send(self, b: int):
@@ -83,14 +87,32 @@ class Drb:
         return r[0]
 
     def actuator(self, sub: int) -> bool:
-        """Start (or keep going) sub-test `sub`; 0 stops. True if the ECU took it."""
-        self.port.reset_input_buffer()
-        self._send(CMD_ATM)
-        self._send(sub)
-        a = self._answer()
-        time.sleep(self.settle)
-        self.port.reset_input_buffer()     # it repeats the answer every loop while the test runs
-        return a == sub if sub else True
+        """Start (or keep going) sub-test `sub`; 0 stops. True if the ECU took it.
+
+        The ECU repeats its answer byte every ~11 ms loop while a test runs, and
+        keeps repeating the idle 0x00 for a while after a stop, so a stale
+        repeat can land between a flush and this command's echo. Each attempt
+        flushes, waits one repeat period, flushes again, and a repeat that
+        still slips through fails the echo check into a bounded retry.
+        Observed on the car 2026-10-30; the retry never sends the sub-test
+        twice to the ECU without a fresh 0x13 in front of it."""
+        last: LinkError | None = None
+        for _ in range(3):
+            self.port.reset_input_buffer()
+            time.sleep(self.repeat_settle)     # an in-flight repeat lands...
+            self.port.reset_input_buffer()     # ...and the second flush drops it
+            try:
+                self._send(CMD_ATM)
+                self._send(sub)
+            except LinkError as e:
+                last = e
+                continue
+            a = self._answer()
+            time.sleep(self.settle)
+            self.port.reset_input_buffer()     # it repeats the answer every loop while the test runs
+            return a == sub if sub else True
+        assert last is not None
+        raise last
 
     def stop(self):
         self.actuator(0)

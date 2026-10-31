@@ -90,7 +90,10 @@ def test_key_on_runs_from_reset_and_writes_a_trace(fw, scs, tmp_path):
     assert result.worst_loop_us == max(r["loop_us"] for r in result.rows)
     assert result.worst_stack == max(r["stack_bytes"] for r in result.rows)
     assert codes(result) == set()                  # nothing induced at key-on
-    assert result.rows[0]["inj_pw_raw"] > 0        # the key-on prime pulse
+    # the polled loop baseline (raw 6862, ~5023 us), not the prime: the key-on
+    # prime is a transient boot-time write, invisible in polled loop traces
+    # (hardware-checked 2026-10-30, ticket bench-validation 02)
+    assert result.rows[0]["inj_pw_raw"] > 0
     assert any("no distributor edges" in n for n in result.notes)
 
 
@@ -313,3 +316,52 @@ def test_rom_layout_map_describes_the_image(fw):
     assert layout["calibration"][1] > 0x8000 and layout["code_bytes"] > 0
     assert "38" in layout["stack"] and "0xDA" in layout["stack"]
     assert check_budgets([], fw) == []             # the layout gates hold
+
+
+def _boot_pairs(cal):
+    """Boot the real firmware on the bring_up feeds and return the ordered
+    InjectorPulsewidth HB/LB store pairs since reset, as 16-bit values."""
+    from tsmec.emu.hardware import Chip
+
+    fw = Firmware(ASM, cal)
+    chip = Chip(fw.image, fw.symbols)
+    chip.validate_vectors()
+    chip.feed_ad(1, 0xC2)                 # the boot() battery/warm feeds
+    chip.feed_ad(2, 0x26)
+    chip.feed_ad(3, 0x30)
+    chip.feed_ad(4, 0x90)
+    chip.feed_ad(7, 0x50)
+    chip.run_steps(1, start=chip._vector_target("RESET"))
+    chip.run_loops(fw.addr("MainProgramLoop"), 6)
+    hb, lb = fw.addr("InjectorPulsewidth_HB"), fw.addr("InjectorPulsewidth_LB")
+    pairs, pending = [], None
+    for a, v in chip.cpu.writes:
+        if a == hb:
+            pending = v
+        elif a == lb and pending is not None:
+            pairs.append((pending << 8) | v)
+            pending = None
+    return pairs
+
+
+@needs_asm
+def test_boot_writes_the_key_on_prime_then_the_loop_baseline():
+    """The key-on prime is a transient boot write, not a polled value: boot
+    stores the battery-compensated table pulse (raw 3500 on this cal at the
+    0xC2 battery feed) into InjectorPulsewidth_HB/LB after the init's zero
+    store. With the PRSHOT pulse zeroed that store is 0 - the A/B that proves
+    which write is which (hardware-checked 2026-10-30, bench 02; the loop
+    baseline the prime is later overwritten by only appears once the
+    engine-running paths see distributor edges, which this boot capture
+    deliberately does not script)."""
+    pairs = _boot_pairs(CalFile.load(CAL))
+    assert pairs[0] == 0                              # the init zero store
+    assert pairs[1] == 3500                           # the prime shot
+
+    cal = CalFile.load(CAL)
+    t = cal.by_name["PRSHOT"]
+    for idx in (2, 3, 4, 6, 7, 8, 10, 11, 12, 14):    # the four PW bytes + three slopes
+        cal.set_raw(t, idx, 0)
+    nop = _boot_pairs(cal)
+    assert nop[0] == 0                                # the init zero store
+    assert nop[1] == 0                                # the prime store is zero

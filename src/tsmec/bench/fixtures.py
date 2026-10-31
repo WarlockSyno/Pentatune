@@ -36,7 +36,7 @@ ENCODINGS = ("hex", "base64", "ascii", "transcript")
 # device -> the capture formats replay knows how to push through a parser
 FORMATS = {
     "logger": ("ram", "transcript"),
-    "ostrich": ("image", "read"),
+    "ostrich": ("image", "read", "transcript"),
     "wideband": ("aem", "innovate"),
     "drb": ("transcript",),
     "rbcp": ("frames",),

@@ -184,13 +184,12 @@ def replay_logger(fx: Fixture) -> dict:
 
 
 def replay_ostrich(fx: Fixture) -> dict:
-    """Load a recorded image into `SimulatedOstrich` and read it back through `Ostrich`."""
+    """Load a recorded image into `SimulatedOstrich` and read it back through `Ostrich`,
+    or replay a recorded retry-ladder transcript through the real driver."""
     caps = fx.of("ostrich")
     if not caps:
         raise FixtureError(f"{fx.label}: no Ostrich captures to replay")
     images = [c for c in caps if c.format == "image"]
-    if not images:
-        raise FixtureError(f"{fx.label}: Ostrich replay needs a full (32K) image capture")
     out: dict = {"captures": []}
     for cap in images:
         sim = SimulatedOstrich(cap.data)
@@ -215,13 +214,33 @@ def replay_ostrich(fx: Fixture) -> dict:
         out.update({"image": True, "checksum": True,
                     "reset_vector": checksum.reset_vector(cap.data),
                     "bytes": len(cap.data), "captures": [cap.name]})
-    dev = Ostrich(SimulatedOstrich(images[0].data))
-    for small in caps:
-        if small.format != "read":
+    dev = Ostrich(SimulatedOstrich(images[0].data)) if images else None
+    if dev is not None:
+        for small in caps:
+            if small.format != "read":
+                continue
+            _eq(dev.read(small.address, len(small.data)), small.data,
+                f"{small.name}: Ostrich read at {small.address:#06x}")
+            out["captures"].append(small.name)
+    for cap in caps:
+        if cap.format != "transcript":
             continue
-        _eq(dev.read(small.address, len(small.data)), small.data,
-            f"{small.name}: Ostrich read at {small.address:#06x}")
-        out["captures"].append(small.name)
+        # bench-validation 13: a recorded block-write retry ladder (measured on
+        # firmware 20.09: nak, VV resync, page re-select, clean resend) replayed
+        # through the real driver's recovery path.
+        port = ReplayPort(cap.exchanges)
+        dev = Ostrich(port)
+        bank = (fx.device.get("banks") or {}).get("edit")
+        if bank is not None:
+            dev.set_rw_bank(bank)              # its exchange is recorded first
+        if not cap.exchanges:
+            raise ReplayError(f"{cap.name}: an empty retry transcript")
+        final_req = cap.exchanges[-1][0]
+        data = final_req[5:-1]                 # the ZW request's block bytes (header + data + checksum)
+        dev._write_block_once_more(cap.address or 0x8000, data, 1, 1)
+        port.assert_done()
+        out["captures"].append(cap.name)
+        out["retry"] = True
     return out
 
 

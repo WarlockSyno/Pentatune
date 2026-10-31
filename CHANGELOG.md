@@ -7,6 +7,30 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Added
+- Ostrich write-retry hardening measured on firmware 20.09: retry pause 0.7 s (the
+  measured proactive-nak window), tracked-page re-select on naks, `VV` resync plus
+  one bounded extra send; seven regression tests and the synthetic recovery-ladder
+  replay fixture (`pentatune bench replay`).
+- DRB actuator keep-alive verified by the repeat-stream content (never by echo
+  position); bounded drain for the minutes-long post-stop idle bursts; the GUI
+  test timer survives a latched test. Five regression tests.
+- Race 2 (spark-cut pattern poisoned) and race 6 (AIS blind store in the decel
+  kick) firmware fixes as in-memory patched images; stock replays stay CONFIRMED,
+  patched replays CLEARED, deferred races 1/3/5/8 untouched.
+- Env-gated real-log analysis tests (`TSMEC_LOG`) and deterministic Windows-path
+  tests.
+- Boot prime regression test: base cal writes the key-on prime then the loop
+  baseline, the no-prime cal writes zero.
+
+### Fixed
+- Ostrich address trace per the Moates Hardware Protocols sheet: streaming +
+  windowed-only + report-all + relative window (chip offsets), `packets` honored;
+  `trace_hits` parses raw streaming groups and `O`-framed single-response packets.
+- Bench replay accepts transcript-only fixtures (the retry ladder replays without
+  an image capture).
+- Scenario trace comment: the polled value is the loop baseline, not the prime.
+
 ### Changed
 - Internal (#26): `app/main.py` (4,514 lines) split without behaviour change. LogTab and AnalyzeTab
   live in `app/logtab.py`, TuneTab, AutoTunePanel and the small tune dialogs in `app/tunetab.py`,

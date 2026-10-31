@@ -65,7 +65,9 @@ _MIXED_NOTE = ("The Ostrich may hold a mix of old and new bytes and its checksum
 _FIRST_BLOCK_NOTE = ("The first block failed, so the ROM may be untouched, but if any byte went out it is mixed. "
                      "Write the full BIN again before key-on to be sure.")
 WRITE_TIMEOUT_MIN = 3.0       # seconds; a 4K block is ~45 ms at 921600 baud, so this only trips on a stuck port
-RETRY_PAUSE = 0.05            # seconds to let a half-received frame time out before a block is resent
+RETRY_PAUSE = 0.7             # seconds to let a half-received frame time out before a block is resent;
+                              # the real Ostrich drops a partial and answers '?' after ~0.55 s (measured
+                              # 2026-10-31, bench-validation 13), so the old 50 ms guess was far too short
 
 
 class RomWriteError(PushError):
@@ -429,24 +431,73 @@ class Ostrich:
         return OperationCancelled(f"{what} (verifying, all {total} blocks were written). The ROM write finished "
                                   f"but was not verified. {_MIXED_NOTE}", mixed=True)
 
+    def _resync(self) -> None:
+        """Clear a desynced serial state with the version handshake.
+
+        Hardware-proved (bench-validation 13): after a partial frame is consumed as the completion of a
+        stale one, unknown residual bytes sit in the device's input buffer and every command answers '?';
+        host-side buffer flushes cannot clear them, but the device drops its buffer on an invalid command,
+        so an unanswered or '?'-answered 'VV' resyncs it. Three tries, then give up and let the caller
+        raise."""
+        for _ in range(3):
+            for name in ("reset_input_buffer", "reset_output_buffer"):
+                try:
+                    getattr(self.port, name)()
+                except Exception:
+                    pass
+            self._pwrite(b"VV")
+            r = self._read(3, "resync")
+            if r[2] == OK:
+                return
+        raise OstrichError("could not resync the Ostrich after a failed frame (3 tries)")
+
     def _write_block_once_more(self, addr: int, data: bytes, number: int, total: int):
-        """Send one 4K block; if it isn't acknowledged, clear both serial buffers, pause briefly and send it
-        once more. A second failure may leave the Ostrich holding a mix of old and new bytes: say so.
-        Simulator-tested only. Whether the real Ostrich drops a half-received frame by itself (and so how long
-        RETRY_PAUSE must be) is unknown until the first hardware session."""
+        """Send one 4K block; if it isn't acknowledged, clear both serial buffers, pause the measured drop
+        window, and send it once more. If that still fails with a nak, resync the device with the version
+        handshake, re-select the bank the write belongs to, and send one final time. A final failure may
+        leave the Ostrich holding a mix of old and new bytes: say so.
+
+        Hardware-proved on the real unit (bench-validation 13/03, key off, sacrificial bank): a partial
+        frame gets a proactive '?' after ~0.55 s; a frame sent sooner is consumed as the COMPLETION of the
+        stale partial and its un-consumed tail keeps every command answering '?' until a 'VV' resync. And a
+        desync can shift the device page (a bank-1 retry was observed landing in bank 0's last block), so
+        the nak path re-selects the bank the caller wrote to — tracked when the caller set it, so the
+        ordinary retry path gains no device traffic."""
+        page = getattr(self, "_rw_page", None)
         try:
             self._write_block(addr, data)
             return
-        except Exception:
+        except Exception as first:
             for name in ("reset_input_buffer", "reset_output_buffer"):
                 try:                            # a late reply or a half-sent frame must not pass for the retry
                     getattr(self.port, name)()
                 except Exception:       # best-effort flush before the retry; the retry's own result is checked
                     pass
             time.sleep(RETRY_PAUSE)
+            if page is not None and "b'?'" in str(first):
+                try:                        # a nak says the page may have shifted: re-select before resending
+                    self.set_rw_bank(page)
+                except Exception:
+                    pass
         try:
             self._write_block(addr, data)
         except Exception as e:
+            if "b'?'" in str(e):            # a stale-frame nak: the device may hold residual bytes, so
+                try:                        # resync it for real before the one bounded final send
+                    self._resync()
+                except Exception:
+                    pass
+                time.sleep(RETRY_PAUSE)
+                if page is not None:
+                    try:
+                        self.set_rw_bank(page)
+                    except Exception:
+                        pass
+                try:
+                    self._write_block(addr, data)
+                    return
+                except Exception as late:
+                    e = late
             where = f"block {number} of {total}, {addr:#06x}, failed after a retry"
             if number == 1:
                 tail = _FIRST_BLOCK_NOTE
@@ -521,6 +572,7 @@ class Ostrich:
         self._check_bank(n)
         self._bank_cmd(ord("R"), n)
         self._ack(f"select R/W bank {n}")
+        self._rw_page = n                   # the retry path re-selects this without probing the device
 
     @_op
     @_untraced
@@ -609,30 +661,64 @@ class Ostrich:
 
     # ----- trace: which ROM addresses the ECU is reading right now -----
     @_op
-    def start_trace(self, start: int, end: int, per_packet: int = 16) -> None:
-        """Stream address hits inside [start, end] (nonredundant, absolute, 3-byte).
+    def start_trace(self, start: int, end: int, per_packet: int = 16,
+                    packets: int = 255, streaming: bool = True) -> None:
+        """Stream address hits inside [start, end] (chip-relative offsets, 3-byte each).
 
-        x1 = 0b00000110: streaming, windowed only, nonredundant only.
-        """
-        x1 = 0b110
-        req = bytes([ord("T"), x1, 0, 0, per_packet, 0,
+        Per the Moates Hardware Protocols sheet ("Ostrich 2.0 + Trace") and measured
+        live on firmware 20.09 at KOEO (bench-validation 03, 2026-11-01): x1 = 0x12
+        arms streaming + windowed-only + report-all + relative addressing, and the
+        device streams continuous 3-byte chip-offset hits at ~6 kB/s (the serial
+        link, not the bus, is the limit — most target accesses are missed by
+        design). The window is in chip offsets (0x0000-0x7FFF for a 32K image):
+        an absolute window matches nothing on this unit. Streaming delivers raw
+        3-byte groups (no packet framing); nonstreaming (streaming=False, x1
+        0x23-style single-response) frames each report as 'O'+hits+'O'. The
+        nonredundant bit suppresses the target's looping addresses, so a live
+        view must report all; the device's seen-set survives trace sessions and
+        only a power cycle clears it. y2 = 0 was the reason the first hardware
+        attempt delivered one packet and went silent."""
+        x1 = 0x12 if streaming else 0x23
+        req = bytes([ord("T"), x1, 0, 0, per_packet, packets,
                      start >> 16, (start >> 8) & 0xFF, start & 0xFF, end >> 16, (end >> 8) & 0xFF, end & 0xFF])
         self.port.reset_input_buffer()
         self._pwrite(req + bytes([_cs(req)]))
         self._ack("start trace")
         self._trace_buf = bytearray()
-        self._trace_args = (start, end, per_packet)
+        self._trace_args = (start, end, per_packet, streaming)
         self.tracing = True
 
     def trace_hits(self, max_bytes: int = 3 * 256) -> list[int]:
-        """Addresses reported since the last call (may be empty)."""
+        """Addresses reported since the last call (may be empty).
+
+        Streaming arms deliver continuous raw 3-byte chip offsets; nonstreaming
+        arms frame each packet as 'O' + y1 hits + 'O'. Parse to match the arm."""
         waiting = getattr(self.port, "in_waiting", max_bytes)
         if waiting:
             self._trace_buf += self.port.read(min(waiting, max_bytes))
-        n = len(self._trace_buf) // 3 * 3
-        hits = [(self._trace_buf[i] << 16) | (self._trace_buf[i + 1] << 8) | self._trace_buf[i + 2]
-                for i in range(0, n, 3)]
-        del self._trace_buf[:n]
+        streaming = self._trace_args[3] if self._trace_args else True
+        per = self._trace_args[2] if self._trace_args else 16
+        hits: list[int] = []
+        if streaming:
+            n = len(self._trace_buf) // 3 * 3
+            hits = [(self._trace_buf[i] << 16) | (self._trace_buf[i + 1] << 8) | self._trace_buf[i + 2]
+                    for i in range(0, n, 3)]
+            del self._trace_buf[:n]
+            return hits
+        frame = 2 + 3 * per                    # 'O' + hits + 'O'
+        i = 0
+        while True:
+            start = self._trace_buf.find(OK, i)
+            if start < 0 or start + frame > len(self._trace_buf):
+                break
+            body = self._trace_buf[start + 1:start + 1 + 3 * per]
+            if self._trace_buf[start + 1 + 3 * per] != OK:
+                i = start + 1                  # not a well-formed packet; resync at the next 'O'
+                continue
+            for j in range(0, 3 * per, 3):
+                hits.append((body[j] << 16) | (body[j + 1] << 8) | body[j + 2])
+            i = start + frame
+        del self._trace_buf[:i]
         return hits
 
     @_op
@@ -712,7 +798,7 @@ class SimulatedOstrich:
         self.rw = self.emu = 0
         if image:
             self.mem[0x10000 - len(image):] = image
-        self.trace: tuple[int, int, int] | None = None   # (start, end, per_packet) while tracing
+        self.trace: tuple[int, int, int, bool] | None = None   # (start, end, per_packet, streaming) while tracing
         self.hits: list[int] = []                        # addresses the "ECU" reads next
         self.version = version
         self.out = bytearray()
@@ -733,12 +819,18 @@ class SimulatedOstrich:
     def _pump_trace(self):
         if not self.trace:
             return
-        start, end, per = self.trace
+        start, end, per, streaming = self.trace
         inside = [a for a in self.hits if start <= a <= end]
         self.hits.clear()
+        if streaming:                        # streaming arms deliver raw 3-byte groups, no framing
+            for a in inside[:len(inside) - len(inside) % 1]:
+                self.out += bytes([a >> 16, (a >> 8) & 0xFF, a & 0xFF])
+            return
         for i in range(0, len(inside) - len(inside) % per, per):
+            self.out += b"O"                 # the spec's packet framing: O + hits + O
             for a in inside[i:i + per]:
                 self.out += bytes([a >> 16, (a >> 8) & 0xFF, a & 0xFF])
+            self.out += b"O"
 
     def reset_input_buffer(self):
         self.out.clear()
@@ -774,7 +866,9 @@ class SimulatedOstrich:
                 if _cs(b[:12]) != b[12]:
                     self._reply(b"?")
                 else:
-                    self.trace = ((b[6] << 16) | (b[7] << 8) | b[8], (b[9] << 16) | (b[10] << 8) | b[11], b[4] or 1)
+                    streaming = not (b[1] & 0x01)     # x1 bit B0: 0=streaming, 1=single response
+                    self.trace = ((b[6] << 16) | (b[7] << 8) | b[8], (b[9] << 16) | (b[10] << 8) | b[11],
+                                  b[4] or 1, streaming)
                     self._reply(b"O")
                 del b[:13]
                 continue

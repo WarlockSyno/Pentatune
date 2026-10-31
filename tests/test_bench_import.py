@@ -247,3 +247,15 @@ def test_read_stream_collects_bytes_and_sends_nothing():
     ticks = iter([0.0, 0.01, 0.02, 0.03, 0.9])
     got = read_stream(FakePort(), 0.05, clock=lambda: next(ticks), sleep=lambda s: None)
     assert got == b"14.7\r\n15.0\r\n"
+
+
+def test_the_synthetic_retry_ladder_replays_through_the_driver():
+    """Bench-validation 13's recorded recovery ladder (nak, VV resync, page
+    re-select, clean resend — measured on firmware 20.09) replays byte-exact
+    through the real driver's retry path."""
+    from pathlib import Path
+
+    fx = fixtures.load_fixture(Path(__file__).parent / "bench_fixtures" / "synthetic-ostrich-retry.json")
+    result = replay.replay_fixture(fx)["ostrich"]
+    assert result["retry"] is True
+    assert "retry_ladder" in result["captures"]

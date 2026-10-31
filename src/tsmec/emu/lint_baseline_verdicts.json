@@ -1,10 +1,13 @@
 {
- "note": "verdicts sidecar for lint_baseline.json, written by the interrupt-races ticket; the baseline itself is untouched. Keyed by routine|addr|var|kind. See tests/race_candidates_report.md",
+ "note": "verdicts sidecar for lint_baseline.json, written by the interrupt-races ticket; the baseline itself is untouched. Keyed by routine|addr|var|kind. See tests/race_candidates_report.md 2026-10-29: complete - all 238 findings carry verdicts (14 proven/cleared from candidates 1-4, 224 classified from the static access census). Reason convention: L#### = line number in tests/fixtures/T-SMEC_v19.asm; full census and method in .scratch/shared-state-triage/triage-report.md. Candidates 5-8 are static leads, filed as interrupt-races tickets 03-06, not yet demonstrated.",
  "candidates": {
   "candidate-1-keyon-engine-running-time": "CONFIRMED",
   "candidate-2-pattern-sparkcut": "CONFIRMED",
   "candidate-3-word-two-writer": "CONFIRMED",
-  "candidate-4-oc1-flag-rmws": "CLEARED"
+  "candidate-4-oc1-flag-rmws": "CLEARED",
+  "candidate-5-counter-mainloop-start-reset": "CONFIRMED",
+  "candidate-8-pte-pulsewidth-start-clear": "CONFIRMED",
+  "candidate-6-desired-ais-spark-scatter-clamp": "CONFIRMED"
  },
  "verdicts": {
   "IncrementLoopCounters_MM|0xCB8A|KeyOnOrEngineRunningTime|read-modify-write": {
@@ -90,6 +93,927 @@
    "verdict": "CLEARED",
    "test": "test_candidate4_oc1_flag_rmws_lose_no_bit",
    "evidence": "cleared: one bset/bclr/inc instruction, every opponent handler fully I-masked, 18-boundary sweep lost nothing"
+  },
+  "HandleBaroReadRequirement_MM|0x919C|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "HandleBaroReadRequirement_MM|0x91B4|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "HandleBaroReadRequirement_MM|0x91BC|BitFlags_51|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "HandleBaroReadRequirement_MM|0x91BE|BitFlags_54|read-modify-write": {
+   "verdict": "benign",
+   "reason": "every writer on both sides is a single bset/bclr (distributor L6712-L6996, OC1 L4809, main); atomic ops compose as in cleared candidate 4, and the start/JustStarted/BigMapChange flags re-fire while their condition holds"
+  },
+  "HandleBaroReadRequirement_MM|0x91C5|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "HandleBaroReadRequirement_MM|0x91E8|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "HandleBaroReadRequirement_MM|0x91FF|BitFlags_54|read-modify-write": {
+   "verdict": "benign",
+   "reason": "every writer on both sides is a single bset/bclr (distributor L6712-L6996, OC1 L4809, main); atomic ops compose as in cleared candidate 4, and the start/JustStarted/BigMapChange flags re-fire while their condition holds"
+  },
+  "HandleBaroReadRequirement_MM|0x920A|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "HandleBaroReadRequirement_MM|0x9216|BitFlags_51|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "ControlAsdRelay_MM|0x9260|DRBPointer2|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "ControlAsdRelay_MM|0x929F|KeyOnOrEngineRunningTime|16-bit read": {
+   "verdict": "benign",
+   "reason": "single word read of the engine-run timer; the distributor's whole-byte reset (confirmed candidate 1) cannot tear an atomic read and costs at most the one already-documented tick"
+  },
+  "ControlAsdRelay_MM|0x92B1|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "ControlAirConditioning_MM|0x92B5|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlAirConditioning_MM|0x92D5|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "ControlFan_MM|0x937A|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "ControlFan_MM|0x937F|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "ControlPurgeSolenoid_MM|0x9405|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlPurgeSolenoid_MM|0x940A|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlPurgeSolenoid_MM|0x942D|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "CalculateAisPosition_MM|0x9537|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CalculateAisPosition_MM|0x9539|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "KickUpAisBy2DuringDecel_MM|0x95A7|DesiredNewAisPosition|read-modify-write": {
+   "verdict": "CONFIRMED",
+   "reason": "credited main idiom L1988-1992 (decel kick) races the distributor ISR's clamp store in HandleSparkScatter (L8094-8100, per spark event); an edge inside the idiom window loses the ISR's AIS target, and the census also found an invisible second idiom on the same byte (L1944-1953, branch-target split)",
+   "candidate": "candidate-6-desired-ais-spark-scatter-clamp",
+   "test": "test_candidate6_scatter_ais_target_lost_to_decel_kick",
+   "evidence": "demonstrated 2026-10-30: edge inside the decel-kick idiom; the ISR's spark-scatter correction ($C583, one step) is erased by the kick's +2 (after=2, control=3); one AIS control round, document-only"
+  },
+  "KickUpAisBy2DuringDecel_MM|0x95B3|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x95DC|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x95E9|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x95EB|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x95FF|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9609|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x963E|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9647|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9657|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9688|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x969A|TargetIdleSpeed_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x96B1|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x96C6|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x96C9|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x96CC|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x96E6|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x96EA|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x970B|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9721|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x97AE|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x97CC|BitFlags_AIS|flag store": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x97E2|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9809|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x981F|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9827|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x982E|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9855|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9863|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9865|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x986C|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x986E|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x988A|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x989B|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x989D|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x994E|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculateTargetIdleSpeedAndAisPosition_MM|0x9994|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "HandleO2Processing_MM|0x99F5|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "HandleO2Processing_MM|0x99FA|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "HandleO2Processing_MM|0x9A2D|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "HandleO2Processing_MM|0x9A3C|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "HandleO2Processing_MM|0x9A67|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "HandleO2Processing_MM|0x9AD1|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "HandleO2Processing_MM|0x9AD6|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "HandleO2Processing_MM|0x9AE4|BitFlags_4f|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "HandleO2Processing_MM|0x9AED|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "HandleO2Processing_MM|0x9B47|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "HandleO2Processing_MM|0x9B59|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "HandleO2Processing_MM|0x9B5C|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "HandleO2Processing_MM|0x9B73|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "AdaptiveMemory_UpdateCellIfRequired_MM|0x9C18|InjectorPulsewidth_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word sample of the two-writer pulsewidth; the two-writer defect itself is confirmed under candidate 3 and this read opens no new window"
+  },
+  "AdaptiveMemory_UpdateCellIfRequired_MM|0x9C1A|Pulsewidth_PartThrottleEnrichment_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic addd sample feeding the adaptive cell update (L3280); one-pass staleness only, no tear possible"
+  },
+  "HandleAmTimer_MM|0x9CCE|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "DRBIISerialCommunications_MM|0x9DA2|DRBSerialMode|flag store": {
+   "verdict": "CLEARED",
+   "reason": "whole-byte mode stores computed from DRB commands (L3537/L3550/L3571/L3579/L3584) race OC1's post-cli logger-handback bclr (L1432, 0xFE kick); a stale store resurrects the fast-serial bits and can hang the logger-to-DRB handback; diagnostic-session impact only",
+   "candidate": "candidate-7-drb-serial-handback",
+   "test": "test_candidate7_handback_guard_exclusion",
+   "evidence": "cleared 2026-10-30: the handback gate ($9158 brclr #$80) and the poller guard ($9D79 bitb #$C0) are mutually exclusive on FastSerial; the walked 0xFE handback fired once and no store carried the cleared bits"
+  },
+  "DRBIISerialCommunications_MM|0x9DA9|DRBSerialMode|read-modify-write": {
+   "verdict": "benign",
+   "reason": "single-bit ops on both sides (main bset/bclr vs OC1's post-cli bclr at L1432) compose; no tear and the mode byte is re-derived per command"
+  },
+  "DRBIISerialCommunications_MM|0x9DB8|DRBSerialMode|flag store": {
+   "verdict": "CLEARED",
+   "reason": "whole-byte mode stores computed from DRB commands (L3537/L3550/L3571/L3579/L3584) race OC1's post-cli logger-handback bclr (L1432, 0xFE kick); a stale store resurrects the fast-serial bits and can hang the logger-to-DRB handback; diagnostic-session impact only",
+   "candidate": "candidate-7-drb-serial-handback",
+   "test": "test_candidate7_handback_guard_exclusion",
+   "evidence": "cleared 2026-10-30: same guard/gate mutual exclusion as 0x9DA2"
+  },
+  "DRBIISerialCommunications_MM|0x9DC0|DRBPointer2|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRBIISerialCommunications_MM|0x9DD5|KeyOnOrEngineRunningTime|flag store": {
+   "verdict": "benign",
+   "reason": "whole-byte DRB test write (L3564) vs the ISR's whole-byte start-to-run reset (L6912); atomic last-writer-wins on a diagnostic counter, worst case one 2.74 s tick"
+  },
+  "DRBIISerialCommunications_MM|0x9DE0|DRBSerialMode|flag store": {
+   "verdict": "CLEARED",
+   "reason": "whole-byte mode stores computed from DRB commands (L3537/L3550/L3571/L3579/L3584) race OC1's post-cli logger-handback bclr (L1432, 0xFE kick); a stale store resurrects the fast-serial bits and can hang the logger-to-DRB handback; diagnostic-session impact only",
+   "candidate": "candidate-7-drb-serial-handback",
+   "test": "test_candidate7_handback_guard_exclusion",
+   "evidence": "cleared 2026-10-30: same guard/gate mutual exclusion as 0x9DA2"
+  },
+  "DRBIISerialCommunications_MM|0x9DE7|DRBPointer2|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRBIISerialCommunications_MM|0x9DEB|DRBSerialMode|flag store": {
+   "verdict": "CLEARED",
+   "reason": "whole-byte mode stores computed from DRB commands (L3537/L3550/L3571/L3579/L3584) race OC1's post-cli logger-handback bclr (L1432, 0xFE kick); a stale store resurrects the fast-serial bits and can hang the logger-to-DRB handback; diagnostic-session impact only",
+   "candidate": "candidate-7-drb-serial-handback",
+   "test": "test_candidate7_handback_guard_exclusion",
+   "evidence": "cleared 2026-10-30: same guard/gate mutual exclusion as 0x9DA2"
+  },
+  "DRBIISerialCommunications_MM|0x9DF0|DRBSerialMode|flag store": {
+   "verdict": "CLEARED",
+   "reason": "whole-byte mode stores computed from DRB commands (L3537/L3550/L3571/L3579/L3584) race OC1's post-cli logger-handback bclr (L1432, 0xFE kick); a stale store resurrects the fast-serial bits and can hang the logger-to-DRB handback; diagnostic-session impact only",
+   "candidate": "candidate-7-drb-serial-handback",
+   "test": "test_candidate7_handback_guard_exclusion",
+   "evidence": "cleared 2026-10-30: same guard/gate mutual exclusion as 0x9DA2"
+  },
+  "DRBIIOuput_MM|0x9E4B|DRBPointer2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRBIIOuput_MM|0x9E71|DRBPointer2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRBIIOuput_MM|0x9E77|DRBSerialMode|read-modify-write": {
+   "verdict": "benign",
+   "reason": "single-bit ops on both sides (main bset/bclr vs OC1's post-cli bclr at L1432) compose; no tear and the mode byte is re-derived per command"
+  },
+  "DRBIIOuput_MM|0x9E9B|BitFlags_55|read-modify-write": {
+   "verdict": "benign",
+   "reason": "opponent writes are single bit ops (distributor, spark-scatter, OC2) plus one fully I-masked whole-byte store (L6601); single-instruction sides compose"
+  },
+  "DRBIIOuput_MM|0x9EFD|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "DRBIIOuput_MM|0x9F29|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "DRBIIOuput_MM|0x9F2C|BitFlags_51|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "DRBIIOuput_MM|0x9F2F|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "DRBIIOuput_MM|0x9F39|DRBPointer2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRBIIOuput_MM|0x9F44|DRBPointer2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRBIIOuput_MM|0x9F7B|BitFlags_4e|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4e (census: main only); the clr/staa fault-clear races only read-only distributor polls"
+  },
+  "DRBIIOuput_MM|0x9F88|BitFlags_4e|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4e (census: main only); the clr/staa fault-clear races only read-only distributor polls"
+  },
+  "DRBIIOuput_MM|0x9F94|BitFlags_4e|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4e (census: main only); the clr/staa fault-clear races only read-only distributor polls"
+  },
+  "DRBIIOuput_MM|0x9FB9|DRBSerialMode|read-modify-write": {
+   "verdict": "benign",
+   "reason": "single-bit ops on both sides (main bset/bclr vs OC1's post-cli bclr at L1432) compose; no tear and the mode byte is re-derived per command"
+  },
+  "ERASE_ERROR_CODES|0x9FCA|b45_IPL1|flag store": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "ERASE_ERROR_CODES|0x9FCC|b46_IPL2|flag store": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "ActuatorTestMode_MM|0xA0A5|BitFlags_2d|flag store": {
+   "verdict": "style",
+   "reason": "whole-byte ATM store whose ldaa..staa window spans a brset (L3984-3988 / L4004-4010); OC1's sei-guarded AIS pattern idiom (L1380-1385) can land inside and be overwritten; cost is one AIS step in actuator-test mode"
+  },
+  "ActuatorTestMode_MM|0xA0D2|BitFlags_2d|flag store": {
+   "verdict": "style",
+   "reason": "whole-byte ATM store whose ldaa..staa window spans a brset (L3984-3988 / L4004-4010); OC1's sei-guarded AIS pattern idiom (L1380-1385) can land inside and be overwritten; cost is one AIS step in actuator-test mode"
+  },
+  "CheckIfCheckEngineLightShouldBeOn_MM|0xA1FA|DRBPointer2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "CheckIfCheckEngineLightShouldBeOn_MM|0xA212|DRBPointer2|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "CheckIfCheckEngineLightShouldBeOn_MM|0xA240|DRBPointer2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "CheckIfCheckEngineLightShouldBeOn_MM|0xA24A|DRBPointer2|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes DRBPointer2 (census: main and reset only); DRB session state is main-owned, the L3772 idiom window is harmless"
+  },
+  "DRB_UpdatePIA1AndCheckOuputs_MM|0xA335|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "DRB_UpdatePIA1AndCheckOuputs_MM|0xA39B|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "DRB_UpdatePIA1AndCheckOuputs_MM|0xA3A9|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "VerifyOperationOfBatteryVoltage_MM|0xA4DE|KeyOnOrEngineRunningTime|16-bit read": {
+   "verdict": "benign",
+   "reason": "single word read of the engine-run timer; the distributor's whole-byte reset (confirmed candidate 1) cannot tear an atomic read and costs at most the one already-documented tick"
+  },
+  "VerifyOperationOfBatteryVoltage_MM|0xA4F0|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "CheckIfCheckEngineLightShouldBeOn_MM|0xA51D|KeyOnOrEngineRunningTime|16-bit read": {
+   "verdict": "benign",
+   "reason": "single word read of the engine-run timer; the distributor's whole-byte reset (confirmed candidate 1) cannot tear an atomic read and costs at most the one already-documented tick"
+  },
+  "UpdateErrorTimersAndPossiblyClearErrors_MM|0xA57B|BitFlags_54|read-modify-write": {
+   "verdict": "benign",
+   "reason": "every writer on both sides is a single bset/bclr (distributor L6712-L6996, OC1 L4809, main); atomic ops compose as in cleared candidate 4, and the start/JustStarted/BigMapChange flags re-fire while their condition holds"
+  },
+  "DetectAlternatorFault_MM|0xA5B0|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "DetectAlternatorFault_MM|0xA5D5|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "DetectAlternatorFault_MM|0xA5D9|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "CheckForErrorsAndSetCodes_MM|0xA5F3|KeyOnOrEngineRunningTime|16-bit read": {
+   "verdict": "benign",
+   "reason": "single word read of the engine-run timer; the distributor's whole-byte reset (confirmed candidate 1) cannot tear an atomic read and costs at most the one already-documented tick"
+  },
+  "CheckForErrorsAndSetCodes_MM|0xA618|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CheckForErrorsAndSetCodes_MM|0xA628|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "ThrowMajorErrorIfRequired_MM|0xA649|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "ThrowMajorErrorIfRequired_MM|0xA64D|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "VerifyOperationOfFuelInjectorDrivers_MM|0xA6C9|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "CheckIfMapSensorHasStartedWorkingAgain|0xA701|BitFlags_54|read-modify-write": {
+   "verdict": "benign",
+   "reason": "every writer on both sides is a single bset/bclr (distributor L6712-L6996, OC1 L4809, main); atomic ops compose as in cleared candidate 4, and the start/JustStarted/BigMapChange flags re-fire while their condition holds"
+  },
+  "CheckIfMapSensorHasStartedWorkingAgain|0xA70E|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CheckIfMapSensorHasStartedWorkingAgain|0xA71A|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CheckIfMapSensorHasStartedWorkingAgain|0xA71C|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "VerifyOperationOfMapSensor_MM|0xA738|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "VerifyOperationOfMapSensor_MM|0xA744|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "VerifyOperationOfMapSensor_MM|0xA746|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "VerifyOperationOfMapSensor_MM|0xA772|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "VerifyOperationOfMapSensor_MM|0xA775|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "VerifyOperationOfMapSensor_MM|0xA7A5|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "VerifyOperationOfASDRelayAndO2Sensor_MM|0xA8C5|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ExhGasRecirc_MM|0xAAA9|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "ExhGasRecirc_MM|0xAAC2|b46_IPL2|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's only write is a single bset (L8219); single-instruction sides compose and the ERASE clear at L3868 only delays a fault flag one speedo pulse"
+  },
+  "ExhGasRecirc_MM|0xAADD|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "ExhGasRecirc_MM|0xAAE1|BitFlags_2d|read-modify-write": {
+   "verdict": "benign",
+   "reason": "main bit ops are single instructions and OC1's only writer is the sei-guarded AIS idiom (masked at L1380), so no interleaving can split either side"
+  },
+  "CalculateInjectorPulsewidthForStarting_MM|0xAAEC|Pulsewidth_PartThrottleEnrichment_HB|16-bit write": {
+   "verdict": "candidate",
+   "reason": "start-to-run zeroes the PTE pulsewidth word from the ISR (L6914-6915) while main stores its computed word (L5489/L6499); the stale word erases the ISR's clear for one main pass, the same two-writer shape confirmed under candidate 3, self-healing at the next transient-fuel recompute",
+   "candidate": "candidate-8-pte-pulsewidth-start-clear"
+  },
+  "ControlEngineCutout_MM|0xAB69|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "ControlEngineCutout_MM|0xAB6D|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlEngineCutout_MM|0xAB85|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlEngineCutout_MM|0xAB87|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "ControlEngineCutout_MM|0xAB91|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "ControlEngineCutout_MM|0xABA4|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "ControlEngineCutout_MM|0xABA7|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "ControlEngineCutout_MM|0xAC14|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "ControlEngineCutout_MM|0xAC36|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "ControlEngineCutout_MM|0xAC41|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlEngineCutout_MM|0xAC43|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "ControlEngineCutout_MM|0xAC5D|Turbonator_Flags|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the distributor's writes are single indexed bset/bclr in the spark-cut code (L10167-10198); atomic composition, and the fuel-cut flags are per-rotation transient state"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xAD81|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xAD88|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xADCF|SparkScatterFuelStabilizationValue_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes it (census: main only); the distributor opponent at the scatter lookup only reads the word"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xADD2|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xADD4|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xADDE|SparkScatterFuelStabilizationValue_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes it (census: main only); the distributor opponent at the scatter lookup only reads the word"
+  },
+  "CalculatePartThrottleEnrichmentAndSparkScatterFuel_MM|0xADE7|SparkScatterFuelStabilizationValue_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes it (census: main only); the distributor opponent at the scatter lookup only reads the word"
+  },
+  "CalculateSumOfAllFuelModifiers_MM|0xAE12|KeyOnOrEngineRunningTime|16-bit read": {
+   "verdict": "benign",
+   "reason": "single word read of the engine-run timer; the distributor's whole-byte reset (confirmed candidate 1) cannot tear an atomic read and costs at most the one already-documented tick"
+  },
+  "CalculateSumOfAllFuelModifiers_MM|0xAE2A|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "CalculateSumOfAllFuelModifiers_MM|0xAF60|SumOfFuelModifiers_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes it (census: main only); distributor opponents only read the word for logging"
+  },
+  "CalculateSumOfAllFuelModifiers_MM|0xAF66|SumOfFuelModifiers_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes it (census: main only); distributor opponents only read the word for logging"
+  },
+  "CalculatePartThrottleTransientFuel_MM|0xB871|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculatePartThrottleTransientFuel_MM|0xB8F6|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalculatePartThrottleTransientFuel_MM|0xB950|Pulsewidth_PartThrottleEnrichment_HB|16-bit write": {
+   "verdict": "CONFIRMED",
+   "reason": "start-to-run zeroes the PTE pulsewidth word from the ISR (L6914-6915) while main stores its computed word (L5489/L6499); the stale word erases the ISR's clear for one main pass, the same two-writer shape confirmed under candidate 3, self-healing at the next transient-fuel recompute",
+   "candidate": "candidate-8-pte-pulsewidth-start-clear",
+   "test": "test_candidate8_start_run_pte_clear_erased_by_the_stale_word",
+   "evidence": "demonstrated 2026-10-30: edge before the $B950 std; the ISR's start-to-run PTE clear ($BC59/$BC5B) is erased by main's stale word (after=0x1234, control=0); self-heals at the next recompute"
+  },
+  "CheckAndFilterCoolantAndChargeTempSensors_MM|0xC1CD|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "CheckAndFilterCoolantAndChargeTempSensors_MM|0xC1FD|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CheckAndFilterCoolantAndChargeTempSensors_MM|0xC205|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CheckAndFilterCoolantAndChargeTempSensors_MM|0xC217|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CheckAndFilterCoolantAndChargeTempSensors_MM|0xC25B|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "CheckAndFilterCoolantAndChargeTempSensors_MM|0xC25E|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "DetermineIfWindowedBladeInSyncSensorOnDistributor_MM|0xC28F|BitFlags_51|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x51 (census: main and reset only); opponents only read, whole-byte stores are single instructions"
+  },
+  "CheckThrottleRoutine_MM|0xC2C0|b45_IPL1|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's whole-byte write is a sei-guarded andb/stab (L4908-4910, masked) so it cannot interleave; main bit ops and the ERASE clear are single instructions, faults re-detect next pass"
+  },
+  "CheckThrottleRoutine_MM|0xC2EF|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "CheckThrottleRoutine_MM|0xC2F4|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "CheckThrottleRoutine_MM|0xC339|MINTHR_LowestSessionTPS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes MINTHR (census: main and reset only); the L7777 idiom window races only read-only distributor polls at L6690"
+  },
+  "CheckThrottleRoutine_MM|0xC35F|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CheckThrottleRoutine_MM|0xC367|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CheckThrottleRoutine_MM|0xC3B7|BitFlags_4f|flag store": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "ControlCruiseServo1_MM|0xC731|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlCruiseServo1_MM|0xC733|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "ControlCruiseServo1_MM|0xC73E|BitFlags_54|read-modify-write": {
+   "verdict": "benign",
+   "reason": "every writer on both sides is a single bset/bclr (distributor L6712-L6996, OC1 L4809, main); atomic ops compose as in cleared candidate 4, and the start/JustStarted/BigMapChange flags re-fire while their condition holds"
+  },
+  "ControlCruiseServo1_MM|0xC745|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlCruiseServo1_MM|0xC749|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo1_MM|0xC774|TargetIdleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "ControlCruiseServo1_MM|0xC779|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlCruiseServo1_MM|0xC782|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlCruiseServo1_MM|0xC784|TargetIdleSpeed_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "no handler writes TargetIdleSpeed_HB (census: main only); the OC1 subd at L4819 is read-only sharing"
+  },
+  "ControlCruiseServo1_MM|0xC786|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlCruiseServo1_MM|0xC789|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlCruiseServo1_MM|0xC78D|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlCruiseServo1_MM|0xC790|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "ControlCruiseServo0_MM|0xC7AF|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo0_MM|0xC7B9|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo0_MM|0xC7CB|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlCruiseServo0_MM|0xC7D4|EngineRpm_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "no interrupt context writes EngineRpm_HB (instruction-exact census, candidate-3 writer census: sole writer main); opponents only read so an atomic word read cannot race a write"
+  },
+  "ControlCruiseServo0_MM|0xC8B5|BitFlags_56|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's whole-byte writes run fully I-masked (verified in cleared candidate 4) and OC1's flagged RMWs were cleared; main's single bclr composes with both"
+  },
+  "ControlCruiseServo0_MM|0xC942|BitFlags_56|read-modify-write": {
+   "verdict": "benign",
+   "reason": "the speedo's whole-byte writes run fully I-masked (verified in cleared candidate 4) and OC1's flagged RMWs were cleared; main's single bclr composes with both"
+  },
+  "ControlCruiseServo0_MM|0xC9AB|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo0_MM|0xC9AF|VehicleSpeed_HB|16-bit write": {
+   "verdict": "benign",
+   "reason": "main (L8663) and the speedo ISR (L8239) both store the same freshly derived speed word; two single-instruction stores, last-writer-wins on a continuously recomputed value"
+  },
+  "ControlCruiseServo0_MM|0xCA1B|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo0_MM|0xCA44|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo0_MM|0xCA8B|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlCruiseServo0_MM|0xCAEB|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "IncrementLoopCounters_MM|0xCB7F|Counter_MainLoop|read-modify-write": {
+   "verdict": "CONFIRMED",
+   "reason": "the ISR zeroes Counter_MainLoop at start-to-run (L6913, A=0) and main's inc at L8914 can land after it in the same window candidate 1 demonstrated on the adjacent byte; counter then reads 1 instead of 0, shifting loop-schedule phase one pass",
+   "candidate": "candidate-5-counter-mainloop-start-reset",
+   "test": "test_candidate5_start_run_zero_is_clobbered_by_the_loop_inc",
+   "evidence": "demonstrated 2026-10-30: edge at the IncrementLoopCounters_MM call boundary; the ISR's start-to-run reset ($BC57) is undone by main's inc $CB7F on resume (after=1, control=0)"
+  },
+  "IncrementLoopCounters_MM|0xCB91|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "IncrementLoopCounters_MM|0xCB9F|BitFlags_54|read-modify-write": {
+   "verdict": "benign",
+   "reason": "every writer on both sides is a single bset/bclr (distributor L6712-L6996, OC1 L4809, main); atomic ops compose as in cleared candidate 4, and the start/JustStarted/BigMapChange flags re-fire while their condition holds"
+  },
+  "IncrementLoopCounters_MM|0xCBA2|BitFlags_4f|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x4f (census: main and reset only); distributor and OC1 opponents only poll bits, so main's stores and bit ops cannot lose an update"
+  },
+  "IncrementLoopCounters_MM|0xCBA5|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "DetectParkNeutral_MM|0xCBE4|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "DetectParkNeutral_MM|0xCBED|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "DetectParkNeutral_MM|0xCBF0|BitFlags_50|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x50 (census: main and reset only); opponents are read-only brset/brclr polls"
+  },
+  "DetectParkNeutral_MM|0xCBF7|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "DetectParkNeutral_MM|0xCBFB|BitFlags_AIS|read-modify-write": {
+   "verdict": "benign",
+   "reason": "OC1's only write is the single bclr already cleared under candidate 4; all main ops are atomic and the idle-control flags re-derive every OC1 pass"
+  },
+  "CycleACClutch_MM|0xCC55|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "CycleACClutch_MM|0xCC75|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "IgnitionFeedOnOffTracking|0xCD29|L0000|16-bit write": {
+   "verdict": "benign",
+   "reason": "every racing writer stores the same 0x5a5a ignition-off marker (PIA L9195, distributor path, main L9261); the differing writers (RAM-sum, shutdown paths) run under sei at L9278/L9299 and are not in the race"
+  },
+  "GetControlFeedback_DetermineIfShutdownRequired_MM|0xCD82|BitFlags_2e|read-modify-write": {
+   "verdict": "benign",
+   "reason": "no handler writes 0x2e (writer census: main and reset only); every ISR opponent is a read-only poll so no interleaving loses a bit"
+  },
+  "GetControlFeedback_DetermineIfShutdownRequired_MM|0xCDBF|L0000|16-bit write": {
+   "verdict": "benign",
+   "reason": "every racing writer stores the same 0x5a5a ignition-off marker (PIA L9195, distributor path, main L9261); the differing writers (RAM-sum, shutdown paths) run under sei at L9278/L9299 and are not in the race"
+  },
+  "CalcTargetBoost_MM|0xCE94|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "CalcWGDutyCycle_MM|0xCFAB|BitFlags_55|read-modify-write": {
+   "verdict": "benign",
+   "reason": "opponent writes are single bit ops (distributor, spark-scatter, OC2) plus one fully I-masked whole-byte store (L6601); single-instruction sides compose"
+  },
+  "CalcWGDutyCycle_MM|0xD184|BitFlags_55|read-modify-write": {
+   "verdict": "benign",
+   "reason": "opponent writes are single bit ops (distributor, spark-scatter, OC2) plus one fully I-masked whole-byte store (L6601); single-instruction sides compose"
+  },
+  "LaunchControl_MM|0xD326|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlPTU_MM|0xD44E|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "ControlPTU_MM|0xD4CB|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
+  },
+  "PTU_LookupPTUParam|0xD4DE|VehicleSpeed_HB|16-bit read": {
+   "verdict": "benign",
+   "reason": "atomic word read of the live-speed word; sole ISR writer is the speedometer's single std (L8239), so no tear and worst case a sample one speedo pulse old"
   }
  }
 }

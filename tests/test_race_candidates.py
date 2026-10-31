@@ -130,13 +130,96 @@ def test_candidate4_oc1_flag_rmws_lose_no_bit():
 
 
 @needs_asm
+def test_candidate5_start_run_zero_is_clobbered_by_the_loop_inc():
+    race, control = races.candidate5_counter_mainloop_start_reset()
+    assert race.verdict == races.CONFIRMED
+    # the interleaving: the jsr is in flight, the edge dispatches with a return
+    # stacked to the inc, the ISR's start-to-run reset stores 0, main's inc
+    # lands on the reset
+    assert [m.what for m in race.moves] == ["boundary", "dispatch", "staa", "inc"]
+    assert race.moves[2].addr == races.COUNTER_MAIN_LOOP and race.moves[2].new == 0x00
+    assert race.moves[3].old == 0x00 and race.moves[3].new == 0x01
+    assert race.after["Counter_MainLoop"] == 0x01
+    # the ISR store really is the staa right after candidate 1's reset: $BC57
+    # holds 97 80 (staa $80, direct)
+    image = races.firmware().image
+    assert image[races.ISR_COUNTER_ZERO - 0x8000: races.ISR_COUNTER_ZERO - 0x8000 + 2] == b"\x97\x80"
+    # control: the same edge after the inc, where the reset is the final value
+    assert control.after["Counter_MainLoop"] == 0x00
+
+
+@needs_asm
+def test_candidate8_start_run_pte_clear_erased_by_the_stale_word():
+    race, control = races.candidate8_pte_clear_erased_by_stale_word()
+    assert race.verdict == races.CONFIRMED
+    # the interleaving: the edge dispatches one instruction short of the std,
+    # the ISR's start-to-run clear stores 0x00/0x00, and main's stale register
+    # pair then erases the clear
+    assert [m.what for m in race.moves] == ["boundary", "dispatch", "staa", "staa", "std"]
+    assert race.moves[2].addr == races.PTE_HB and race.moves[2].new == 0x00
+    assert race.moves[3].addr == races.PTE_LB and race.moves[3].new == 0x00
+    assert race.moves[4].addr == races.PTE_HB
+    assert race.after["Pulsewidth_PartThrottleEnrichment"] == 0x1234
+    # the two ISR stores really are the start-to-run clear: $BC59 holds
+    # 97 7b 97 7c (staa $7b, staa $7c, direct)
+    image = races.firmware().image
+    start = races.ISR_PTE_ZERO_HB - 0x8000
+    assert image[start: start + 4] == b"\x97\x7b\x97\x7c"
+    # control: the same edge after the std, where the clear is the final value
+    assert control.after["Pulsewidth_PartThrottleEnrichment"] == 0x0000
+
+
+@needs_asm
+def test_candidate6_scatter_ais_target_lost_to_decel_kick():
+    race, control = races.candidate6_scatter_ais_target_lost_to_decel_kick()
+    assert race.verdict == races.CONFIRMED
+    # the interleaving: the edge dispatches one instruction short of the kick's
+    # store, the ISR's spark-scatter correction stores one AIS step, and the
+    # kick's +2 then erases it
+    assert [m.what for m in race.moves] == ["boundary", "dispatch", "staa", "staa"]
+    assert race.moves[2].addr == races.AIS_DESIRED and race.moves[2].new == 0x01
+    assert race.moves[3].addr == races.AIS_DESIRED and race.moves[3].new == 0x02
+    assert race.after["DesiredNewAisPosition"] == 0x02
+    # the kick's store really is staa DesiredNewAisPosition ($95, direct)
+    image = races.firmware().image
+    kick_store = int(race.data["kick_store"], 16)
+    assert image[kick_store - 0x8000: kick_store - 0x8000 + 2] == b"\x97\x95"
+    # control: the same edge after the kick completes (past both stores, since
+    # the ISR skips the correction unless desired equals current), where the
+    # correction lands on top of the kick's +2 and is the final value
+    assert control.after["DesiredNewAisPosition"] == 0x03
+
+
+@needs_asm
+def test_candidate7_handback_guard_exclusion():
+    facts = races.candidate7_handback_guard_exclusion()
+    assert facts["verdict"] == races.CLEARED
+    # the fed 0xFE handback fired exactly once
+    assert facts["bclr_hits"] == 1
+    assert facts["bclr"] == "0x9177"
+    # no poller store executed inside the handback window
+    assert facts["stores_during_handback"] == 0
+    assert facts["resurrections"] == 0
+    # the five sites are the triage's, and the mode byte ends with the
+    # handback's bits still clear
+    assert facts["sites"] == ["0x9DA2", "0x9DB8", "0x9DE0", "0x9DEB", "0x9DF0"]
+    assert facts["final_mode"] & races.HANDBACK_MASK == 0
+
+
+@needs_asm
 def test_demonstrations_replay_identically():
     """The ticket's determinism requirement: the same calls replay the same
     instruction stream, bit for bit, interleavings included."""
     def snapshot():
         r1, c1 = races.candidate1_keyon_lost_reset()
         r3, c3 = races.candidate3_injpw_lost_running_pw()
-        return (r1.as_dict(), c1.after, r3.as_dict(), c3.after)
+        r5, c5 = races.candidate5_counter_mainloop_start_reset()
+        r8, c8 = races.candidate8_pte_clear_erased_by_stale_word()
+        r6, c6 = races.candidate6_scatter_ais_target_lost_to_decel_kick()
+        f7 = races.candidate7_handback_guard_exclusion()
+        return (r1.as_dict(), c1.after, r3.as_dict(), c3.after,
+                r5.as_dict(), c5.after, r8.as_dict(), c8.after,
+                r6.as_dict(), c6.after, f7)
     assert snapshot() == snapshot()
 
 
@@ -164,4 +247,8 @@ TEST_NAMES = (
     "test_candidate3_stale_cranking_store_erases_the_isr_running_pulsewidth",
     "test_candidate3_torn_half_word_is_unreachable",
     "test_candidate4_oc1_flag_rmws_lose_no_bit",
+    "test_candidate5_start_run_zero_is_clobbered_by_the_loop_inc",
+    "test_candidate8_start_run_pte_clear_erased_by_the_stale_word",
+    "test_candidate6_scatter_ais_target_lost_to_decel_kick",
+    "test_candidate7_handback_guard_exclusion",
 )
