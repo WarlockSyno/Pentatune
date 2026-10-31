@@ -70,7 +70,7 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #   210 measured: + test_features5 watchdog and snapshots (6), test_units pressure/step (2), test_parity lookup/model code/notes/group notes (4); twins in test_synth_features/units/meta.py.
 #   203 measured: + 7 test_app_smoke GUI tests (3 twinned with test_synth_app.py, 4 with new test_synth_app_tools.py).
 #   193 measured: + 10 test_round15 tests (locks, ramp/weighted nudge, hits, partial restore, rounding, live keys, correction view, log hits, WOT trigger); twins in test_synth_round15.py.
-CI_SKIP_BUDGET = 198 if sys.platform == "win32" else 195
+CI_SKIP_BUDGET = 212 if sys.platform == "win32" else 209
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
