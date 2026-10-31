@@ -1,0 +1,71 @@
+{
+  "schema": "tsmec.bench.fixture/1",
+  "kind": "ostrich",
+  "label": "SYNTHETIC Ostrich block-write retry ladder (measured on firmware 20.09)",
+  "provenance": "synthetic",
+  "created": "2026-11-01T00:00:00",
+  "device": {
+    "port": "simulated",
+    "banks": {
+      "edit": 1
+    }
+  },
+  "steps": [
+    {
+      "name": "Partial-frame incident measured live",
+      "ok": true,
+      "detail": "proactive '?' at ~0.55 s; completion-consumption desync; VV resync clears it; page shift hazard (bench-validation 13, key off, sacrificial bank)",
+      "hint": "",
+      "ms": 1.0
+    },
+    {
+      "name": "Retry ladder",
+      "ok": true,
+      "detail": "nak -> VV resync -> page re-select -> clean resend",
+      "hint": "",
+      "ms": 1.0
+    }
+  ],
+  "captures": [
+    {
+      "device": "ostrich",
+      "name": "retry_ladder",
+      "format": "transcript",
+      "encoding": "transcript",
+      "provenance": "synthetic",
+      "note": "byte-exact recovery ladder derived from the live firmware-20.09 measurements; data bytes are a placeholder pattern, the frame shapes are the real thing",
+      "address": 32768,
+      "bytes": "00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f",
+      "exchanges": [
+        [
+          "42 52 01 95",
+          "4f"
+        ],
+        [
+          "5a 57 10 00 80 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f b9",
+          "3f"
+        ],
+        [
+          "42 52 01 95",
+          "4f"
+        ],
+        [
+          "5a 57 10 00 80 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f b9",
+          "3f"
+        ],
+        [
+          "56 56",
+          "14 09 4f"
+        ],
+        [
+          "42 52 01 95",
+          "4f"
+        ],
+        [
+          "5a 57 10 00 80 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f b9",
+          "4f"
+        ]
+      ]
+    }
+  ]
+}

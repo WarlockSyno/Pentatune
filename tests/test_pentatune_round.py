@@ -73,6 +73,34 @@ def test_drb_actuator_and_clear_codes():
         link.clear_codes()
 
 
+class _RacyRepeatEcu(SimulatedEcu):
+    """The real ECU repeats its answer byte every ~11 ms loop (and the idle
+    0x00 for a while after a stop), so a repeat is already in flight when the
+    host's flush lands: the first read after a command returns the repeat
+    instead of the echo. Seen on the car 2026-10-30 (the 0x11 start failed
+    with 'echo of 0x13 came back as 0x00'). This port injects exactly that
+    in-flight repeat, after every flush."""
+
+    def __init__(self):
+        super().__init__()
+        self.repeat = 0x00              # the idle answer byte, in flight
+
+    def write(self, data: bytes):
+        if self.repeat is not None:     # it lands after the flushes, before the echo
+            self._out.append(self.repeat)
+            self.repeat = None
+        return super().write(data)
+
+
+def test_drb_actuator_survives_a_stale_answer_repeat():
+    ecu = _RacyRepeatEcu()
+    link = drb.Drb(ecu, settle=0)
+    assert link.actuator(0x08) is True          # attempt 2 absorbs the in-flight repeat
+    assert ecu.atm == 0x08
+    link.stop()
+    assert ecu.atm == 0
+
+
 def test_fault_37_text_and_lmpshf_rule(car_mpt):
     from pathlib import Path
     from tsmec.cal.faults import fault_map
