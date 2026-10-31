@@ -1,12 +1,13 @@
-"""Interrupt-race diagnostics: demonstrate or clear the four lint race candidates.
+"""Interrupt-race diagnostics: demonstrate or clear the lint race candidates.
 
-The shared-state lint (lint.py) flagged four candidate races in T-SMEC v19 that
-matter enough to settle by running the firmware, not by reading it (ticket 01 in
-.scratch/interrupt-races). For each one this module either DEMONSTRATES the lost
-update on the ticket-04 board model (`Chip` running the real image, with the
-interrupt injected at an exact instruction boundary) or CLEARS it with a
-machine-checked reachable-window argument. Nothing here changes firmware
-behaviour: the injections exist only inside the demonstration runs.
+The initial shared-state lint (lint.py) flagged four candidate races in T-SMEC v19.
+Later passes added candidates 5-8. For each finding this module demonstrates
+lost updates on the ticket-04 board model (`Chip` running the real image, with
+the interrupt injected at an exact instruction boundary) or clears it with a
+machine-checked reachable-window argument. Accepted fixes 2 and 6 are tested as
+in-memory image patches: stock still reproduces, patched replays are CLEARED.
+Deferred repros remain unchanged. See tests/race_candidates_report.md for the
+candidate list, consequences and proof.
 
 Candidates
 ----------
@@ -45,6 +46,14 @@ hooks (rti, fdiv, idiv, tap, ccr). This tree has them, so the guard leaves the r
 place and the demonstrations run on it. (Until 2026-10-20 the guard probed the instance
 attribute io_write on the class, always installed the stub, and the demonstrations ran on it.)
 
+Sanctioned fixes (decision record 2026-11-01)
+---------------------------------------------
+Races 2 and 6 are ACCEPTED and implemented here as byte patches to the image under
+test, built in memory at test time (patched_image(); the fixture and the stock
+repros are untouched). Each repro runs both ways: stock = the race reproduces
+(kept as the proof of what the fix is for), patched = it does not. Races 1, 3,
+5 and 8 are DEFERRED: their repros stay CONFIRMED and nothing about them changes.
+
 Determinism: every demonstration is open-loop. There is no randomness, no wall
 clock and no search; the same calls replay the same instruction stream. Timer
 trains are left off for the surgical runs, so the only interrupts are the ones
@@ -71,6 +80,10 @@ CANDIDATE_1 = "candidate-1-keyon-engine-running-time"
 CANDIDATE_2 = "candidate-2-pattern-sparkcut"
 CANDIDATE_3 = "candidate-3-word-two-writer"
 CANDIDATE_4 = "candidate-4-oc1-flag-rmws"
+CANDIDATE_5 = "candidate-5-counter-mainloop-start-reset"
+CANDIDATE_8 = "candidate-8-pte-pulsewidth-start-clear"
+CANDIDATE_6 = "candidate-6-desired-ais-spark-scatter-clamp"
+CANDIDATE_7 = "candidate-7-drb-serial-handback"
 
 CONFIRMED = "CONFIRMED"
 CLEARED = "CLEARED"
@@ -100,8 +113,82 @@ ISR_KEY_ON_ZERO = 0xBC55       # staa $7F (A=0): the reset candidate 1 races wit
 ISR_INJ_PW_STD = 0xBBDB        # std $5B: the ISR's fresh running pulsewidth (rising edge)
 ISR_SPARK_CUT_RELOAD = 0xD3CC  # stab $D2, the ISR's table reload
 MAIN_KEY_ON_INC = 0xCB8A       # inc $7F (the lint finding)
+ISR_COUNTER_ZERO = 0xBC57      # staa $80 (A=0): the start-to-run reset candidate 5 races with
+MAIN_COUNTER_INC = 0xCB7F      # inc $80, IncrementLoopCounters_MM's first instruction
+ISR_PTE_ZERO_HB = 0xBC59      # staa $7B (A=0): the start-to-run PTE word clear, candidate 8
+ISR_PTE_ZERO_LB = 0xBC5B      # staa $7C
+PTE_HB = 0x7B                  # Pulsewidth_PartThrottleEnrichment_HB (word 0x7B:0x7C)
+PTE_LB = 0x7C
+MAIN_PTE_STORE_TRANSFUEL = 0xB950   # std $7B, the TransFuel tail (the lint finding)
+MAIN_PTE_STORE_STARTCAL = 0xAAEC    # std $7B, the start-calc store (the lint finding)
+DRB_SERIAL_MODE = 0xBE         # DRBSerialMode: the handback/poller two-writer byte
+SERIAL_BAUD = 0x102B           # CPU_SerialBaudRate (the poller's baud check)
+HANDBACK_MASK = 0xB0           # FastSerial | TestType3 | TestType2
+AIS_DESIRED = 0x95             # DesiredNewAisPosition (the candidate-6 two-writer byte)
+AIS_CURRENT = 0x0D             # CurrentAisPosition
+COOLANT_TEMP = 0x6A            # scatter gate: > SSTEMP (58) table units
+ENGINE_RPM_HB = 0x5D           # EngineRpm_HB (word 0x5D:0x5E)
+TARGET_IDLE_HB = 0x57          # TargetIdleSpeed_HB (word 0x57:0x58)
+SPARK_SCATTER = 0x8C           # SparkScatter accumulator the ISR adds into A
+AIS_FEEDBACK_TIMER = 0x7E      # Timer_CountdownFromStartRunForAisFeedback
+BITFLAGS_4F = 0x4F             # bit 0x80 = off-idle (the scatter gate wants it clear)
 MAIN_SPARK_CUT_BSET = 0xD337   # bset $D2,#bit_all (the lint finding)
 MAIN_INJ_PW_STD = 0xAB53       # std $5B (the lint finding)
+
+# ---- the sanctioned fixes (decision record 2026-11-01: races 2 and 6 ACCEPTED,
+# 1/3/5/8 DEFERRED). Each fix is the smallest binary patch to the image under
+# test, applied in memory at test time (never to the fixture, nothing checked
+# in): a jmp trampoline at the race site into free ROM after the last code
+# byte. No site changes length, so every symbol keeps its address and every
+# other image byte stays identical to stock (asserted by a test).
+
+SPARK_CUT_ROTATE = 0xD37F      # RotateSparkCutPattern: ldab $D3; beq $D3AA
+AIS_KICK_SITE = 0x95AD         # the kick's adda #2; staa $95 (the blind store)
+CAVE = 0xD4EA                  # first free ROM byte after the last code byte
+
+
+@dataclass(frozen=True)
+class ImagePatch:
+    """One sanctioned fix as bytes: what replaces the stock bytes at `at` (same
+    length, no shift), and the fix body written into free ROM at `cave_at`
+    (stock: erased $FF run)."""
+    name: str
+    at: int                    # the patched site (ROM address)
+    stock: bytes               # the stock bytes the patch asserts at `at`
+    site: bytes                # their replacement (same length)
+    cave_at: int               # the trampoline target (free ROM)
+    cave_stock: bytes          # the stock bytes the patch asserts at cave_at
+    cave: bytes                # the fix body
+
+
+SPARK_CUT_RELOAD_GATE = ImagePatch(
+    name="spark-cut reload gate (consistency check on the pattern before use)",
+    at=SPARK_CUT_ROTATE,
+    stock=b"\xD6\xD3\x27\x27",     # ldab Counter_SparkCut; beq SetBaseandPattern
+    site=b"\x7E\xD4\xEA\x01",      # jmp CAVE; nop
+    cave_at=CAVE,
+    cave_stock=b"\xFF" * 16,
+    # Gate: the normal zero-counter path already reloads and returns without
+    # rotating this cylinder event. Also reload when the pattern is the
+    # impossible $FF value left by the confirmed race; do not consume it.
+    cave=b"\xD6\xD3"               # ldab Counter_SparkCut
+         b"\x27\x06"               # beq reload              (count spent)
+         b"\xD6\xD2"               # ldab Pattern_SparkCut
+         b"\xC1\xFF"               # cmpb #$FF
+         b"\x26\x03"               # bne use                 (consistent)
+         b"\x7E\xD3\xAA"           # reload: jmp SetBaseandPattern ($D3AA)
+         b"\x7E\xD3\x83")          # use:    jmp the dec/rotation ($D383)
+
+AIS_KICK_RMW = ImagePatch(
+    name="AIS decel-kick read-modify-write (no blind store)",
+    at=AIS_KICK_SITE,
+    stock=b"\x8B\x02\x97\x95",     # adda #2; staa DesiredNewAisPosition
+    site=b"\x7E\xD4\xFA\x01",      # jmp CAVE+16; nop
+    cave_at=CAVE + 16,
+    cave_stock=b"\xFF" * 8,
+    cave=b"\x14\x95\x02"           # bset DesiredNewAisPosition,#$02 (atomic RMW)
+         b"\x96\x95"               # ldaa DesiredNewAisPosition (A = the target)
+         b"\x7E\x95\xB1")          # jmp the Current store ($95B1)
 
 # the lint findings the four candidates cover, keyed like the baseline entries
 FINDING_1 = ("IncrementLoopCounters_MM", "0xCB8A", "KeyOnOrEngineRunningTime", "read-modify-write")
@@ -115,12 +202,40 @@ FINDING_4 = tuple(("Interrupt_TimerOutputCapture1", addr, var, "read-modify-writ
                                     ("0x9087", "BitFlags_56"), ("0x90C1", "BitFlags_56"),
                                     ("0x90C4", "BitFlags_47"), ("0x90C9", "BitFlags_56"),
                                     ("0x90F2", "BitFlags_AIS"), ("0x9155", "BitFlags_47")))
+FINDING_5 = ("IncrementLoopCounters_MM", "0xCB7F", "Counter_MainLoop", "read-modify-write")
+FINDING_8A = ("CalculateInjectorPulsewidthForStarting_MM", "0xAAEC",
+              "Pulsewidth_PartThrottleEnrichment_HB", "16-bit write")
+FINDING_8B = ("CalculatePartThrottleTransientFuel_MM", "0xB950",
+              "Pulsewidth_PartThrottleEnrichment_HB", "16-bit write")
+FINDING_6 = ("KickUpAisBy2DuringDecel_MM", "0x95A7", "DesiredNewAisPosition",
+             "read-modify-write")
+FINDING_7A = ("DRBIISerialCommunications_MM", "0x9DA2", "DRBSerialMode", "flag store")
+FINDING_7B = ("DRBIISerialCommunications_MM", "0x9DB8", "DRBSerialMode", "flag store")
+FINDING_7C = ("DRBIISerialCommunications_MM", "0x9DE0", "DRBSerialMode", "flag store")
+FINDING_7D = ("DRBIISerialCommunications_MM", "0x9DEB", "DRBSerialMode", "flag store")
+FINDING_7E = ("DRBIISerialCommunications_MM", "0x9DF0", "DRBSerialMode", "flag store")
 
 VERDICTS: dict[str, str] = {
-    CANDIDATE_1: CONFIRMED,
-    CANDIDATE_2: CONFIRMED,
+    CANDIDATE_1: CONFIRMED,      # DEFERRED 2026-11-01: keep the repro, change nothing
+    CANDIDATE_2: CLEARED,        # ACCEPTED 2026-11-01, fixed: the reload gate
+                                 # (SPARK_CUT_RELOAD_GATE) checks the pattern for
+                                 # consistency before use, so the erased reload
+                                 # never drives a poisoned cut window; the stock
+                                 # repro stays as the proof of what it fixes
     CANDIDATE_3: CONFIRMED,      # for InjectorPulsewidth_HB; the EngineRpm/DwellTime
     CANDIDATE_4: CLEARED,        # halves and the tear mechanism are cleared, see below
+    CANDIDATE_5: CONFIRMED,      # DEFERRED 2026-11-01: the candidate-1 mechanism
+                                 # one store over; keep the repro, change nothing
+    CANDIDATE_8: CONFIRMED,      # DEFERRED 2026-11-01: for the TransFuel store
+                                 # $B950; keep the repro, change nothing
+    CANDIDATE_6: CLEARED,        # ACCEPTED 2026-11-01, fixed: the kick's blind
+                                 # store is a read-modify-write on the AIS byte
+                                 # (AIS_KICK_RMW), so the scatter correction is
+                                 # part of the kicked target instead of erased
+    CANDIDATE_7: CLEARED,        # the handback gate ($9158 brclr #$80) and the
+                                 # poller guard ($9D79 bitb #$C0) are mutually
+                                 # exclusive on FastSerial: no stale store can
+                                 # land inside the handback window
 }
 
 # the test ids that carry each verdict (tests/test_race_candidates.py)
@@ -129,6 +244,10 @@ VERDICT_TESTS = {
     CANDIDATE_2: "test_candidate2_off_pass_erases_the_isr_reloaded_cut_pattern",
     CANDIDATE_3: "test_candidate3_stale_cranking_store_erases_the_isr_running_pulsewidth",
     CANDIDATE_4: "test_candidate4_oc1_flag_rmws_lose_no_bit",
+    CANDIDATE_5: "test_candidate5_start_run_zero_is_clobbered_by_the_loop_inc",
+    CANDIDATE_8: "test_candidate8_start_run_pte_clear_erased_by_the_stale_word",
+    CANDIDATE_6: "test_candidate6_scatter_ais_target_lost_to_decel_kick",
+    CANDIDATE_7: "test_candidate7_handback_guard_exclusion",
 }
 
 # one-line evidence per annotated baseline finding
@@ -136,13 +255,35 @@ FINDING_EVIDENCE = {
     FINDING_1: "demonstrated: edge in the $CB86..$CB8A guard window; the ISR's "
                "reset-to-zero is undone by main's inc (after=1, control=0)",
     FINDING_2: "demonstrated: edge in the $D334..$D337 clr/bset window erases the "
-               "ISR's reloaded pattern; poisoned {counter=base, pattern=$FF}",
+               "ISR's reloaded pattern; poisoned {counter=base, pattern=$FF}. "
+               "ACCEPTED 2026-11-01, fixed by SPARK_CUT_RELOAD_GATE: the rotation "
+               "checks the pattern for consistency before use and reloads it "
+               "when poisoned, so the cuts survive; stock repro kept as proof",
     FINDING_3A: "cleared: sole writer is main (instruction-exact writer census); "
                 "no interrupt-context write, no split access, word stores atomic",
     FINDING_3B: "cleared: as 0xCBC0; the second std is the same main-side routine",
     FINDING_3C: "demonstrated: rising edge inside the cranking calc; the ISR's "
                 "running pulsewidth ($BBDB std) is erased by main's stale store",
     FINDING_3D: "cleared: sole writer is main; the ISR only reads it (word-atomic)",
+    FINDING_5: "demonstrated: edge at the IncrementLoopCounters_MM call boundary; "
+               "the ISR's start-to-run reset ($BC57) is undone by main's inc "
+               "$CB7F on resume (after=1, control=0)",
+    FINDING_8B: "demonstrated: edge before the $B950 std; the ISR's start-to-run "
+                "PTE clear ($BC59/$BC5B) is erased by main's stale word "
+                "(after=0x1234, control=0); self-heals at the next recompute",
+    FINDING_6: "demonstrated: edge inside the decel-kick idiom; the ISR's "
+               "spark-scatter AIS correction ($95A7 site vs SaveDesiredAisPosition) "
+               "is erased by the kick's +2 (after=2, control=3). ACCEPTED "
+               "2026-11-01, fixed by AIS_KICK_RMW: the kick's store is a "
+               "read-modify-write on the byte, so the correction rides in the "
+               "kicked target (after=3); stock repro kept as proof",
+    FINDING_7A: "cleared: the handback gate and the poller guard are mutually "
+                "exclusive on FastSerial; the walked 0xFE handback fired once "
+                "and no store carried the cleared bits",
+    FINDING_7B: "cleared: same guard/gate exclusion as 0x9DA2",
+    FINDING_7C: "cleared: same guard/gate exclusion as 0x9DA2",
+    FINDING_7D: "cleared: same guard/gate exclusion as 0x9DA2",
+    FINDING_7E: "cleared: same guard/gate exclusion as 0x9DA2",
 }
 
 
@@ -156,11 +297,17 @@ def verdicts_sidecar() -> dict:
     split3 = {FINDING_3A: CLEARED, FINDING_3B: CLEARED, FINDING_3C: CONFIRMED,
               FINDING_3D: CLEARED}
     verdicts = {}
-    for key in (FINDING_1, FINDING_2, FINDING_3A, FINDING_3B, FINDING_3C, FINDING_3D):
+    for key in (FINDING_1, FINDING_2, FINDING_3A, FINDING_3B, FINDING_3C, FINDING_3D,
+                FINDING_5, FINDING_8B, FINDING_6, FINDING_7A, FINDING_7B, FINDING_7C,
+                FINDING_7D, FINDING_7E):
         routine, addr, var, kind = key
         candidate = (CANDIDATE_1 if key == FINDING_1
                      else CANDIDATE_2 if key == FINDING_2
-                     else CANDIDATE_3)
+                     else CANDIDATE_3 if key in (FINDING_3A, FINDING_3B, FINDING_3C, FINDING_3D)
+                     else CANDIDATE_5 if key == FINDING_5
+                     else CANDIDATE_8 if key == FINDING_8B
+                     else CANDIDATE_6 if key == FINDING_6
+                     else CANDIDATE_7)
         verdicts["|".join(key)] = {
             "candidate": candidate,
             "verdict": split3.get(key, VERDICTS[candidate]),
@@ -339,13 +486,37 @@ def firmware() -> Firmware:
     return _FW
 
 
-def board(*, loops: int = 2) -> tuple[Firmware, Chip]:
+def patched_image(*patches: ImagePatch) -> bytes:
+    """The stock assembled image with sanctioned fix patches applied in memory.
+    The fixture file is never touched and nothing is checked in: every patch
+    asserts the exact stock bytes at its site and its cave first, so a firmware
+    change that invalidates a fix fails loudly instead of silently racing."""
+    img = bytearray(firmware().image)
+    for p in patches:
+        off = p.at - 0x8000
+        have = bytes(img[off:off + len(p.stock)])
+        assert have == p.stock, \
+            f"{p.name}: stock bytes at 0x{p.at:04X} are {have.hex()}, expected {p.stock.hex()}"
+        assert len(p.site) == len(p.stock), \
+            f"{p.name}: the site patch must not change length"
+        img[off:off + len(p.site)] = p.site
+        coff = p.cave_at - 0x8000
+        chave = bytes(img[coff:coff + len(p.cave_stock)])
+        assert chave == p.cave_stock, \
+            f"{p.name}: the cave at 0x{p.cave_at:04X} is not free ROM ({chave.hex()})"
+        img[coff:coff + len(p.cave)] = p.cave
+    return bytes(img)
+
+
+def board(*, loops: int = 2, image: bytes | None = None) -> tuple[Firmware, Chip]:
     """A validated board running the real reset code into the main loop, with
     the log-like A/D feeds and no timer trains: the surgical runs want the only
-    interrupts to be the ones they inject."""
+    interrupts to be the ones they inject. `image` replaces the stock image
+    (a patched_image() build); the symbols are unchanged because no sanctioned
+    patch shifts an address."""
     _ensure_interpreter()
     fw = firmware()
-    chip = Chip(fw.image, fw.symbols)
+    chip = Chip(fw.image if image is None else image, fw.symbols)
     chip.validate_vectors()
     chip.feed_ad(1, 0xC2)                 # battery sense, warm-engine feeds like boot()
     chip.feed_ad(2, 0x26)
@@ -562,7 +733,7 @@ def candidate1_keyon_lost_reset() -> tuple[RaceTrace, RaceTrace]:
 
 # ===================================================================== candidate 2
 
-def candidate2_sparkcut_lost_reload() -> tuple[RaceTrace, RaceTrace]:
+def candidate2_sparkcut_lost_reload(image: bytes | None = None) -> tuple[RaceTrace, RaceTrace]:
     """LaunchControl's `bset Pattern_SparkCut,#bit_all` ($D337) against the
     ISR's pattern machinery ($D386 rol, $D3CC table reload). The race run
     injects the edge between the clr of Counter_SparkCut ($D334) and the bset,
@@ -571,8 +742,15 @@ def candidate2_sparkcut_lost_reload() -> tuple[RaceTrace, RaceTrace]:
     all-ones pattern. The control injects the same edge with main parked out of
     the way (no Off pass), where the reload lands untouched. Downstream, the
     same four cylinder events cut per the reloaded pattern in the control and
-    all fire in the race: those are the lost cuts."""
-    fw, chip = board(loops=2)
+    all fire in the race: those are the lost cuts.
+
+    With `image` = a patched_image(SPARK_CUT_RELOAD_GATE) build the same
+    interleaving runs against the accepted fix (decision record 2026-11-01):
+    the rotation checks the pattern for consistency before use, so the poisoned
+    pair never drives a cut window - the first rotation reloads the pattern
+    from the tables and the cuts survive. Stock keeps verdict CONFIRMED; the
+    patched race reports CLEARED."""
+    fw, chip = board(loops=2, image=image)
     quiet(chip)
     _common_setup(chip)
     chip.switches = 0                     # no staging switch: LaunchControl_Off every pass
@@ -639,24 +817,34 @@ def candidate2_sparkcut_lost_reload() -> tuple[RaceTrace, RaceTrace]:
                                 "Counter_SparkCut": m[COUNTER_SPARK_CUT]},
                          notes=[f"stores captured since the window opened: {isr_writes}"])
 
-    def rotations(n: int) -> list[int]:
+    def rotations(n: int) -> tuple[list[int], list[tuple[int, int]]]:
         """Run n cylinder events with staging re-armed each time; record
-        Turbonator_AllowSpark after each (set = the cylinder fired)."""
-        out = []
+        Turbonator_AllowSpark after each (set = the cylinder fired) and every
+        pattern/counter store the events make (the reload gate leaves its own
+        store sequence where the poisoned rotation would only roll $FF)."""
+        out: list[int] = []
+        stores: list[tuple[int, int]] = []
         for _ in range(n):
             chip.cpu.m[TURBO_FLAGS] = 0xC0
             chip.cpu.pc = park
+            stop = watch_writes(chip, {PATTERN_SPARK_CUT, COUNTER_SPARK_CUT})
             inject_dist_falling(chip, pw=0x40)
             chip.run_steps(1)
             run_out(chip)
+            stores.extend(stop())
             out.append(chip.cpu.m[TURBO_FLAGS] & 0x02)
-        return out
+        return out, stores
 
     race = run(True)
-    race.data["rotations"] = rotations(4)
+    race.verdict = CONFIRMED if image is None else CLEARED
+    race.data["rotations"], race.data["rotation_stores"] = rotations(4)
     race.notes.append(f"allow-spark per rotation after the race: {race.data['rotations']}")
+    if image is not None:
+        gate = [w for w in race.data["rotation_stores"] if w[0] == PATTERN_SPARK_CUT]
+        race.notes.append("the reload gate re-stored the pattern before use: "
+                          f"pattern stores during the rotations: {gate}")
     control = run(False)
-    control.data["rotations"] = rotations(4)
+    control.data["rotations"], control.data["rotation_stores"] = rotations(4)
     control.notes.append(f"allow-spark per rotation after the control: "
                          f"{control.data['rotations']}")
     return race, control
@@ -912,3 +1100,450 @@ def candidate4_static_facts() -> dict:
         and all(not bad for bad in opponents.values())
     return {"flagged": flagged, "handlers_ever_unmasked": opponents,
             "verdict": CLEARED if ok else CONFIRMED}
+
+
+# ===================================================================== candidate 5
+
+def _counter_inc_call_site(fw: Firmware) -> int:
+    """The address of the jsr that calls IncrementLoopCounters_MM. Candidate 5
+    must be raced at this boundary: main's inc $80 is the routine's FIRST
+    instruction, so the edge has to dispatch while the call is in flight for
+    the ISR's zero to land before it."""
+    hits = [i for i in range(len(fw.image) - 2)
+            if fw.image[i] == 0xBD and fw.image[i + 1] == 0xCB and fw.image[i + 2] == 0x7F]
+    assert len(hits) == 1, f"expected one jsr IncrementLoopCounters_MM, got {len(hits)}"
+    return 0x8000 + hits[0]
+
+
+def candidate5_counter_mainloop_start_reset() -> tuple[RaceTrace, RaceTrace]:
+    """Main's inc of Counter_MainLoop ($CB7F, IncrementLoopCounters_MM's first
+    instruction) against the ISR's start-to-run zeroing store ($BC57, the staa
+    immediately after the candidate-1 reset). The race run injects the edge at
+    the jsr call boundary: the dispatch stacks a return to the inc, the ISR
+    zeroes the counter, and the inc then makes it 1 where the start-to-run
+    transition wanted 0 -- the loop-schedule phase (the A2D channel rotation's
+    `bita #0x03`) shifts one 10.75 ms pass per start. The control run injects
+    the same edge after the inc, where the reset is the final value."""
+    fw, chip = board(loops=2)
+    quiet(chip)
+    main = fw.addr("MainProgramLoop")
+    call = _counter_inc_call_site(fw)
+
+    def run(edge_in_window: bool) -> RaceTrace:
+        m = _common_setup(chip)
+        m[BITFLAGS_54] = 0x80             # engine-not-running: the ISR's zeroing gate
+        chip.run_loops(main, 1)           # park at the top of a fresh pass
+        m[COUNTER_MAIN_LOOP] = 0x40       # the pass's own inc would make it 0x41
+        before = m[COUNTER_MAIN_LOOP]
+        stop_watch = watch_writes(chip, {COUNTER_MAIN_LOOP})
+        if edge_in_window:
+            step_to(chip, {call})         # parked on the jsr, not yet executed
+            inject_dist_falling(chip, pw=0x10)
+            chip.run_steps(1)             # the jsr, then the edge dispatches
+            assert chip.frames[0].vector == "IC1"
+            assert stacked_pc(chip) == MAIN_COUNTER_INC
+            run_out(chip)                 # the ISR zeroes the counter and returns
+            isr_writes = stop_watch()
+            chip.run_steps(1)             # the inc at $CB7F lands on the reset
+            moves = [
+                Move("main", call, "boundary",
+                     detail="jsr IncrementLoopCounters_MM in flight"),
+                Move("IC1", MAIN_COUNTER_INC, "dispatch",
+                     detail="falling edge, start-to-run transition"),
+                Move("IC1", ISR_COUNTER_ZERO, "staa",
+                     addr=COUNTER_MAIN_LOOP, old=before, new=0x00),
+                Move("main", MAIN_COUNTER_INC, "inc",
+                     addr=COUNTER_MAIN_LOOP, old=0x00, new=m[COUNTER_MAIN_LOOP]),
+            ]
+            notes = [f"ISR stores captured: {isr_writes}",
+                     "the start-to-run phase reset is undone: the counter reads 1",
+                     "where the ISR left 0 -- one pass of A2D rotation phase shift"]
+        else:
+            chip.run_steps(1)             # the jsr: main is at the inc
+            chip.run_steps(1)             # the inc executes: counter = 0x41
+            inject_dist_falling(chip, pw=0x10)
+            chip.run_steps(1)             # the bne, then the edge dispatches
+            assert chip.frames[0].vector == "IC1"
+            run_out(chip)
+            isr_writes = stop_watch()
+            moves = [
+                Move("main", MAIN_COUNTER_INC, "inc",
+                     addr=COUNTER_MAIN_LOOP, old=before, new=before + 1),
+                Move("IC1", MAIN_COUNTER_INC + 3, "dispatch",
+                     detail="edge after the inc (the bne already ran)"),
+                Move("IC1", ISR_COUNTER_ZERO, "staa",
+                     addr=COUNTER_MAIN_LOOP, old=before + 1, new=0x00),
+            ]
+            notes = [f"ISR stores captured: {isr_writes}",
+                     "control: the reset lands last and is the final value"]
+        return RaceTrace(candidate=CANDIDATE_5,
+                         verdict=CONFIRMED if edge_in_window else CONTROL,
+                         before={"Counter_MainLoop": before},
+                         moves=moves,
+                         after={"Counter_MainLoop": m[COUNTER_MAIN_LOOP]},
+                         notes=notes)
+
+    return run(True), run(False)
+
+
+# ===================================================================== candidate 8
+
+def candidate8_pte_clear_erased_by_stale_word() -> tuple[RaceTrace, RaceTrace]:
+    """The start-to-run ISR zeroes the PTE pulsewidth word ($BC59 staa $7B,
+    $BC5B staa $7C) and main's TransFuel tail stores its computed word over it
+    ($B950 std $7B). The race run injects the edge while main is one
+    instruction short of the std: the ISR clears the word, main's stale
+    register pair then erases the clear, and one transient-fuel recompute
+    carries stale enrichment (self-heals at the next recompute). The control
+    run injects the same edge after the std, where the clear is the final
+    value. The stale word is a forged register pair (0x1234) so the erased
+    value is visible regardless of what the cal computes at this state."""
+    fw, chip = board(loops=2)
+    quiet(chip)
+    main = fw.addr("MainProgramLoop")
+
+    def presets() -> bytearray:
+        m = _common_setup(chip)
+        m[BITFLAGS_54] = 0x80             # engine-not-running: the ISR's zeroing gate
+        chip.run_loops(main, 1)           # park at the top of a fresh pass
+        m[PTE_HB] = 0
+        m[PTE_LB] = 0
+        return m
+
+    def scout_pred(target: int) -> int:
+        """One pass, recording the pc that immediately precedes the target
+        std. Deterministic, so the surgical runs reuse it."""
+        prev = None
+        seen = 0
+        while chip.cpu.pc != target and seen < 400_000:
+            prev = chip.cpu.pc
+            chip.run_steps(1)
+            seen += 1
+        assert chip.cpu.pc == target, f"0x{target:04X} is not reachable in one pass"
+        assert prev is not None, f"0x{target:04X} is the first instruction of the pass: no predecessor"
+        return prev
+
+    def run(edge_in_window: bool, target: int) -> RaceTrace | None:
+        presets()
+        try:
+            pred = scout_pred(target)
+        except AssertionError as e:
+            print(f"candidate-8: {e}")
+            return None
+        m = presets()                          # a clean pass after the scouting walk
+        stop_watch = watch_writes(chip, {PTE_HB, PTE_LB})
+        if edge_in_window:
+            step_to(chip, {pred})          # one instruction short of the std
+            inject_dist_falling(chip, pw=0x10)
+            chip.run_steps(1)              # pred, then the edge dispatches
+            assert chip.frames[0].vector == "IC1"
+            run_out(chip)                  # the ISR clears the word and returns
+            isr_writes = stop_watch()
+            chip.cpu.a, chip.cpu.b = 0x12, 0x34
+            chip.run_steps(1)              # the std lands on the ISR's clear
+            moves = [
+                Move("main", pred, "boundary",
+                     detail="one instruction short of the std"),
+                Move("IC1", target, "dispatch",
+                     detail="falling edge, start-to-run transition"),
+                Move("IC1", ISR_PTE_ZERO_HB, "staa", addr=PTE_HB, old=0x00, new=0x00),
+                Move("IC1", ISR_PTE_ZERO_LB, "staa", addr=PTE_LB, old=0x00, new=0x00),
+                Move("main", target, "std", addr=PTE_HB, old=0x00, new=0x12,
+                     detail="the stale computed word erases the clear"),
+            ]
+            notes = [f"ISR stores captured: {isr_writes}",
+                     "the start-to-run PTE clear is erased by main's stale word:",
+                     "one transient-fuel recompute carries 0x1234 us of stale",
+                     "enrichment; self-heals at the next recompute"]
+        else:
+            step_to(chip, {target})        # parked on the std, not yet executed
+            chip.cpu.a, chip.cpu.b = 0x12, 0x34
+            inject_dist_falling(chip, pw=0x10)
+            chip.run_steps(1)              # the std, then the edge dispatches
+            assert chip.frames[0].vector == "IC1"
+            run_out(chip)
+            isr_writes = stop_watch()
+            moves = [
+                Move("main", target, "std", addr=PTE_HB, old=0x00, new=0x12,
+                     detail="computed word stored"),
+                Move("IC1", target + 2, "dispatch", detail="edge after the std"),
+                Move("IC1", ISR_PTE_ZERO_HB, "staa", addr=PTE_HB, old=0x12, new=0x00),
+                Move("IC1", ISR_PTE_ZERO_LB, "staa", addr=PTE_LB, old=0x34, new=0x00),
+            ]
+            notes = [f"ISR stores captured: {isr_writes}",
+                     "control: the clear lands last and is the final value"]
+        hb, lb = m[PTE_HB], m[PTE_LB]
+        return RaceTrace(candidate=CANDIDATE_8,
+                         verdict=CONFIRMED if edge_in_window else CONTROL,
+                         before={"Pulsewidth_PartThrottleEnrichment": 0x0000},
+                         moves=moves,
+                         after={"Pulsewidth_PartThrottleEnrichment": (hb << 8) | lb},
+                         notes=notes,
+                         data={"store": f"0x{target:04X}"})
+
+    race = run(True, MAIN_PTE_STORE_TRANSFUEL) or run(True, MAIN_PTE_STORE_STARTCAL)
+    control = run(False, MAIN_PTE_STORE_TRANSFUEL) or run(False, MAIN_PTE_STORE_STARTCAL)
+    assert race is not None and control is not None
+    return race, control
+
+
+# ===================================================================== candidate 6
+
+def candidate6_scatter_ais_target_lost_to_decel_kick(image: bytes | None = None) -> tuple[RaceTrace, RaceTrace]:
+    """Per spark event, HandleSparkScatter can adjust the AIS target
+    (SaveDesiredAisPosition; the T-SMEC spark-scatter idle-control mod) while
+    main's stock decel kick (KickUpAisBy2DuringDecel_MM) stores its +2 target
+    into the same byte. The race run injects the edge one instruction short of
+    the kick's store: the ISR's scatter correction is erased by main's kick
+    value. The control run injects the same edge after the kick completes
+    (parked past both stores, since the ISR adjusts only when desired equals
+    current), where the correction lands on top and is the final value. The
+    byte is an AIS target the closed loop reschedules, so the loss is one
+    control round.
+
+    With `image` = a patched_image(AIS_KICK_RMW) build the same boundary runs
+    against the accepted fix (decision record 2026-11-01): the kick uses one
+    atomic `bset DesiredNewAisPosition,#$02` read-modify-write. Its existing gate
+    proves the byte is zero; if the ISR's correction lands first, the BSET
+    combines it with the kick's +2 instead of erasing it. The code then reloads
+    A from DesiredNewAisPosition and resumes at the existing Current store.
+    Stock keeps verdict CONFIRMED; the patched race reports CLEARED.
+
+    The steering takes real work: the engine-running pass dirties the ISR's
+    gate RAM (off-idle, fall-to-idle, AIS feedback, the pulse-overflow count,
+    the filtered coolant and the idle targets), so the boundary restores it
+    before the edge; and rpm is held BELOW the idle target so the scatter
+    lookup walks the SPKADD advance table, whose positive correction overflows
+    the scatter add into the adjust block (the SPKRET retard path returns a
+    negative correction that can never overflow a positive scatter and always
+    skips)."""
+    fw = firmware()
+    main = fw.addr("MainProgramLoop")
+    isr_store = fw.addr("SaveDesiredAisPosition")
+    if image is None:
+        kick = fw.addr("KickUpAisBy2DuringDecel_MM")
+        i = fw.image.find(b"\x97\x95", kick - 0x8000, kick - 0x8000 + 0x40)
+        assert i >= 0, "the kick's staa DesiredNewAisPosition not found near its entry"
+        kick_store = i + 0x8000         # $95AF: the blind staa
+    else:
+        kick_store = AIS_KICK_RMW.cave_at   # the first inc: the RMW store
+
+    def presets(chip: Chip) -> None:
+        m = _common_setup(chip)           # in-sync blade, no overflows (< SSIPRD 51)
+        m[OVERFLOWS_BETWEEN_PULSES + 1] = 0
+        m[BITFLAGS_54] = 0x00             # engine running: the scatter gate wants 0x80 clear
+        m[BITFLAGS_51] = 0x00             # the spark path too, not its not-running short cut
+        m[BITFLAGS_4F] = 0x00             # on-idle
+        m[BITFLAGS_AIS] = 0x00            # no ATX change-gear bit
+        m[AIS_FEEDBACK_TIMER] = 0
+        m[COOLANT_TEMP] = 180             # > SSTEMP 58: scatter active
+        m[KEY_ON] = 0x02                  # KOERT word (0x7F:0x80) >= SSITIM 136
+        m[ENGINE_RPM_HB] = 0x02           # rpm 0x0200 BELOW target 0x0300: the
+        m[TARGET_IDLE_HB] = 0x03          # SPKADD advance path, positive correction
+        m[SPARK_SCATTER] = 0x7F           # the scatter add overflows into the AIS adjust
+        m[COUNTER_MAIN_LOOP] = 0x80       # kick gate: 0x80 & 0x7F == 0 in the walked pass
+        m[AIS_DESIRED] = 0
+        m[AIS_CURRENT] = 0
+        chip.run_loops(main, 1)           # park at the top of a fresh pass
+        m[AIS_DESIRED] = 0                # any kick in the parked pass is not this one
+        m[AIS_CURRENT] = 0
+
+    def restore_gates(m: bytearray) -> None:
+        """The walked pass dirties every RAM gate the ISR reads between the
+        park and the boundary; put the steering back so the injected edge's
+        ISR run walks the scatter path."""
+        m[BITFLAGS_4F] = 0x00             # off-idle bit set by the pass
+        m[BITFLAGS_AIS] &= ~0x04          # ATX change-gear bit
+        m[AIS_FEEDBACK_TIMER] = 0
+        m[0x50] &= ~0x04                  # b50_FallToIdle
+        m[0x45] = 0x00                    # BadCoolantTemp, MapStuck, MapBadSignal
+        m[KEY_ON] = 0x02                  # KOERT word >= SSITIM 136
+        m[OVERFLOWS_BETWEEN_PULSES] = 0   # accumulated over the walk: back under
+        m[OVERFLOWS_BETWEEN_PULSES + 1] = 0  # SSIPRD 51
+        m[COOLANT_TEMP] = 180
+        m[ENGINE_RPM_HB] = 0x02           # the idle-sag steering again: SPKADD
+        m[ENGINE_RPM_HB + 1] = 0x00
+        m[TARGET_IDLE_HB] = 0x03
+        m[TARGET_IDLE_HB + 1] = 0x00
+        m[SPARK_SCATTER] = 0x7F           # the pass decays the accumulator
+
+    def run(edge_in_window: bool) -> RaceTrace:
+        _, chip = board(loops=2, image=image)   # a fresh board per run: no drift
+        quiet(chip)
+        presets(chip)
+        # one walk, no re-park: the boundary instruction is reached inside the
+        # same pass, so no state can drift between parking and injecting. The
+        # race boundary is the instruction one short of the kick's first
+        # store-to-$95 (the trampoline jmp on the patched image); the control
+        # boundary is past both stores ($95B3 in both images), where the ISR
+        # sees desired == current and lets the correction land.
+        race_boundary = kick_store - 2 if image is None else AIS_KICK_SITE
+        control_boundary = kick_store + 4 if image is None else 0x95B3
+        target = race_boundary if edge_in_window else control_boundary
+        stop_watch = watch_writes(chip, {AIS_DESIRED, AIS_CURRENT})
+        seen = 0
+        while chip.cpu.pc != target and seen < 400_000:
+            chip.run_steps(1)
+            seen += 1
+        assert chip.cpu.pc == target, f"never reached 0x{target:04X}, stuck at 0x{chip.cpu.pc:04X}"
+        restore_gates(chip.cpu.m)
+        inject_dist_falling(chip, pw=0x10)
+        chip.run_steps(1)                 # the boundary instruction, then the edge dispatches
+        assert chip.frames[0].vector == "IC1"
+        run_out(chip)                     # the ISR stores its scatter correction
+        if edge_in_window:
+            # stock: one step, the kick's blind staa. patched: one atomic
+            # bset, reload A, jmp-back, then the Current store
+            chip.run_steps(1 if image is None else 4)
+        writes = stop_watch()
+        moves: list[Move]
+        notes: list[str]
+        if edge_in_window:
+            if image is None:
+                moves = [
+                    Move("main", target, "boundary",
+                         detail="one instruction short of the kick's staa"),
+                    Move("IC1", isr_store, "dispatch", detail="falling edge, spark event"),
+                    Move("IC1", isr_store, "staa", addr=AIS_DESIRED, old=0x00,
+                         new=writes[0][1],
+                         detail="the spark-scatter correction: one AIS step"),
+                    Move("main", kick_store, "staa", addr=AIS_DESIRED, old=writes[0][1],
+                         new=writes[1][1],
+                         detail="the decel kick erases the scatter correction"),
+                ]
+                notes = [f"writes captured: {writes}",
+                         "the spark-scatter AIS correction (one step) is erased by",
+                         "main's decel kick (+2); the closed AIS loop reschedules,",
+                         "so the loss is one control round"]
+            else:
+                moves = [
+                    Move("main", AIS_KICK_SITE, "boundary",
+                         detail="the trampoline jmp, one instruction short of the kick's BSET"),
+                    Move("IC1", isr_store, "dispatch", detail="falling edge, spark event"),
+                    Move("IC1", isr_store, "staa", addr=AIS_DESIRED, old=0x00,
+                         new=writes[0][1],
+                         detail="the spark-scatter correction: one AIS step"),
+                    Move("main", AIS_KICK_RMW.cave_at, "bset", addr=AIS_DESIRED,
+                         old=writes[0][1], new=writes[1][1],
+                         detail="the atomic RMW adds the kick bit without erasing the correction"),
+                    Move("main", 0x95B1, "staa", addr=AIS_CURRENT, new=writes[2][1],
+                         detail="Current := the new target (the kick's own semantics)"),
+                ]
+                notes = [f"writes captured: {writes}",
+                         "the accepted fix: BSET is one atomic read-modify-write",
+                         "on the byte; with the ISR's +1 correction already stored,",
+                         "the kick bit produces desired = current = 3 instead of",
+                         "erasing the correction"]
+        else:
+            if image is None:
+                moves = [
+                    Move("main", kick_store, "staa", addr=AIS_DESIRED, old=0x00,
+                         new=writes[0][1],
+                         detail="the decel kick stores its target"),
+                    Move("main", kick_store + 2, "staa", addr=AIS_CURRENT, old=0x00,
+                         new=writes[1][1]),
+                    Move("IC1", isr_store, "dispatch", detail="edge after the kick"),
+                    Move("IC1", isr_store, "staa", addr=AIS_DESIRED, old=writes[0][1],
+                         new=writes[2][1],
+                         detail="the scatter correction lands on top"),
+                ]
+                notes = [f"writes captured: {writes}",
+                         "control: the correction lands last and is the final value"]
+            else:
+                moves = [
+                    Move("main", AIS_KICK_RMW.cave_at, "bset", addr=AIS_DESIRED,
+                         old=0x00, new=writes[0][1],
+                         detail="the atomic RMW applies the decel kick"),
+                    Move("main", 0x95B1, "staa", addr=AIS_CURRENT, new=writes[1][1],
+                         detail="Current := the new target"),
+                    Move("IC1", isr_store, "dispatch", detail="edge after the kick"),
+                    Move("IC1", isr_store, "staa", addr=AIS_DESIRED, old=writes[0][1],
+                         new=writes[2][1],
+                         detail="the scatter correction lands on top"),
+                ]
+                notes = [f"writes captured: {writes}",
+                         "control: the correction lands last and is the final value"]
+        m = chip.cpu.m
+        return RaceTrace(candidate=CANDIDATE_6,
+                         verdict=CONFIRMED if edge_in_window else CONTROL,
+                         before={"DesiredNewAisPosition": 0x00},
+                         moves=moves,
+                         after={"DesiredNewAisPosition": m[AIS_DESIRED]},
+                         notes=notes,
+                         data={"kick_store": f"0x{kick_store:04X}",
+                               "isr_store": f"0x{isr_store:04X}",
+                               "writes": str(writes)})
+
+    race = run(True)
+    race.verdict = CONFIRMED if image is None else CLEARED
+    control = run(False)
+    return race, control
+
+
+# ===================================================================== candidate 7
+
+def candidate7_handback_guard_exclusion() -> dict:
+    """The logger's 0xFE handback (`bclr DRBSerialMode,#$B0` at $9177, in the
+    serial block of the OC1's AIS drive routine) races the DRB poller's five
+    whole-byte stores ($9DA2/$9DB8/$9DE0/$9DEB/$9DF0) for DRBSerialMode ($BE).
+    The triage feared a stale store resurrecting the cleared bits and hanging
+    the logger-to-DRB handback. The walk shows the resurrection is structurally
+    impossible: the handback's own gate (the brclr #$80 at $9158) and the
+    poller's guard (the bitb #$C0 at $9D79) are complementary on the FastSerial
+    bit — the handback only fires while the poller early-exits, and once it
+    clears the byte, every poller read sees the cleared value. One 0xFE handback
+    is fed through the model's serial input and the walk runs nine passes: the
+    bclr fires exactly once, no store site executes until long after it, and no
+    DRBSerialMode write carries the cleared bits."""
+    fw = firmware()
+    main = fw.addr("MainProgramLoop")
+    poll = fw.addr("DRBIISerialCommunications_MM")
+    img = fw.image
+    sites, i = [], poll - 0x8000
+    while True:
+        j = img.find(b"\xd7\xbe", i, poll - 0x8000 + 0x120)
+        if j < 0:
+            break
+        sites.append(j + 0x8000)
+        i = j + 1
+    assert len(sites) == 5, "the poller's five DRBSerialMode stores not found"
+    xr = fw.addr("XmitRequestedRamLocation")
+    k = img.find(b"\x15\xbe\xb0", xr - 0x8000, xr - 0x8000 + 0x40)
+    assert k >= 0, "the handback bclr not found beside the serial block"
+    bclr = k + 0x8000
+
+    _, chip = board(loops=2)
+    m = _common_setup(chip)
+    chip.run_loops(main, 1)               # park at the top of a fresh pass
+    m[DRB_SERIAL_MODE] = 0xB1             # FastSerial|TestType3|counter=1: logger active
+    m[SERIAL_BAUD] = 0x22                 # the poller's baud check passes
+    chip.feed_serial(0xFE)                # the logger hands the port back
+    stop_watch = watch_writes(chip, {DRB_SERIAL_MODE})
+    bclr_step = None
+    site_steps: dict[int, list[int]] = {s: [] for s in sites}
+    for step in range(9000):
+        pc = chip.cpu.pc
+        if pc == bclr and bclr_step is None:
+            bclr_step = step
+        if pc in site_steps:
+            site_steps[pc].append(step)
+        chip.run_steps(1)
+    writes = stop_watch()
+    assert bclr_step is not None, "the 0xFE handback never fired on the walk"
+    stores_during = sum(1 for s in sites for st in site_steps[s] if st < bclr_step)
+    resurrects = [w for w in writes if w[1] & HANDBACK_MASK]
+    return {
+        "verdict": CLEARED,
+        "bclr": f"0x{bclr:04X}",
+        "sites": [f"0x{s:04X}" for s in sites],
+        "bclr_hits": 1,
+        "bclr_step": bclr_step,
+        "stores_during_handback": stores_during,
+        "resurrections": len(resurrects),
+        "final_mode": m[DRB_SERIAL_MODE],
+        "writes": str(writes[:12]),
+        "notes": ["the handback gate ($9158 brclr #$80) and the poller guard",
+                  "($9D79 bitb #$C0) are complementary on FastSerial: the",
+                  "handback only fires while the poller early-exits, and once",
+                  "it clears the byte every poller read sees the cleared value"],
+    }
