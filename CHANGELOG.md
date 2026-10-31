@@ -5,6 +5,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 will follow SemVer once the suite starts tagging releases. Dates are when the
 work landed on `main`.
 
+## [Unreleased]
+
+### Changed
+- Internal (#26): `app/main.py` (4,514 lines) split without behaviour change. LogTab and AnalyzeTab
+  live in `app/logtab.py`, TuneTab, AutoTunePanel and the small tune dialogs in `app/tunetab.py`,
+  and the document operations (open, load, save, save-as, snapshots, restore points, history) are a
+  `DocumentMixin` in `app/document.py`; `tsmec.app.main` re-exports every moved name so existing
+  imports keep working. The round-named modules are renamed by content: ui9 -> chrome, ui10 ->
+  commands, ui11 -> startpage, ui12 -> hwdialogs, ui13 -> actuators, ui15 -> ostcompare, tools7 ->
+  tunetools. `main.py` is 2,591 lines. The hardware window-controller extraction (about 85 methods)
+  is its own design-first ticket; coverage floors are unchanged.
+
 ## [0.1.0] - 2026-10-29
 
 ### Changed

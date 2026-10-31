@@ -144,6 +144,7 @@ jobs:
           name: windows
           path: release/*
           if-no-files-found: error
+          retention-days: 1
 
   appimage:
     needs: [version, check]
@@ -171,6 +172,7 @@ jobs:
           name: appimage
           path: release/*
           if-no-files-found: error
+          retention-days: 1
 
   flatpak:
     needs: [version, check]
@@ -214,6 +216,7 @@ jobs:
           name: flatpak
           path: release/*
           if-no-files-found: error
+          retention-days: 1
 
   release:
     # Only for tag pushes; manual runs stop at the artifacts.
