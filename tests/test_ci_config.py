@@ -150,11 +150,17 @@ def test_ci_is_read_only_and_cancels_superseded_runs():
     assert "refs/heads/main" in str(c["cancel-in-progress"])         # main always finishes; others are superseded
 
 
-def test_ci_uploads_the_build_only_from_main_and_keeps_it_three_days():
+def test_ci_upload_is_main_only_one_day_and_does_not_gate_the_run():
+    """The CI's job is proving the code; the exe is a convenience download (PR #44 follow-up).
+
+    The storage quota must not fail a run whose checks passed, so the upload is
+    continue-on-error, and retention stays at one day so CI stops competing with
+    the release workflow for artifact storage."""
     ups = [s for _j, s in all_steps(workflow("ci.yml")) if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
     assert len(ups) == 1
     assert ups[0]["if"] == "github.ref == 'refs/heads/main'"
-    assert ups[0]["with"]["retention-days"] == 3
+    assert ups[0]["continue-on-error"] is True
+    assert ups[0]["with"]["retention-days"] == 1
 
 
 @pytest.mark.parametrize("name,jobs", [("ci.yml", ["test-and-package"]),
