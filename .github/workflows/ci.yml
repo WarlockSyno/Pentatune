@@ -63,11 +63,15 @@ jobs:
           Write-Host "GUI main window handle: $($p.MainWindowHandle), title: '$title' after $($i + 1) s"
           Stop-Process -Id $p.Id -Force
           if ($title -notlike "Pentatune [0-9]*") { throw "no Pentatune main window within 60 s (title: '$title')" }
-      # ~215 MB per OS: kept only for main, and only three days (pull requests and branches still build it)
+      # ~215 MB per OS: kept only for main, and only one day (pull requests and branches still build it).
+      # Non-blocking by design: the CI's job is proving the code (check_all); the packaged exe is a
+      # convenience download. The storage quota (full until ~Nov 3) must not gate code health - the
+      # release workflow keeps its own hard artifact gate.
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
+        continue-on-error: true
         with:
           name: pentatune-${{ runner.os }}
           path: dist/pentatune
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error
