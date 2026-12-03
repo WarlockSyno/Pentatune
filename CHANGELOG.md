@@ -7,6 +7,8 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
 ### Added
 - Ostrich write-retry hardening measured on firmware 20.09: retry pause 0.7 s (the
   measured proactive-nak window), tracked-page re-select on naks, `VV` resync plus
@@ -40,10 +42,6 @@ work landed on `main`.
   commands, ui11 -> startpage, ui12 -> hwdialogs, ui13 -> actuators, ui15 -> ostcompare, tools7 ->
   tunetools. `main.py` is 2,591 lines. The hardware window-controller extraction (about 85 methods)
   is its own design-first ticket; coverage floors are unchanged.
-
-## [0.1.0] - 2026-10-29
-
-### Changed
 - CI (#36): the release build jobs wait for the `check` job (`needs: check`), `ruff check` runs once
   (as the first gate of `scripts/check_all.py`) instead of a separate ci.yml step, and a manual
   `release.yml` run now checks only `__version__` (`--lenient`) so a branch whose version bump is
