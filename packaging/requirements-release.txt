@@ -6,7 +6,7 @@ altgraph==0.17.5
     #   pyinstaller
 macholib==1.16.4 ; sys_platform == 'darwin'
     # via pyinstaller
-packaging==26.3
+packaging==26.4
     # via
     #   pyinstaller
     #   pyinstaller-hooks-contrib
