@@ -121,8 +121,9 @@ def test_injector_resize_is_one_undo_step(synth_lf):
 
 
 def test_injector_resize_needs_a_size_and_a_valid_target(tmp_path, synth_lf):
-    with pytest.raises(ValueError, match="no injector size"):
-        resize_injectors(CalFile.load(synth_lf), 0)
+    for bad in (0, -5, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="greater than 0"):
+            resize_injectors(CalFile.load(synth_lf), bad)
     p = synth.write_synth_mpt(tmp_path / "nosize.mpt", header={"mpbar": "2.0"})
     with pytest.raises(ValueError, match="no injector size"):
         resize_injectors(CalFile.load(p), 80.0)

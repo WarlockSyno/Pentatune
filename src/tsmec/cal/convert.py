@@ -125,8 +125,10 @@ def change_map_sensor(cal: CalFile, new_bar: float) -> list[str]:
 
 def resize_injectors(cal: CalFile, new_size: float) -> list[str]:
     """Rescale fuel tables for new injectors (same fuel pressure). Returns warnings."""
+    if not math.isfinite(new_size) or new_size <= 0:
+        raise ValueError("new injector size must be greater than 0 lb/hr")
     old = float(cal.header.get("mpinjsize", "0") or 0)
-    if not old or new_size <= 0:
+    if not old:
         raise ValueError("calibration has no injector size (;mpinjsize)")
     ratio = old / new_size
     warn: list[str] = []

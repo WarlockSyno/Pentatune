@@ -7,6 +7,18 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Fixed
+- CLI: `show <cal>` no longer dies with `UnicodeEncodeError` on Windows when output is redirected (cp1252/cp437
+  consoles); characters the code page cannot encode print as `?` and the stream's own encoding is kept.
+- CLI: an unknown table (`show`, `set`), unknown feature key (`feature`), a non-32K file given to `bin`, and a file
+  that is not a calibration (every command that reads a tune) now print one `pentatune: error:` line and exit 2
+  instead of a traceback. Unknown table names suggest close matches and are rejected before anything prints.
+- `injectors` with a size of 0, a negative size or a non-finite size says so, instead of blaming a missing
+  `;mpinjsize`.
+- The window title's `*` and the unsaved-changes prompt follow "differs from the file on disk": undoing back to the
+  saved state (or re-entering the old value) clears them, redo and undo past a save set them again.
+- `docs/development.md` lists why 21 tests skip on a full-fixture Windows run (all intended).
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

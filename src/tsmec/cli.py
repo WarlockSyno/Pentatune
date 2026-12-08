@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import sys
 from pathlib import Path
 
@@ -10,6 +11,29 @@ from .fsutil import atomic_write
 from .cal.model import Kind
 from .cal.parser import CalFile
 from .checks.rules import ERROR, run_all
+
+
+class CliUsageError(Exception):
+    """A mistake in what the user typed (an unknown table or feature, the wrong kind of file): one line on stderr
+    and exit status 2, not a traceback."""
+
+
+def _load_cal(path) -> CalFile:
+    """CalFile.load, with "this file is not a calibration" (a ValueError whose message already says what to do)
+    reported as a usage error instead of a traceback."""
+    try:
+        return CalFile.load(path)
+    except ValueError as e:
+        raise CliUsageError(str(e)) from None
+
+
+def _table_names(cal: CalFile, names: list[str]) -> None:
+    """Fail on the first name the calibration does not have, before anything is printed or changed."""
+    for n in names:
+        if n not in cal.by_name:
+            near = difflib.get_close_matches(n, list(cal.by_name), n=3, cutoff=0.6)
+            hint = f" (did you mean {', '.join(near)}?)" if near else " (`pentatune show <cal>` lists every table)"
+            raise CliUsageError(f"no table named {n!r} in this calibration{hint}")
 
 
 def _show(cal: CalFile, name: str) -> str:
@@ -113,11 +137,29 @@ EXIT_EPILOG = """exit status:
 EXIT_IO = 2
 
 
+def _tolerate_console_encoding() -> None:
+    """Output must never kill a command. A table description holds characters (>=, lambda, the degree sign) that a
+    Windows console or a redirected pipe (cp437/cp1252) cannot encode; print a `?` for those instead of raising
+    UnicodeEncodeError. The stream's own encoding is kept, so output that already worked is byte-for-byte the same.
+    A windowed exe has no stdout at all (None)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit status (see EXIT_EPILOG). A file the command cannot read or write is
     one line on stderr and status 2, not a traceback."""
+    _tolerate_console_encoding()
     try:
         return _main(argv)
+    except CliUsageError as e:
+        print(f"pentatune: error: {e}", file=sys.stderr)
+        return EXIT_IO
     except OSError as e:
         if e.filename is None and not e.strerror:        # e.g. serial.SerialException: a device step failed
             print(f"pentatune: error: {e}", file=sys.stderr)
@@ -135,7 +177,8 @@ def _main(argv: list[str] | None) -> int:
     s.add_argument("cal")
     s = sub.add_parser("show", help="print tables from a calibration")
     s.add_argument("cal")
-    s.add_argument("names", nargs="*")
+    s.add_argument("names", nargs="*", help="tables to print (all when omitted); an unknown name fails before "
+                                            "anything is printed")
     s = sub.add_parser("set", help="set a single-byte table to an engineering value")
     s.add_argument("cal")
     s.add_argument("name")
@@ -260,21 +303,23 @@ def _main(argv: list[str] | None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "check":
-        findings = run_all(CalFile.load(a.cal))
+        findings = run_all(_load_cal(a.cal))
         for f in findings:
             print(f"{f.severity.upper():8} {f.message}")
         print(f"{len(findings)} finding(s)")
         return 1 if any(f.severity == ERROR for f in findings) else 0
 
     if a.cmd == "show":
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
+        _table_names(cal, a.names)
         for n in a.names or [t.cname for t in cal.tables]:
             print(_show(cal, n))
         return 0
 
     if a.cmd == "set":
         from .cal import locks
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
+        _table_names(cal, [a.name])
         t = cal.by_name[a.name]
         if t.kind != Kind.SCALAR or not t.yaxis:
             print(f"{a.name} is a {t.kind.value}; use the app to edit it", file=sys.stderr)
@@ -290,6 +335,8 @@ def _main(argv: list[str] | None) -> int:
     if a.cmd == "bin":
         from .build import checksum, signatures
         img = Path(a.bin).read_bytes()
+        if len(img) != 0x8000:
+            raise CliUsageError(f"{a.bin}: not a 32K ROM image ({len(img)} bytes, expected 32768)")
         print(f"checksum: {'OK' if checksum.is_valid(img) else 'BAD (fault 53)'}")
         rv = checksum.reset_vector(img)
         print(f"reset vector: {rv:#06x} " + ("OK" if checksum.reset_ok(img) else "NOT IN ROM: this image won't start"))
@@ -309,7 +356,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "diff":
         from .cal.diff import diff
-        rows = diff(CalFile.load(a.a), CalFile.load(a.b))
+        rows = diff(_load_cal(a.a), _load_cal(a.b))
         for r in rows:
             print(f"{r.cname:10} {r.status:9}  {r.a}  ->  {r.b}")
         print(f"{len(rows)} table(s) differ")
@@ -367,7 +414,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd in ("mapsensor", "injectors"):
         from .cal import convert
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         try:
             warn = (convert.change_map_sensor(cal, a.bar) if a.cmd == "mapsensor"
                     else convert.resize_injectors(cal, a.size))
@@ -382,7 +429,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "fuel":
         from .cal import fuel
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         tgt = fuel.targets(cal, a.which)
         if a.set:
             vals = [float(v) for v in a.set.split(",")]
@@ -420,7 +467,7 @@ def _main(argv: list[str] | None) -> int:
     if a.cmd == "autotune":
         from .analysis.report import load_log
         from .cal.autotune import AutoTune
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         logs = [load_log(log)[1] for log in a.logs]
         accept = None
         if a.filter:
@@ -444,7 +491,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "faults":
         from .cal import faults
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         if a.log:
             from .analysis.report import load_log
             rows = load_log(a.log)[1]
@@ -464,7 +511,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "tuningmode":
         from .cal import tuningmode
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         if a.action == "status":
             print("tuning mode is " + ("on: " + ", ".join(f"{k}=0x{v:02X} saved" for k, v in tuningmode.saved(cal).items())
                                        if tuningmode.is_enabled(cal) else "off"))
@@ -480,13 +527,17 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "feature":
         from .cal import firmware_features as ff
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         if not a.key:
             for f in ff.features(cal):
                 print(f"  {f.key:10} {f.title}")
             return 0
         from .cal.diff import describe
-        f = ff.feature(cal, a.key)
+        try:
+            f = ff.feature(cal, a.key)
+        except KeyError:
+            keys = [x.key for x in ff.features(cal)]
+            raise CliUsageError(f"no feature {a.key!r}; known: {', '.join(keys)}") from None
         print(f"{f.title}\n\n{f.description}\n")
         for n in f.notes:
             print(f"note: {n}")
@@ -508,7 +559,7 @@ def _main(argv: list[str] | None) -> int:
             if not a.cal:
                 print("--table needs --cal")
                 return 2
-            breaks = histogram.axis_from_table(CalFile.load(a.cal), a.table)
+            breaks = histogram.axis_from_table(_load_cal(a.cal), a.table)
         else:
             vals = [r[a.x] for r in rows if a.x in r]
             lo, hi = min(vals), max(vals)
@@ -557,7 +608,7 @@ def _main(argv: list[str] | None) -> int:
                 dev.write_rom(img)
                 print("written and verified")
             else:
-                live = LiveSync(dev, CalFile.load(a.file))
+                live = LiveSync(dev, _load_cal(a.file))
                 if not live.firmware_ok():
                     print("the Ostrich holds no working program; write a full BIN first", file=sys.stderr)
                     return 1
@@ -583,7 +634,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "info":
         from .cal import meta
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         print(f"model: {meta.describe_model(cal) or 'no MDLCDE table'}")
         print(f"MAP sensor: {cal.map_bar:g} bar   injectors: {cal.header.get('mpinjsize', '?')} lb/hr")
         notes = meta.revision_notes(cal)
@@ -593,7 +644,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd in ("wgtune", "knock"):
         from .analysis.report import load_log
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         if a.cmd == "wgtune":
             from .cal.boost import WastegateTune
             tool = WastegateTune(cal, a.table)
@@ -639,7 +690,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "history":
         from .cal import history
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         if a.save is not None:
             snap = history.save(cal, a.save)
             print(f"saved {snap.path.name}" if snap else "unchanged since the last snapshot")
@@ -655,7 +706,7 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "emu":
         from .emu.firmware import Firmware, spark_check
-        cal = CalFile.load(a.cal)
+        cal = _load_cal(a.cal)
         sc = spark_check(Firmware(a.asm, cal), cal, full=not a.part)
         bad = sc.mismatches
         n = len(sc.rpm) * len(sc.map_psi)

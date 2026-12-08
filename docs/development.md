@@ -44,6 +44,26 @@ time pytest -q -rs                   # passed / skipped summary, wall time on th
 With no private fixtures, every test that needs them skips, so a green run with many skips covered less
 (see `CONTRIBUTING.md`). Compare the skip count and the `-rs` reasons, not just the exit code.
 
+### Why tests skip on a full-fixture machine (measured)
+
+`pytest -q -rs` with all six private fixtures in `TSMEC_FIXTURES` and nothing else set, Windows 11, Python 3.12,
+PySide6 offscreen, v0.1.0 plus the CLI fixes: **1654 passed, 21 skipped**. Every skip is intended; none is a
+Windows path or fixture-discovery problem.
+
+| Skips | Reason | Run them with |
+|---:|---|---|
+| 6 | `TSMEC_LOG` not set: no real car log on this machine (`test_analysis_real_log.py`) | point `TSMEC_LOG` at a real log |
+| 6 | `TSMEC_GOLDEN` not set: the four archived third-party calibrations are private (`test_golden.py`) | point `TSMEC_GOLDEN` at the archive |
+| 4 | ASxxxx (`as6811`/`aslink`) not on PATH: `test_asm6811` (1), `test_asxxxx_warnings` (2), `test_golden` parity (1) | install ASxxxx, see below |
+| 2 | slow tests, opt-in (`test_hardware_model`, `test_scenarios`) | `--full` or `TSMEC_FULL=1` |
+| 2 | Windows only: `subprocess.run` itself waits for a grandchild that holds the pipes after a kill (`test_proc_cancel`) | cannot run on Windows by design |
+| 1 | POSIX only: directory fsync (`test_review_leftovers`) | run on Linux/macOS |
+
+Linux (CachyOS, Python 3.14, ASxxxx installed) skips 18 on the same footing: the 6 real-log, 7 golden-set (the
+parity test skips there for `TSMEC_GOLDEN`, not for ASxxxx) and 2 slow skips, plus 3 Windows file-locking tests
+(`test_windows_paths`) that only run on Windows. CI cannot see the fixtures, so the budget guard above
+(`CI_SKIP_BUDGET`) is what makes a new skip visible there; the reasons table is the thing to re-measure with `-rs` when that number moves.
+
 A test that needs a private fixture says so with `@pytest.mark.needs_fixtures("car_3bar.mpt")` (name the files;
 none named means all five) or, in a fixture or at module level, `conftest.skip_without_fixtures(...)`. Those are
 the only way a missing fixture becomes a skip: a `FileNotFoundError` that escapes a test is a failure, not a

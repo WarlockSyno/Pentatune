@@ -24,6 +24,7 @@ from .widgets import TableEditor
 class TuneTab(QWidget):
     findings_changed = Signal(list)
     edited = Signal()
+    dirty_changed = Signal()             # undo/redo moved the tune to or from the saved file's state (title follows)
     table_shown = Signal(str)            # a table opened in the editor (the help pane follows it)
     point_selected = Signal(str, int)    # one curve point picked (the log highlights its samples)
 
@@ -518,12 +519,22 @@ class TuneTab(QWidget):
             self.tree.setCurrentItem(it)
 
     def _changed(self, name: str):
-        self.dirty = True
+        self.sync_dirty()
         if name in self.items:
             self._set_summary(name)
         self.recheck()
         self.mark_changes()
         self.edited.emit()
+
+    def sync_dirty(self) -> bool:
+        """"Edited" means "differs from the file on disk", not "something was ever changed": undo back to the saved
+        state (or an edit that restores the old value) is clean again. A tune with no file to compare to (a BIN
+        read through a template, not yet saved) stays edited."""
+        if self.cal is not None and self.saved is not None:
+            self.dirty = self.cal.text() != self.saved.text()
+        else:
+            self.dirty = True
+        return self.dirty
 
     def undo(self, redo: bool = False):
         if not self.cal:
@@ -532,6 +543,8 @@ class TuneTab(QWidget):
         if not names:
             return
         self.refresh_all()
+        self.sync_dirty()
+        self.dirty_changed.emit()
 
     def recheck(self):
         findings = run_all(self.cal)

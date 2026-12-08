@@ -180,6 +180,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.log_win = None
         self.tune.findings_changed.connect(self._show_findings)
         self.tune.edited.connect(self._title)
+        self.tune.dirty_changed.connect(self._title)
         for panel in (self.log.autotune, self.log.boost, self.log.knock):
             panel.applied.connect(self.tune.refresh_all)
         self.log.autotune.before_apply = lambda: self._restore_point("Before auto tune", confirm=True)

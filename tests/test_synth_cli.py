@@ -45,11 +45,12 @@ def test_check_on_a_clean_tune_reports_nothing(synth_lf, capsys):
     assert _run(capsys, ["check", synth_lf])[:2] == (0, "0 finding(s)\n")
 
 
-def test_a_file_that_is_not_a_calibration_is_reported(tmp_path):
+def test_a_file_that_is_not_a_calibration_is_reported(tmp_path, capsys):
     p = tmp_path / "plain.asm"
     p.write_text("label:\n\t.byte 1\n")
-    with pytest.raises(ValueError, match="isn't a calibration"):
-        _run(None, ["check", p])
+    rc, out, err = _run(capsys, ["check", p])               # one stderr line and exit 2 (was a ValueError traceback)
+    assert rc == 2 and out == ""
+    assert err.startswith("pentatune: error: ") and "isn't a calibration" in err and err.count("\n") == 1
 
 
 # ---------- show ----------
