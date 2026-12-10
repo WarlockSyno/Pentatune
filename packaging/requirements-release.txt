@@ -18,20 +18,20 @@ pyinstaller-hooks-contrib==2026.10
     # via pyinstaller
 pyserial==3.5
     # via pentatune (pyproject.toml)
-pyside6==6.12.0
+pyside6==6.12.1
     # via pentatune (pyproject.toml)
-pyside6-addons==6.12.0
+pyside6-addons==6.12.1
     # via
     #   pyside6
     #   pyside6-webengine
-pyside6-essentials==6.12.0
+pyside6-essentials==6.12.1
     # via
     #   pyside6
     #   pyside6-addons
     #   pyside6-pdf
-pyside6-pdf==6.12.0.140
+pyside6-pdf==6.12.1.140
     # via pyside6
-pyside6-webengine==6.12.0.140
+pyside6-webengine==6.12.1.140
     # via pyside6
 pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
     # via pyinstaller
@@ -39,5 +39,5 @@ pyyaml==6.0.4
     # via pentatune (pyproject.toml)
 setuptools==84.2.1
     # via pyinstaller
-shiboken6==6.12.0
+shiboken6==6.12.1
     # via pyside6-essentials
