@@ -1,0 +1,229 @@
+# Pentatune User Guide
+
+Welcome to Pentatune, a desktop tuning suite for the Dodge SMEC (T-SMEC) turbo ECU on Windows and Linux.
+
+This guide is written for tuners and car owners. You do not need to be a programmer or use a command line to use Pentatune.
+
+> **Safety first:** Pentatune edits real engine calibrations. Always keep a backup copy of your original `.mpt` tune and `.bin` chip image somewhere safe before making changes, and review your edits before running them on an engine.
+
+---
+
+## 1. Installing Pentatune
+
+Download the latest release for your system from the GitHub Releases page:
+
+### Windows
+- **Installer (`Pentatune-*-windows-setup.exe`):** Double-click to install for your user account (no administrator password required by default). Includes a Start Menu entry and optional desktop shortcut.
+- **Portable (`Pentatune-*-windows-portable.zip`):** Unzip anywhere (even onto a USB stick) and run `pentatune.exe`.
+- **Windows SmartScreen notice:** Because Pentatune is an independent open-source release and is not code-signed yet, Windows may show a "Windows protected your PC" warning on first run. Click **More info** and then **Run anyway** if you downloaded it directly from the official GitHub Releases page.
+
+### Linux
+- **AppImage (`Pentatune-*-x86_64.AppImage`):** Mark the file as executable (`chmod +x Pentatune-*.AppImage` or via right-click > Properties) and run it.
+- **Flatpak (`Pentatune-*-x86_64.flatpak`):** Install with `flatpak install --user Pentatune-*.flatpak` and launch from your application menu.
+- **USB serial port permissions on Linux:** If Pentatune cannot open your Ostrich or ECU logger cable due to a permission error, add your user to the `dialout` group (Debian/Ubuntu/Fedora) or `uucp` group (Arch/CachyOS), then log out and log back in.
+
+---
+
+## 2. What files you need
+
+Pentatune works with your existing MP Tuner files and does not include copyrighted Chrysler/T-SMEC firmware or stock tunes.
+
+- **Your tune (`.mpt` or `.tpl`):** Required for editing. Pentatune reads MP Tuner's tags directly and changes only the numbers you edit, so **MP Tuner can still open any file Pentatune saves**.
+- **A chip image (`.bin`), optional:** You can open a 32K `.bin` using a matching `.mpt`/`.tpl` as a template (**File > Open BIN with a tune as template...**), verify any `.bin` checksum (**File > Verify BIN...**), or compare your tune against a `.bin`.
+- **Firmware source (`T-SMEC_v19.asm` or similar), optional:** Needed only for live ECU logging (channel addresses), fault code lookup, the Firmware Emulator, and building a `.bin` from your tune. You can view and edit tunes without it.
+
+---
+
+## 3. First start and Setup Assistant
+
+The first time you open Pentatune, the **Setup Assistant** walks you through optional preferences:
+
+1. **Firmware ASM:** Browse to your T-SMEC `.asm` file if you have it. Leave it blank if you just want to explore or edit a tune first.
+2. **ECU logger port:** Leave on **Auto-detect** unless you want to pin a specific COM / serial port. Pentatune watches USB serial numbers automatically, even if Windows or Linux assigns a new port number after replugging.
+3. **Serial wideband (optional):** Pick the port and type (AEM ASCII or Innovate MTS) if you connect a serial wideband controller directly to your laptop.
+4. **Display units:** Choose °F or °C, psi / kPa / bar, AFR or Lambda, and mph or km/h. This only changes what Pentatune displays and accepts; the tune file always saves in MP Tuner's native units, and spark advance is never converted.
+5. **Theme:** Light, Dark, or Follow the system.
+
+You can skip any step and change these settings anytime from **File > Setup assistant...**, **File > Settings...**, or **View > Units... / Theme**.
+
+---
+
+## 4. Finding your way around
+
+### Main tabs
+- **Tune:** Browse and edit every table, computed view, and firmware feature page.
+- **Log:** Live gauges, strip charts, recording to CSV, log replay, safety alarms, and auto-tune panels (Fuel, Boost, Knock, Learned values).
+- **Analyze:** Open saved logs (`.csv` or MP Scan `.mpl`) for an AFR heat map, Virtual Dyno, custom Histograms, and side-by-side Log Comparison.
+- **Emulator (Advanced mode):** Assemble your tune into the firmware and run the ECU's own routines on a built-in 68HC11 emulator to verify spark advance and behaviour before running on the car.
+
+### Workspaces (top toolbar, or `Ctrl+1` / `Ctrl+2` / `Ctrl+3`)
+- **Tune (`Ctrl+1`):** Clean table list and editor with extra panels tucked away.
+- **Live (`Ctrl+2`):** Editor above a live gauge strip, automatically following the fuel or spark table the ECU is currently using.
+- **Review (`Ctrl+3`):** Shows only the tables you changed, alongside Safety Checks and Undo History.
+
+### Simple mode vs Advanced mode
+Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hides tables that the firmware never actually reads and hides the Emulator tab (searching by exact table name still finds any table).
+
+### Status bar (bottom of the window)
+- **Safety checks badge (`✓`, `⚠`, `⛔`):** Click to open or hide the Safety Checks panel.
+- **TUNING MODE ON (orange badge):** Appears only when adaptive learning is disabled via **Tools > Tuning mode**. Turn tuning mode back off before your final BIN build.
+- **ECU / Wideband / Ostrich lights:** Green = active/in sync, yellow = waiting or unsent changes, red = alarm/PANIC, grey = not connected. Click **ECU** to jump to the Log tab, **Wideband** to configure a serial wideband, or **Ostrich** to open the Ostrich menu.
+
+### Icons and badges in the table list
+
+| Icon | Meaning |
+|---|---|
+| `●` | **Unsaved:** Changed since the tune file was last saved on disk. |
+| `⇡` | **Not on Ostrich:** Differs from what the connected Ostrich / One ROM currently holds. |
+| `◇` | **Not in last BIN:** Differs from the last BIN you built or wrote. |
+| `🔒` | **Locked cell(s):** Protected from auto-tune, table tools, cell maths, dragging, and copying tables. |
+| `🔑` | **Key-cycle table:** Read by the ECU only at startup. Live edits do not take effect until you cycle the key off and on. |
+| `📝` | **Note attached:** You added a personal note to this table (saved beside the tune in `<tune>.notes.json`). |
+| `🔧` | **One-click fix:** A safety check finding that Pentatune can fix automatically in one undo step. |
+
+---
+
+## 5. Editing your tune safely
+
+### Finding tables fast
+- Press **`Ctrl+F`** to filter the table tree by short name (`WOTMAP`), plain-English name ("Full throttle spark"), or description.
+- Press **`Ctrl+K`** to open the **Command Palette** and jump to any table, computed view, feature page, or menu command.
+- Press **`F1`** (or **Help > Table help pane**) to open a side pane that follows whichever table you select, showing its full firmware-traced description, units/resolution, related tables, and the firmware ASM lines behind it.
+- Press **`Ctrl+P`** to pin a table in a side tab next to the main editor for easy comparison.
+
+### Editing curves and grids
+- **Drag points** up or down directly on a curve plot, or type values into the grid.
+- **Cell maths:** Select one or more cells, type into the **Maths** box (or press `F2` in a cell), and press Enter:
+  - `*1.05` or `/2` to multiply or divide
+  - `+10` or `-3` to add or subtract
+  - `+5%` or `-2%` to adjust by percentage
+  - `=12.5` to set every selected cell to a value
+  - `0 to 8%` or `0 to 1.5` to ramp a change smoothly from the first selected cell to the last
+- **Table tools (or right-click the grid):** Nudge (`+` / `-`), Smooth (`Ctrl+Shift+S`), Interpolate (`Ctrl+I`), Ramp (`Ctrl+R`), Lock/Unlock (`Ctrl+L`), Copy/Copy with axis, Paste Special (`Ctrl+Shift+V`), and Revert to saved.
+- **Computed views:** Under **Computed views** in the tree, view total full-throttle and part-throttle timing in 2D or rotatable 3D. Select cells, type cell maths (such as `-2`), and click **Preview...** to see how Pentatune works the change back into the source curves before anything is modified.
+- **Rounding feedback:** Because the ECU stores values in finite steps, if you type a number the ECU cannot hold exactly, Pentatune snaps it to the nearest valid step and tells you ("Stored as ...").
+
+### Built-in safety nets
+- **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Every edit, including curve slope recalculations and auto-tune passes, is a single undo step. Open **View > Show undo history** to jump back to any earlier step.
+- **Safety checks:** Automatically flags issues such as overboost cut below boost target, inverted fan hysteresis, bad curve slopes, or disabled overboost protection. Click a finding to jump to its table; click **Fix** on findings marked `🔧` to apply a standard fix.
+- **Review before saving:** Clicking **Save (`Ctrl+S`)** shows every changed table side-by-side with a per-table **Revert** button and an optional dated revision note.
+- **Automatic History snapshots:** Every save, BIN build, Ostrich BIN write, and auto-tune pass automatically keeps a snapshot in `<tune>.history/`. Open **File > History (snapshots)...** to compare or restore individual tables.
+- **Known Good:** After a clean run on the car, use **File > Mark as known good...**. Pre-flight screens will compare future edits against it, and **File > Revert to known good** puts every changed table back in one click.
+
+---
+
+## 6. Logging, Auto Tune, and Analysis
+
+### Trying it at your desk first
+You do not need to be plugged into a car to learn the Log tab:
+1. Open the **Log** tab.
+2. Leave **Source** set to **Simulated data** and click **Start**.
+3. Watch the gauges, strip charts, live table cursor, and **Live** workspace (`Ctrl+2`) in action.
+
+### Logging on the car
+1. Set your Firmware ASM in **File > Settings...** (this tells Pentatune where each RAM channel lives).
+2. Run **Tools > Hardware check** once with key on, engine off to verify your cable and baud rate before driving.
+3. On the **Log** tab, pick your logger port (or let Auto-detect pick it), tick **Record to file** if you want a continuous CSV, and click **Start**.
+4. **Helpful logging tools:**
+   - **Save last 10 min:** Pentatune keeps a rolling 10-minute buffer while logging even if you forgot to tick Record.
+   - **WOT trigger:** Automatically marks full-throttle pulls in your recording, or saves each pull (with 5 seconds of lead-in) to `~/Pentatune reports/pulls`.
+   - **Marker (`M`):** Drops a timestamped note while logging or replaying.
+   - **Custom gauges:** Right-click any gauge to change its channel, range, warning limits, or switch it to a digital readout. Use **View > Log in its own window (`Ctrl+Shift+L`)** to put gauges on a second screen.
+   - **Pull Packs:** Recording with a tune open automatically saves a copy of that tune beside the log so you always know which tune made which pull.
+
+### Auto Tune (Fuel, Boost, Knock)
+In the **Log** tab's right-hand panel:
+- **Fuel:** Bins wideband AFR onto closed, part, and full throttle fuel tables (warm engine and steady throttle only, with wideband lag compensation, filter presets, and scatter rejection). Changes are capped per pass and apply as one undo step. You can also view corrections right on `MAPIDL`, `MAPTBL`, and `WOTTBL` using the **Show:** selector.
+- **Boost:** Bins boost target error onto your wastegate duty table (`DCWOT` or `T2DCWOT`) at full throttle above 3,000 rpm.
+- **Knock:** Flags MAP points with repeated knock retard events on `WOTMAP` or `HOTMAP`. Remember: pulling timing treats the symptom - always check fuel, boost, and ignition health too.
+- **Tuning mode (`Tools > Tuning mode`):** Temporarily turns off adaptive fuel/knock/wastegate learning while you tune, remembering your original bytes so one click turns it back off cleanly.
+
+### Analyze tab
+Open any Pentatune CSV or MP Scan `.mpl` log to inspect:
+- **AFR by rpm and boost:** 2D heat map or 3D surface of mean AFR.
+- **Dyno:** Virtual wheel horsepower and torque from vehicle speed pulls (enter vehicle weight and drag area; great for before/after comparisons).
+- **Histogram:** Bin any channel against any other channel, with optional fuel correction % output ready for **Paste Special > Multiply by %**.
+- **Compare logs:** Overlay two logs aligned on RPM, inspect markers, and click **Compare tunes** if they were recorded as Pull Packs.
+
+---
+
+## 7. Live Tuning with Ostrich 2.0 or One ROM
+
+> **Hardware note:** Ostrich 2.0 connect, read/write retry recovery, blank-bank safety checks, PANIC bank switching, and address trace have been tested on hardware. One ROM support and serial wideband parsers are simulator-tested only so far. Always verify your setup with **Tools > Hardware check** first.
+
+### Ostrich 2.0
+1. Connect with **Ostrich > Connect** (or click the **Ostrich** status light at the bottom right).
+2. If the Ostrich differs from your open tune, Pentatune shows a per-table comparison so you can choose whether to upload your tune or pull values from the Ostrich.
+3. With **Ostrich > Live update on every edit** ticked, edits send only the changed bytes (plus the checksum fix-up byte) and read every byte back to verify.
+4. **Address trace (`Ostrich > Show where the ECU is reading`):** Highlights the exact table and point the ECU is reading live.
+5. **Banks, A/B testing (`F9`), and PANIC (`F12`):**
+   - Open **Ostrich > Banks...** to assign your **Working bank** (where edits go), **Safe bank** (a known-good tune), and **Bank B** (for A/B testing).
+   - Pentatune checks your Safe bank and Bank B on connect and refuses to switch the car onto a blank or invalid bank.
+   - When an Ostrich is connected, the red **PANIC (`F12`)** button appears on the toolbar. Pressing it switches the car to your safe bank immediately. You can also enable automatic watchdog PANIC on overboost, lean under boost, or knock in **Log > Alarms**.
+   - Use **Ostrich > Back to the working bank** to return after a PANIC, or **`F9`** to swap back and forth between your working tune and Bank B.
+   - When no Ostrich is connected (or when using a One ROM), bank switching and PANIC controls stay hidden out of your way.
+
+### One ROM (USB)
+1. Connect with **Ostrich > Connect a One ROM (USB)**.
+2. Live edits go to the One ROM's RAM and are read back to verify. The status bar reminds you when live changes are in RAM only.
+3. To keep your changes across a key-off, turn the **key OFF** and choose **Ostrich > One ROM: save live changes to its flash (key off)...**. Do not close Pentatune while flash saving is in progress.
+
+---
+
+## 8. Building and Verifying a BIN
+
+1. Set your Firmware ASM in **File > Settings...**. You do **not** need to install ASxxxx - Pentatune includes a built-in 68HC11 assembler that builds T-SMEC BINs with the ROM checksum filled in automatically.
+2. Press **`Ctrl+B`** or click **Build BIN**.
+3. Review the **Pre-flight** summary (changed tables since known-good/saved and any safety check errors).
+4. Pentatune assembles the firmware + tune, checks the ROM checksum and reset vector, and writes `smec.bin` plus a `build.json` record into your build folder (by default a `build` folder next to your tune).
+5. Use **File > Verify BIN...** anytime to inspect the checksum, reset vector, and firmware signatures of any `.bin` file.
+
+---
+
+## 9. Keyboard Shortcuts Cheat Sheet
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+O` / `Ctrl+S` | Open calibration / Save |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
+| `Ctrl+F` | Search table list |
+| `Ctrl+K` | Command Palette (jump to any table or command) |
+| `F1` | Show Table Help Pane |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Tune / Live / Review workspace |
+| `Alt+Left` / `Alt+Right` | Back / Forward through visited tables |
+| `Ctrl+D` / `Ctrl+P` | Toggle Favourite / Pin table beside editor |
+| `Ctrl+Shift+D` | Show only changed tables |
+| `Ctrl+Shift+L` | Pop out Log tab into its own window |
+| `Ctrl+B` | Build BIN |
+| `+` / `-` (in grid) | Nudge selected cells up / down by 1 step |
+| `Ctrl+Shift+S` / `Ctrl+I` / `Ctrl+R` | Smooth / Interpolate / Ramp selection |
+| `Ctrl+L` | Lock / unlock selected cells |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy with axis / Paste Special |
+| `Ctrl+Up` / `Ctrl+Down` | Raise / lower live ECU point (while logging/replaying) |
+| `Ctrl+Shift+W` | Wideband fix at live point (fuel tables) |
+| `M` | Drop a log marker (Log tab) |
+| `Ctrl+U` | Send unsent changes to Ostrich / One ROM now |
+| `F9` / `F12` | A/B bank swap / PANIC to safe bank (Ostrich connected) |
+
+---
+
+## 10. Troubleshooting & FAQ
+
+**Can MP Tuner still open my `.mpt` file after I edit it in Pentatune?**
+Yes. Pentatune edits only the exact number tokens you changed and preserves everything else byte-for-byte. Extra data (snapshots, notes, locks, known-good) lives in separate side files beside your tune.
+
+**I tried to open a `.bin` file with File > Open calibration and got an error.**
+A `.bin` chip image does not contain table names or descriptions. Use **File > Open BIN with a tune as template...** and pick a matching `.mpt` or `.tpl` file for the same firmware version.
+
+**Why didn't my live Ostrich edit change how the engine runs?**
+Check if the table has a `🔑` icon. A few startup tables (`PRSHOT`, `TTEMPL`, `TTEMPH`, `MININC`) are read by the ECU only at key-on, so live edits take effect after cycling the key. Also check the **Ostrich** status light at the bottom right to confirm **Live update on every edit** is on and changes are **in sync**.
+
+**Where are my backups, logs, and crash reports stored?**
+- Tune history snapshots: `<your-tune>.history/` next to your `.mpt` file.
+- Hardware check reports, crash reports, event logs, and WOT trigger pulls: `~/Pentatune reports` (open directly via **Help > Open reports folder**).
+
+**My window layout or panels got tangled up.**
+Choose **View > Reset window layout** to return to a clean default layout.
+
+**I found a bug or something does not match my car.**
+Open **Help > Open reports folder** to grab any hardware check or crash report, and open an issue on [GitHub](https://github.com/WarlockSyno/Pentatune/issues). Please do **not** attach copyrighted third-party firmware `.asm` files or commercial tunes/BINs to public issues.

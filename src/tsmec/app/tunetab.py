@@ -38,6 +38,7 @@ class TuneTab(QWidget):
         self.items: dict[str, QTreeWidgetItem] = {}
         split = QSplitter()
         left = QWidget()
+        self.left_panel = left
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit(placeholderText="Search tables (short name, name or description)  Ctrl+F")
@@ -788,24 +789,35 @@ def fuel_tables():
 # ---------------------------------------------------------------- dialogs
 
 class SettingsDialog(QDialog):
-    KEYS = (("asm", "Firmware ASM", "Assembly (*.asm)"), ("asx", "ASxxxx folder (as6811, aslink)", None),
-            ("out", "Build output folder", None))
+    KEYS = (
+        ("asm", "Firmware ASM", "Assembly (*.asm)", "e.g. T-SMEC_v19.asm",
+         "Needed for live logging (channel addresses), fault code lookup, the emulator, and building a BIN."),
+        ("asx", "ASxxxx folder (optional)", None, "Leave blank to use the built-in assembler",
+         "Optional: Pentatune has a built-in 68HC11 assembler. Only set this if you prefer external as6811/aslink."),
+        ("out", "Build output folder (optional)", None, "Leave blank to build into a 'build' folder next to your tune",
+         "Where Build BIN writes smec.bin and build.json."),
+    )
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(620)
+        self.setMinimumWidth(640)
         s = _settings()
         form = QFormLayout(self)
         self.edits = {}
-        for key, label, filt in self.KEYS:
+        for key, label, filt, placeholder, note in self.KEYS:
             e = QLineEdit(s.value(key, ""))
+            e.setPlaceholderText(placeholder)
             b = QPushButton("Browse...")
             b.clicked.connect(lambda _=False, e=e, filt=filt, label=label: self._browse(e, filt, label))
             row = QHBoxLayout()
             row.addWidget(e)
             row.addWidget(b)
             form.addRow(label, row)
+            hint = QLabel(note)
+            hint.setStyleSheet("color: gray")
+            hint.setWordWrap(True)
+            form.addRow("", hint)
             self.edits[key] = e
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._save)

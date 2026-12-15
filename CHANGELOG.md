@@ -7,6 +7,21 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Added
+- Non-technical user guide (`docs/user-guide.md`) covering installation (Windows installer/portable, Linux AppImage/Flatpak), first-run setup, safe tune editing, logging/auto-tune, live tuning, building BINs, keyboard shortcuts, icons, and troubleshooting.
+- In-app documentation dialogs (`app/helpdocs.py`) accessible from the expanded Help menu and Start Page: offline searchable User Guide (`Help > User guide...`, bundled in PyInstaller builds), Keyboard Shortcuts & Icons Legend (`Help > Keyboard shortcuts and icons...`), Table Help Pane (`F1`), and About Pentatune (`Help > About Pentatune...`).
+
+### Changed
+- Contextual GUI layout and controls:
+  - The toolbar `PANIC (F12)` button now appears only when connected to a bank-capable Ostrich, and a contextual `Back to working bank` toolbar button appears while the car is on the safe bank or bank B.
+  - The `Ostrich` menu hides inapplicable hardware actions while open (disconnected, Ostrich vs One ROM), and the status bar hides the duplicate `Ostrich: not connected` text when disconnected.
+  - Status bar lights (`ECU`, `Wideband`, `Ostrich`) are all clickable with pointer cursors.
+  - Tune-dependent actions (`Save`, `Compare`, `Fuel calc`, `Build BIN`, `Undo`/`Redo`, workspace buttons, and the Safety Checks badge) disable or hide until a calibration is open.
+  - Curve editors hide log scatter, scatter colour, live-nudge/wideband-fix/clear-trail buttons, and auto-tune `Apply all`/`Apply half` buttons until log/live/auto-tune data applies.
+  - The Log tab disables `Save last 10 min` and `Marker (M)` when idle, and hides `Reconnect if the link drops` when using Simulated data.
+  - `File > Settings...` now includes plain-language helper captions explaining optional fields (including the built-in 68HC11 assembler).
+- README and `docs/README.md` lead with release downloads and the User Guide for non-technical users; `docs/features.md` updates hardware verification status to match landed bench/car sessions.
+
 ### Fixed
 - CLI: `show <cal>` no longer dies with `UnicodeEncodeError` on Windows when output is redirected (cp1252/cp437
   consoles); characters the code page cannot encode print as `?` and the stream's own encoding is kept.

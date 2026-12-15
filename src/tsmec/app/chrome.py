@@ -1,7 +1,7 @@
 """Usability pieces: status lights, the units dialog and the first-run setup assistant."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Signal
+from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget)
 
@@ -27,6 +27,7 @@ class Light(QWidget):
         lay.addWidget(self.dot)
         lay.addWidget(self.label)
         self.state = "off"
+        self.setCursor(Qt.PointingHandCursor)
         self.set("off", text)
 
     def set(self, state: str, text: str | None = None, tip: str = ""):

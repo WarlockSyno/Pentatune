@@ -41,9 +41,9 @@ Pentatune is built around T-SMEC itself. It reads the firmware to explain your t
 
 ### Tune live, safely
 - **Ostrich 2.0 and One ROM support.** Live edits send only the changed bytes and read each one back to check it.
-- **Panic button.** F12 switches the car to a safe bank instantly. Optional alarms for overboost, lean under boost, and knock can do it on their own.
+- **Panic button.** With an Ostrich connected, F12 switches the car to a safe bank instantly. Optional alarms for overboost, lean under boost, and knock can do it on their own.
 - **Checks before you write.** A pre-flight summary before any build or BIN write, bank checks on connect, and a step-by-step hardware check for the first connection.
-- **Responsive hardware mode.** The GUI uses its hardware worker by default. Set `TSMEC_HW_THREADED=0`, `false`, `no`, or `off` for the legacy synchronous path; `1`, `true`, `yes`, and `on` enable it explicitly, while an invalid value keeps the synchronous fallback.
+- **Responsive hardware communication.** Ostrich and One ROM transfers run in the background with live progress, so the window stays responsive and PANIC stays ready even during bulk reads and writes.
 
 ### Build and verify
 - **Built-in assembler.** Builds your firmware and tune into a BIN with the checksum filled in, with no extra tools to install. It rebuilds the car's BIN byte for byte.
@@ -57,6 +57,17 @@ The complete list, with how each feature has been tested, is in [`docs/features.
 
 ## Quick start
 
+New to Pentatune? Read the **[User Guide](docs/user-guide.md)** (also built right into the app under **Help > User guide**).
+
+### Download a release (recommended)
+Download the latest build from the [Releases](https://github.com/WarlockSyno/Pentatune/releases) page:
+
+- **Windows:** Run `Pentatune-*-windows-setup.exe` to install, or unzip `Pentatune-*-windows-portable.zip` and run `pentatune.exe`. *(Unsigned build: if Windows SmartScreen warns on first launch, click More info -> Run anyway.)*
+- **Linux:** Make `Pentatune-*-x86_64.AppImage` executable and run it, or install `Pentatune-*-x86_64.flatpak` with `flatpak install --user`.
+
+### Run from source
+Requires Python 3.12 or newer:
+
 ```bash
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e .
@@ -69,8 +80,9 @@ On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1` if they are not
 
 | | |
 |---|---|
-| [`docs/features.md`](docs/features.md) | Every feature, and how it has been tested |
-| [`docs/development.md`](docs/development.md) | Building, testing, the portable build, and how the code is laid out |
+| [`docs/user-guide.md`](docs/user-guide.md) | Step-by-step guide for tuners: installing, editing safely, logging, live tuning, shortcuts and FAQ |
+| [`docs/features.md`](docs/features.md) | Complete feature reference and how each feature has been tested |
+| [`docs/development.md`](docs/development.md) | Building from source, testing, packaging, and how the code is laid out |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed, newest first |
 | [`AGENTS.md`](AGENTS.md) | Rules for anyone, human or AI agent, changing this repo |
 | [`NOTICE`](NOTICE) | Name, icon and third-party file ownership |

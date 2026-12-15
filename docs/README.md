@@ -1,16 +1,22 @@
 # Docs index
 
-Process and research documentation for Pentatune. If you're looking for what
-the suite does feature-by-feature, that's [`features.md`](features.md), not
-this page; this page is about how the project itself is built and run.
+Documentation for Pentatune, organized by who needs it.
 
-## How the work is done
+## For tuners and users
 
 | Doc | What it's for |
 |---|---|
+| [`user-guide.md`](user-guide.md) | Plain-language guide to installing Pentatune, opening and editing tunes safely, logging, auto-tune, live tuning with Ostrich / One ROM, building BINs, shortcuts, and troubleshooting. Also built into the app under **Help > User guide**. |
+| [`features.md`](features.md) | Complete feature-by-feature reference and how each piece has been verified. |
+
+## For developers and contributors
+
+| Doc | What it's for |
+|---|---|
+| [`development.md`](development.md) | Building from source, running tests and quality gates, hardware worker mode, and cutting releases. |
 | [`firmware-refactor-playbook.md`](firmware-refactor-playbook.md) | Ground rules and phase plan for changing T-SMEC v19 without ever changing engine behaviour by accident: the golden set, proof levels, the 68HC11 rules. |
 | [`tsmec-module-system.md`](tsmec-module-system.md) | The four-layer design for a modular firmware build: build-time modules, the OUTMAP output router, user-defined outputs, module segment / segment swap. |
-| [`bench-runbook.md`](bench-runbook.md) | The script for the first hardware sessions with the car: step order, what each step proves, what to capture. Warlock runs the car side; nothing here authorises a flash. |
+| [`bench-runbook.md`](bench-runbook.md) | The script for hardware sessions with the car: step order, what each step proves, what to capture. Warlock runs the car side; nothing here authorises a flash. |
 | [`bench-fixtures.md`](bench-fixtures.md) | Schema for turning a bench session into a replayable fixture, for whoever imports a new capture. |
 
 ## How agents (and humans) work in this repo

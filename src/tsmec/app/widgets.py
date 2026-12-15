@@ -282,6 +282,7 @@ class TableEditor(QWidget):
                 grid.setItem(i, 1, yi)
             grid.blockSignals(False)
             self._decorate()
+            self._sync_correction_btns(cells)
         self._refresh = refresh
 
         def edited(item):
@@ -333,9 +334,12 @@ class TableEditor(QWidget):
         scol.setToolTip("Colour each scatter dot by another channel, blue low to red high")
 
         def show_scatter(_=None):
+            has_log = bool(STORE.rows())
             ch, cc = scat.currentData(), scol.currentData()
+            scat.setVisible(has_log)
+            scol.setVisible(has_log and ch is not None)
             scol.setEnabled(ch is not None)
-            if ch is None:
+            if not has_log or ch is None:
                 plot.set_scatter([], "")
                 return
             from ..cal import cursor
@@ -348,7 +352,9 @@ class TableEditor(QWidget):
             plot.set_scatter(pts, ch + (f", colour {cc}" if cc else ""))
         scat.currentIndexChanged.connect(show_scatter)
         scol.currentIndexChanged.connect(show_scatter)
+        self._scat, self._scol = scat, scol
         self._scatter = show_scatter
+        show_scatter()
 
         def after_tool():
             refresh()
@@ -407,11 +413,14 @@ class TableEditor(QWidget):
         grid.setMinimumHeight(min(420, 40 + 30 * len(pts)))
         self._decorate = lambda: self._shade_curve(grid)
         self._decorate()
-        # live bar: where the ECU is, and keys that edit right there
+        # live bar: where the ECU is, and keys that edit right there (buttons hidden until live/replay/trace)
         live = QHBoxLayout()
         self.where = QLabel("")
         self.where.setWordWrap(True)
         live.addWidget(self.where, 1)
+        self._live_btns = QWidget()
+        bl = QHBoxLayout(self._live_btns)
+        bl.setContentsMargins(0, 0, 0, 0)
         btns = [("▲", lambda: self.live_nudge(1), "Ctrl+Up",
                  "Raise the point(s) the ECU is reading now, weighted by how much it uses each (Ctrl+Up)"),
                 ("▼", lambda: self.live_nudge(-1), "Ctrl+Down",
@@ -420,18 +429,24 @@ class TableEditor(QWidget):
             btns.append(("Wideband fix", self.live_wideband, "Ctrl+Shift+W",
                          "Correct the fuel at the live point by measured AFR / target AFR, weighted, capped "
                          "at 15% (Ctrl+Shift+W)"))
-        btns.append(("Clear trail", plot.clear_trail, None, "Forget the trail of recent live positions"))
+
+        def clear_trail():
+            plot.clear_trail()
+            self._sync_live_btns()
+        btns.append(("Clear trail", clear_trail, None, "Forget the trail of recent live positions"))
         for text, fn, key, tip in btns:
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
-            live.addWidget(b)
+            bl.addWidget(b)
             if key:
                 a = QAction(text, self)
                 a.setShortcut(QKeySequence(key))
                 a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
                 a.triggered.connect(fn)
                 self.addAction(a)
+        self._live_btns.setVisible(False)
+        live.addWidget(self._live_btns)
         lay.addLayout(live)
         bad = curves.slope_mismatches(t)
         if bad:
@@ -447,8 +462,30 @@ class TableEditor(QWidget):
                 self._scatter()
             if self._view != "value":
                 self._refresh()
+            elif self._fuel:
+                self._sync_correction_btns()
         except RuntimeError:     # this editor's widgets are already gone
             pass
+
+    def _sync_correction_btns(self, cells: dict | None = None):
+        """Show auto-tune Apply buttons on fuel curves only when auto-tune data or a correction view is active."""
+        if not getattr(self, "_apply_all", None):
+            return
+        from .livedata import STORE
+        cells = self._at_cells() if cells is None else cells
+        at = STORE.autotune
+        has_samples = any(c.samples for c in cells.values())
+        ready_n = len([c for c in (at.ready() if at else []) if c.which == self._fuel and c.point in cells])
+        show = has_samples or self._view != "value"
+        self._apply_all.setVisible(show)
+        self._apply_half.setVisible(show)
+        self._apply_all.setEnabled(ready_n > 0)
+        self._apply_half.setEnabled(ready_n > 0)
+
+    def _sync_live_btns(self):
+        box = getattr(self, "_live_btns", None)
+        if box is not None and self._plot is not None:
+            box.setVisible(self._live_x is not None or self._plot.active is not None or bool(self._plot.trail))
 
     # ----- auto tune's view of a fuel table -----
     def _at_cells(self) -> dict:
@@ -542,6 +579,7 @@ class TableEditor(QWidget):
             self._plot.set_cursor(None)
             self._mark({})
             self.where.setText("")
+            self._sync_live_btns()
             return
         wts = cursor.weights(self.t, x)
         ax = self.t.xaxis
@@ -551,6 +589,7 @@ class TableEditor(QWidget):
         self._mark(wts)
         parts = " and ".join(f"{i + 1} ({w * 100:.0f}%)" for i, w in sorted(wts.items()))
         self.where.setText(f"Live: {ax.name} {xd:.1f} {lab}, using point {parts}")
+        self._sync_live_btns()
 
     _live_x = None
     _live_sample = None
@@ -607,6 +646,7 @@ class TableEditor(QWidget):
         self._mark({point: 1.0} if point is not None else {})
         if point is not None:
             self.where.setText(f"Ostrich trace: the ECU is using point {point + 1}")
+        self._sync_live_btns()
 
     def _mark(self, rows):
         """Shade rows by how much the ECU uses them: {row: weight} (a set means weight 1)."""
@@ -714,7 +754,8 @@ class TableEditor(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         note = QLabel("Calculated from GOVNER, HOTMAP / WOTMAP, MAPMUL, RPMLMT and SPKLMT the way the ECU adds them "
-                      "(warm engine, no knock retard). Read only: edit those tables to change it.")
+                      "(warm engine, no knock retard). Read only here: open Total timing under Computed views in the "
+                      "tree to edit and preview changes back into the source curves.")
         note.setWordWrap(True)
         lay.addWidget(note)
         grid = GridView("{:.1f}", "Total advance, deg")

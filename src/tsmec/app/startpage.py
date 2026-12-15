@@ -65,7 +65,8 @@ class StartPage(QWidget):
             b.clicked.connect(fn)
             right.addWidget(b)
         tips = QLabel("<p style='color:#888'>Tips: Ctrl+K finds any table or command. Ctrl+F searches the table "
-                      "list. Alt+Left / Alt+Right go back and forward. F12 is PANIC with an Ostrich.</p>")
+                      "list. Alt+Left / Alt+Right go back and forward. Press F1 for table help, or open "
+                      "Help &gt; User guide anytime.</p>")
         tips.setWordWrap(True)
         right.addWidget(tips)
         right.addStretch(1)

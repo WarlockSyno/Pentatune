@@ -245,7 +245,9 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.tuning_badge = chrome.Badge("TUNING MODE ON", "Adaptive learning is off (Tools > Tuning mode). "
                                       "Turn it off before the final build.")
         self.ecu_light = chrome.Light("ECU")
+        self.ecu_light.clicked.connect(lambda: self.tabs.setCurrentWidget(self.log))
         self.wb_light = chrome.Light("Wideband")
+        self.wb_light.clicked.connect(lambda: WidebandDialog(self).exec())
         self.ost_light = chrome.Light("Ostrich")
         self.ost_light.clicked.connect(lambda: self.ostrich_menu.popup(self.ost_light.mapToGlobal(
             self.ost_light.rect().topLeft())))
@@ -282,6 +284,8 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.set_auto_ports(self.ports_act.isChecked())
         self._restore_window()
         self.show_start_page()
+        self._sync_tune_ui()
+        self._sync_hardware_ui()
         self.update_lights()
         self.statusBar().showMessage("No calibration open")
         self._build_pump = _BuildPump()
@@ -315,42 +319,43 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.toolbar = self.addToolBar("Main")
         self.toolbar.setObjectName("main_toolbar")
         self.toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)   # an icon alone was easy to misread
+        self._tune_actions: list[QAction] = []
         m = self.menuBar().addMenu("&File")
         act(m, "Open calibration...", self.open_cal, QKeySequence.Open, tb=True)
-        act(m, "Save", self.save, QKeySequence.Save, tb=True)
-        act(m, "Save as...", self.save_as, QKeySequence.SaveAs)
+        self._tune_actions.append(act(m, "Save", self.save, QKeySequence.Save, tb=True))
+        self._tune_actions.append(act(m, "Save as...", self.save_as, QKeySequence.SaveAs))
         act(m, "Open BIN with a tune as template...", self.open_bin)
         m.addSeparator()
-        act(m, "Compare with...", self.compare, tb=True)
-        act(m, "History (snapshots)...", self.history)
-        act(m, "Copy tables from another tune...", self.copy_tables)
+        self._tune_actions.append(act(m, "Compare with...", self.compare, tb=True))
+        self._tune_actions.append(act(m, "History (snapshots)...", self.history))
+        self._tune_actions.append(act(m, "Copy tables from another tune...", self.copy_tables))
         m.addSeparator()
-        act(m, "Mark as known good (ran fine on the car)...", self._menu_known_good)
-        act(m, "Revert to known good", self.revert_known_good)
+        self._tune_actions.append(act(m, "Mark as known good (ran fine on the car)...", self._menu_known_good))
+        self._tune_actions.append(act(m, "Revert to known good", self.revert_known_good))
         act(m, "Verify BIN...", self.verify_bin, tb=True)
         m.addSeparator()
         act(m, "Settings...", lambda: SettingsDialog(self).exec())
         act(m, "Setup assistant...", self.setup_assistant)
         act(m, "Quit", self.close, QKeySequence.Quit)
         m = self.menuBar().addMenu("&Edit")
-        act(m, "Undo", lambda: self.tune.undo(), QKeySequence.Undo)
-        act(m, "Redo", lambda: self.tune.undo(redo=True), QKeySequence.Redo)
+        self.undo_act = act(m, "Undo", lambda: self.tune.undo(), QKeySequence.Undo)
+        self.redo_act = act(m, "Redo", lambda: self.tune.undo(redo=True), QKeySequence.Redo)
         m.addSeparator()
-        act(m, "Find table", self.find_table, QKeySequence.Find)
+        self._tune_actions.append(act(m, "Find table", self.find_table, QKeySequence.Find))
         act(m, "Command palette...", self.command_palette, "Ctrl+K")
         m = self.menuBar().addMenu("&Go")
-        act(m, "Back", lambda: self.tune.back(-1), "Alt+Left")
-        act(m, "Forward", lambda: self.tune.back(1), "Alt+Right")
+        self._tune_actions.append(act(m, "Back", lambda: self.tune.back(-1), "Alt+Left"))
+        self._tune_actions.append(act(m, "Forward", lambda: self.tune.back(1), "Alt+Right"))
         m.addSeparator()
-        act(m, "Add / remove favourite", self.toggle_favourite, "Ctrl+D")
+        self._tune_actions.append(act(m, "Add / remove favourite", self.toggle_favourite, "Ctrl+D"))
         self.fav_menu = m.addMenu("Favourites")
         self.fav_menu.aboutToShow.connect(lambda: self._fill_go(self.fav_menu, TuneTab.favourites()))
         self.recent_menu = m.addMenu("Recent tables")
         self.recent_menu.aboutToShow.connect(
             lambda: self._fill_go(self.recent_menu, str_list(self.settings.value("recent_tables"))))
         m.addSeparator()
-        act(m, "Open current table beside (pin)", self.pin_current, "Ctrl+P")
-        act(m, "Show only changed tables", lambda: self.tune.changed_only.toggle(), "Ctrl+Shift+D")
+        self._tune_actions.append(act(m, "Open current table beside (pin)", self.pin_current, "Ctrl+P"))
+        self._tune_actions.append(act(m, "Show only changed tables", lambda: self.tune.changed_only.toggle(), "Ctrl+Shift+D"))
         fm = m.addMenu("Follow the ECU")
         from PySide6.QtGui import QActionGroup as _AG
         fg = _AG(self)
@@ -393,8 +398,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Show safety checks", lambda: (self.dock.show(), self.dock.raise_()))
         act(m, "Show undo history", lambda: (self.undo_dock.show(), self.undo_dock.raise_()))
         act(m, "Show event log", lambda: (self.event_dock.show(), self.event_dock.raise_()))
-        act(m, "Show help pane (follows the selected table)",
-            lambda: (self.help_dock.show(), self.help_dock.raise_()), "F1")
+        self.help_pane_act = act(m, "Show help pane (follows the selected table)",
+                                 lambda: (self.help_dock.show(), self.help_dock.raise_()), "F1")
         act(m, "Show live gauges", lambda: (self.live_dock.show(), self.live_dock.raise_()))
         m.addSeparator()
         from PySide6.QtGui import QActionGroup
@@ -411,18 +416,19 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.ws_group.addAction(a)
             self.ws_acts[key] = a
         m = self.menuBar().addMenu("&Tools")
-        act(m, "Fuel calculator...", self.fuel_calc, tb=True)
+        self._tune_actions.append(act(m, "Fuel calculator...", self.fuel_calc, tb=True))
         act(m, "Drivetrain: gears and tire size...", self.drivetrain)
-        act(m, "Change injectors...", lambda: self._convert("injectors"))
-        act(m, "Change MAP sensor...", lambda: self._convert("map"))
-        act(m, "Revision notes...", self.notes)
-        act(m, "Fault codes...", self.fault_codes)
+        self._tune_actions.append(act(m, "Change injectors...", lambda: self._convert("injectors")))
+        self._tune_actions.append(act(m, "Change MAP sensor...", lambda: self._convert("map")))
+        self._tune_actions.append(act(m, "Revision notes...", self.notes))
+        self._tune_actions.append(act(m, "Fault codes...", self.fault_codes))
         act(m, "Hardware check (logger, Ostrich)...", self.hardware_check)
         act(m, "Actuator tests and clear codes...", self.actuator_tests)
         self.tuning_act = act(m, "Tuning mode (adaptives off)", self.tuning_mode)
         self.tuning_act.setCheckable(True)
-        act(m, "Pump shot calculator...", self.pump_shot)
-        act(m, "Wideband to narrowband...", self.narrowband)
+        self._tune_actions.append(self.tuning_act)
+        self._tune_actions.append(act(m, "Pump shot calculator...", self.pump_shot))
+        self._tune_actions.append(act(m, "Wideband to narrowband...", self.narrowband))
         m.addSeparator()
         act(m, "Log channels...", self.log.pick_channels)
         act(m, "Serial wideband...", lambda: WidebandDialog(self).exec())
@@ -434,41 +440,54 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Replay a log...", lambda: (self.tabs.setCurrentWidget(self.log), self.log.open_replay()))
         m = self.menuBar().addMenu("&Ostrich")
         self.ostrich_menu = m
+        self.ostrich_menu.aboutToShow.connect(self._sync_ostrich_menu)
+        self.ostrich_menu.aboutToHide.connect(self._restore_ostrich_menu)
         self.ost_connect_act = act(m, "Connect", lambda: self.ostrich_connect())
         self.ost_connect_other_act = act(m, "Connect on another port...", lambda: self.ostrich_connect(pick=True))
         self.ost_one_connect_act = act(m, "Connect a One ROM (USB)", self.onerom_connect)
         self.live_act = act(m, "Live update on every edit", lambda on: self.settings.setValue(LIVE_KEY, bool(on)))
         self.live_act.setCheckable(True)
         self.live_act.setChecked(str(self.settings.value(LIVE_KEY, True)).lower() in ("true", "1"))   # as left last time
-        act(m, "Send changes now", lambda: self.ostrich_push(manual=True), "Ctrl+U")
+        self.ost_send_act = act(m, "Send changes now", lambda: self.ostrich_push(manual=True), "Ctrl+U")
         self.ost_compare_act = act(m, "Compare with the open tune", self.ostrich_compare)
         self.trace_act = act(m, "Show where the ECU is reading (trace)", self.ostrich_trace)
         self.trace_act.setCheckable(True)
-        m.addSeparator()
+        self.ost_banks_sep = m.addSeparator()
         self.ost_banks_act = act(m, "Banks...", self.ostrich_banks)
         panic = act(m, "PANIC: switch the car to the safe bank", self._menu_panic, "F12")
         self.panic_act = panic
         self.resume_act = act(m, "Back to the working bank", self.ostrich_resume)
         self.ab_act = act(m, "A/B: swap the car between the working bank and bank B", self.ostrich_ab, "F9")
         self.ost_copy_act = act(m, "Copy the working bank to bank B...", self._menu_copy_b)
-        m.addSeparator()
+        self.ost_rom_sep = m.addSeparator()
         self.ost_write_act = act(m, "Write BIN to Ostrich...", self.ostrich_write_bin)
         self.ost_read_act = act(m, "Read BIN from Ostrich...", self.ostrich_read_bin)
         self.ost_commit_act = act(m, "One ROM: save live changes to its flash (key off)...", self.onerom_commit)
-        m.addSeparator()
+        self.ost_disc_sep = m.addSeparator()
         self.disconnect_act = act(m, "Disconnect", self._disconnect_action)
         m = self.menuBar().addMenu("&Build")
-        act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True)
+        self._tune_actions.append(act(m, "Build BIN", lambda: self.build(), "Ctrl+B", tb=True))
         m = self.menuBar().addMenu("&Help")
+        act(m, "User guide...", self.show_user_guide)
+        act(m, "Keyboard shortcuts and icons...", self.show_shortcuts)
+        m.addAction(self.help_pane_act)
+        m.addSeparator()
         act(m, "Open reports folder (hardware checks, crash reports)",
             lambda: hwdialogs.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
-        self.toolbar.addSeparator()
+        m.addSeparator()
+        act(m, f"About {APP_NAME}...", self.show_about)
+        self._ws_sep = self.toolbar.addSeparator()
         for a in self.ws_acts.values():
             self.toolbar.addAction(a)
             self.toolbar.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.toolbar.addSeparator()
+        self._panic_sep = self.toolbar.addSeparator()
         self.toolbar.addAction(panic)
         self._style_panic(panic)
+        self._resume_tb_act = QAction("Back to working bank", self)
+        self._resume_tb_act.setToolTip("Return the car to the Ostrich working bank")
+        self._resume_tb_act.triggered.connect(self.ostrich_resume)
+        self.toolbar.addAction(self._resume_tb_act)
+        self._style_resume_tb()
 
     def _style_panic(self, panic):
         pb = self.toolbar.widgetForAction(panic)
@@ -479,6 +498,95 @@ class MainWindow(DocumentMixin, QMainWindow):
         pb.setStyleSheet(f"background:{theme.colors()['bad']};color:white;font-weight:bold;padding:2px 10px;"
                          "border-radius:3px")
         pb.setToolTip("Switch the car to the Ostrich's safe bank now (F12)")
+
+    def _style_resume_tb(self):
+        rb = self.toolbar.widgetForAction(self._resume_tb_act)
+        if rb is None:
+            return
+        rb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        rb.setText("Back to working bank")
+        rb.setStyleSheet(f"background:{theme.colors()['warn']};color:#111;font-weight:bold;padding:2px 10px;"
+                         "border-radius:3px")
+
+    def _sync_tune_ui(self):
+        """Enable and show tune-only controls only when a calibration is open."""
+        cal = self.tune.cal
+        has_cal = cal is not None
+        for a in getattr(self, "_tune_actions", ()):
+            a.setEnabled(has_cal)
+        if hasattr(self, "undo_act"):
+            self.undo_act.setEnabled(bool(cal and cal.undo_stack))
+            self.redo_act.setEnabled(bool(cal and cal.redo_stack))
+        if hasattr(self, "health"):
+            self.health.setVisible(has_cal)
+        if hasattr(self.tune, "left_panel"):
+            self.tune.left_panel.setVisible(has_cal)
+        if hasattr(self, "_ws_sep"):
+            self._ws_sep.setVisible(has_cal)
+            for a in self.ws_acts.values():
+                a.setVisible(has_cal)
+
+    def _sync_hardware_ui(self):
+        """Show toolbar PANIC / Back-to-working-bank and status label only when they apply."""
+        info = self._hw_info()
+        connected = info is not None
+        has_banks = bool(connected and info.has_banks)
+        self.ost_label.setVisible(connected)
+        self._panic_sep.setVisible(has_banks)
+        on_tb = self.toolbar.widgetForAction(self.panic_act) is not None
+        if has_banks and not on_tb:
+            self.toolbar.insertAction(self._resume_tb_act, self.panic_act)
+            self._style_panic(self.panic_act)
+        elif not has_banks and on_tb:
+            self.toolbar.removeAction(self.panic_act)
+        self._resume_tb_act.setVisible(has_banks and (self.panicked or self.on_b))
+
+    def _ostrich_menu_items(self) -> tuple:
+        return (self.ost_send_act, self.ost_compare_act, self.trace_act, self.ost_banks_sep,
+                self.ost_banks_act, self.panic_act, self.resume_act, self.ab_act, self.ost_copy_act,
+                self.ost_rom_sep, self.ost_write_act, self.ost_read_act, self.ost_commit_act,
+                self.ost_disc_sep, self.disconnect_act)
+
+    def _sync_ostrich_menu(self):
+        """While the Ostrich menu is open, hide items that do not apply to the current device."""
+        info = self._hw_info()
+        connected = info is not None
+        has_banks = bool(connected and info.has_banks)
+        can_trace = bool(connected and info.can_trace)
+        is_onerom = bool(connected and not info.has_banks)
+        has_cal = self.tune.cal is not None
+        self.ost_send_act.setVisible(connected and has_cal)
+        self.ost_compare_act.setVisible(connected and has_cal)
+        self.trace_act.setVisible(can_trace and has_cal)
+        self.ost_banks_sep.setVisible(has_banks)
+        self.ost_banks_act.setVisible(has_banks)
+        self.panic_act.setVisible(has_banks)
+        self.resume_act.setVisible(has_banks)
+        self.ab_act.setVisible(has_banks)
+        self.ost_copy_act.setVisible(has_banks)
+        self.ost_rom_sep.setVisible(connected)
+        self.ost_write_act.setVisible(connected)
+        self.ost_read_act.setVisible(connected)
+        self.ost_commit_act.setVisible(is_onerom)
+        self.ost_disc_sep.setVisible(connected)
+        self.disconnect_act.setVisible(connected)
+
+    def _restore_ostrich_menu(self):
+        """Restore visibility on menu close so Qt6's visible/enabled coupling never disables actions."""
+        for a in self._ostrich_menu_items():
+            a.setVisible(True)
+
+    def show_user_guide(self):
+        from .helpdocs import UserGuideDialog
+        UserGuideDialog(self).exec()
+
+    def show_shortcuts(self):
+        from .helpdocs import ShortcutsDialog
+        ShortcutsDialog(self).exec()
+
+    def show_about(self):
+        from .helpdocs import AboutDialog
+        AboutDialog(self, open_guide=self.show_user_guide).exec()
 
     # ----- usability: navigation, view options, status lights, setup -----
     def find_table(self):
@@ -515,6 +623,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         theme.apply(QApplication.instance(), mode)
         for a, name in getattr(self, "_icon_acts", []):
             a.setIcon(app_icons.icon(name))      # redrawn in the new text colour
+        self._style_panic(self.panic_act)
+        self._style_resume_tb()
         if self.tune.cal:
             self._reopen()
         self.update_lights()
@@ -652,6 +762,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             ("Replay a log...", "Gauges and charts from a saved log",
              lambda: (self.tabs.setCurrentWidget(self.log), self.log.open_replay())),
             ("Setup assistant...", "Firmware ASM, ports, units and theme", self.setup_assistant),
+            ("User guide...", "Getting started, shortcuts, icons and troubleshooting", self.show_user_guide),
         ])
         page.open_path.connect(self._load)
         page.replay_path.connect(lambda p: (self.tabs.setCurrentWidget(self.log), self.log.replay(p)))
@@ -804,19 +915,19 @@ class MainWindow(DocumentMixin, QMainWindow):
         log = self.log
         age = time.monotonic() - log.last_seen if log.last_seen else None
         if log.src and age is not None and age < 2:
-            self.ecu_light.set("good", "ECU", f"Logging: last sample {age:.1f} s ago")
+            self.ecu_light.set("good", "ECU", f"Logging: last sample {age:.1f} s ago (click for Log tab)")
         elif log.src:
-            self.ecu_light.set("warn", "ECU", "Logging started but no data in the last 2 s")
+            self.ecu_light.set("warn", "ECU", "Logging started but no data in the last 2 s (click for Log tab)")
         else:
-            self.ecu_light.set("off", "ECU", "Not logging (Log tab > Start)")
+            self.ecu_light.set("off", "ECU", "Not logging (click to open Log tab)")
         wb = self.settings.value("wb_port", "")
         if log.wb and log.last_vals.get("WBAFR") is not None:
-            self.wb_light.set("good", "Wideband", f"Wideband reading {log.last_vals['WBAFR']:.2f} AFR")
+            self.wb_light.set("good", "Wideband", f"Wideband reading {log.last_vals['WBAFR']:.2f} AFR (click to configure)")
         elif log.wb:
-            self.wb_light.set("warn", "Wideband", "Wideband port open but no reading yet")
+            self.wb_light.set("warn", "Wideband", "Wideband port open but no reading yet (click to configure)")
         else:
-            self.wb_light.set("off", "Wideband", f"Wideband on {wb}, not running" if wb
-                              else "No serial wideband set (Tools > Serial wideband)")
+            self.wb_light.set("off", "Wideband", f"Wideband on {wb}, not running (click to configure)" if wb
+                              else "No serial wideband set (click to configure)")
         if not self._hw_connected():
             found = self.settings.value("ost_port", "")
             self.ost_light.set("off", "Ostrich", f"Ostrich found on {found}, not connected (Ostrich > Connect)"
@@ -1370,6 +1481,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self._hw_info_now = result.info
         self._ost_port = ""
         self.ost_label.setText(f"{result.info.name} {result.info.version}: connected")
+        self._sync_hardware_ui()
         from . import eventlog
         from .keepawake import AWAKE
         eventlog.add("connect", f"One ROM {result.info.version} connected over USB")
@@ -1392,6 +1504,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         if port:
             self._remember_ostrich(port)
         self.ost_label.setText(f"Ostrich {result.info.version}: connected")
+        self._sync_hardware_ui()
         from . import eventlog
         from .keepawake import AWAKE
         eventlog.add("connect", f"Ostrich {result.info.version} connected on {port or 'the simulator'}")
@@ -1424,6 +1537,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         if port:
             self._remember_ostrich(port)
         self.ost_label.setText(f"Ostrich {ver}: connected")
+        self._sync_hardware_ui()
         from . import eventlog
         from .keepawake import AWAKE
         eventlog.add("connect", f"Ostrich {ver} connected on {port or 'the simulator'}")
@@ -1661,6 +1775,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         info = self._hw_info()
         if info is None:
             self.ost_label.setText("Ostrich: not connected")
+            self._sync_hardware_ui()
             return
         state = "no tune open" if not self.live else ("in sync" if self.live.in_sync() else "changes not sent")
         mode = "live" if self.live_act.isChecked() else "manual"
@@ -1672,6 +1787,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             state += "; live only, not saved to its flash (key off, then One ROM: save)"
         self.ost_label.setText(f"{info.name} {info.version}: {state}, {mode}" + (f"  ·  {extra}" if extra else ""))
         self.ost_label.setStyleSheet("color:#d64545;font-weight:bold" if self.panicked else "")
+        self._sync_hardware_ui()
 
     def _no_banks(self, what: str, quiet: bool = False) -> bool:
         """True (and says so) when the connected emulator has no banks: a One ROM serves one image."""
@@ -1856,6 +1972,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         bank and A/B stay off until every switch has been answered. PANIC never waits."""
         free = not self._hw_switching
         self.resume_act.setEnabled(free)
+        self._resume_tb_act.setEnabled(free)
         self.ab_act.setEnabled(free)
 
     def _hw_switch_busy(self, what: str) -> bool:
@@ -2471,7 +2588,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         warns = len(findings) - errors
         c = theme.colors()
         if findings:
-            self.health.setText(f"⛔ {errors}   ⚠ {warns}" if errors else f"⚠ {warns}")
+            self.health.setText(f"⛔ {errors}   ⚠ {warns}" if errors and warns
+                                else f"⛔ {errors}" if errors else f"⚠ {warns}")
             self.health.setStyleSheet(f"color:{c['bad'] if errors else c['warn']};font-weight:bold;padding:0 6px")
         else:
             self.health.setText("✓ Safety checks")

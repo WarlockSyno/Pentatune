@@ -65,9 +65,10 @@ class LogTab(QWidget):
         replay = QPushButton("Replay log...")
         replay.clicked.connect(self.open_replay)
         mark = QPushButton("Marker (M)")
-        mark.setToolTip("Mark this moment in the log, with an optional note (recording or replay)")
+        mark.setToolTip("Mark this moment in the log, with an optional note (while recording or replaying)")
         mark.setShortcut("M")
         mark.clicked.connect(self.add_marker)
+        self.mark_btn = mark
         from ..logger.rolling import PROFILES, Rolling, WotTrigger
         self.profile = QComboBox()
         self.profile.setToolTip("Channel profile: a named set of channels to log (takes effect at the next Start)")
@@ -213,7 +214,15 @@ class LogTab(QWidget):
         self.pump = None
         self._gen = 0
         self._store_n = 0
+        self.port.currentTextChanged.connect(lambda _: self._sync_controls())
         self.refresh_ports()
+        self._sync_controls()
+
+    def _sync_controls(self):
+        """Show/enable Log tab controls only when they apply to the current source and session."""
+        self.save_last.setEnabled(bool(self.rolling.rows))
+        self.mark_btn.setEnabled(bool(self.writer or self.rows))
+        self.reconnect.setVisible(self.port.currentText() != SIM)
 
     def refresh_ports(self):
         if self.src:
@@ -226,6 +235,7 @@ class LogTab(QWidget):
         want = _settings().value("log_port", "")
         if want and self.port.findText(want) >= 0:
             self.port.setCurrentIndex(self.port.findText(want))
+        self._sync_controls()
 
     def set_cal(self, cal: CalFile | None):
         self.cal = cal
@@ -359,6 +369,7 @@ class LogTab(QWidget):
         eventlog.add("log", f"Logging started from {where}" + (f", recording to {Path(self.writer.f.name).name}"
                                                                 if self.writer else ""))
         AWAKE.hold("logging")
+        self._sync_controls()
         self._run_source()
 
     def _stale(self) -> bool:
@@ -451,6 +462,8 @@ class LogTab(QWidget):
         if self.writer:
             self.writer.write(t, vals)
         self.rolling.add(t, vals)
+        if not self.save_last.isEnabled():
+            self.save_last.setEnabled(True)
         self._feed_trigger(t, vals)
         from .livedata import STORE
         STORE.recent.append(dict(vals, t=t))
@@ -546,6 +559,7 @@ class LogTab(QWidget):
             self.status.setText("Stopped")
         self.btn.setText("Start")
         self.btn.setEnabled(True)
+        self._sync_controls()
 
     # ----- replay -----
     def open_replay(self):
@@ -584,6 +598,7 @@ class LogTab(QWidget):
         self.slider.setRange(0, len(rows) - 1)
         self.slider.setValue(0)
         self._show_at(0)
+        self._sync_controls()
         self.status.setText(f"Replaying {Path(path).name}: {len(rows)} samples. Drag the slider or press Play.")
 
     def _show_at(self, i: int):

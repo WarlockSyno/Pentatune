@@ -81,6 +81,7 @@ class DocumentMixin:
         cal = self.tune.cal
         name = cal.path.name if cal else ""
         self.setWindowTitle(f"{name}{' *' if self.tune.dirty else ''} — {APP_NAME} {__version__}")
+        self._sync_tune_ui()
 
     # ----- file -----
     def open_cal(self):
@@ -117,6 +118,7 @@ class DocumentMixin:
         self.tuning_act.setChecked(tuningmode.is_enabled(cal))
         self.undo_panel.set_cal(cal)
         self._title()
+        self._sync_hardware_ui()
         if self._hw_connected():
             self._bind_ostrich()
         self._restore_tune_view()

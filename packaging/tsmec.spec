@@ -29,6 +29,7 @@ a = Analysis(
     pathex=[str(root / "src")],
     datas=[
         (str(root / "src" / "tsmec" / "app" / "assets"), "tsmec/app/assets"),
+        (str(root / "docs" / "user-guide.md"), "tsmec/app/assets"),
         (str(root / "LICENSE"), "licenses"),
         (str(root / "NOTICE"), "licenses"),
         (str(third_party), "licenses"),
