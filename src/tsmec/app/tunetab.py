@@ -5,11 +5,11 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFontMetrics, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
-                               QScrollArea, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QScrollArea, QSplitter, QStyle, QTabWidget, QTableWidget, QTableWidgetItem,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..cal import meta, names
 from ..cal.diff import describe, diff
@@ -45,12 +45,19 @@ class TuneTab(QWidget):
         self.search.textChanged.connect(self._filter)
         self.changed_only = QCheckBox("Changed only")
         self.changed_only.setToolTip("Show only tables that differ from the saved file")
+        # reserve room for the widest label up front (windows-smoke #19): the "(n)" count added at
+        # mark_changes() must grow into this space instead of squeezing the search field beside it
+        fm = QFontMetrics(self.changed_only.font())
+        st = self.changed_only.style()
+        self.changed_only.setMinimumWidth(st.pixelMetric(QStyle.PM_IndicatorWidth)
+                                          + st.pixelMetric(QStyle.PM_LayoutHorizontalSpacing)
+                                          + fm.horizontalAdvance("Changed only (999)") + 8)
         self.changed_only.toggled.connect(lambda _: self._filter(self.search.text()))
         srow = QHBoxLayout()
         srow.addWidget(self.search, 1)
         srow.addWidget(self.changed_only)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Table", "What it is", "Value"])
+        self.tree.setHeaderLabels(["Table", "Description", "Value"])
         self.tree.setColumnWidth(0, 150)
         self.tree.setColumnWidth(1, 220)
         self.tree.setColumnWidth(2, 260)

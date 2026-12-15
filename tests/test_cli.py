@@ -79,7 +79,7 @@ def test_show_prints_the_firmware_computed_timing_and_ramp_views(car_mpt, capsys
     rc, out, _ = _run(capsys, ["show", car_mpt, "PTTIME", "PRIRMP"])
     lines = out.splitlines()
     assert rc == 0
-    assert any(l == "PTTIME total timing, degrees (calculated)" for l in lines)
+    assert any(l == "PTTIME total timing, degrees (computed view)" for l in lines)
     assert any("O2 ramp grid, rich/lean kicks" in l for l in lines)
     assert ramp.is_ramp(cal.by_name["PRIRMP"])
 

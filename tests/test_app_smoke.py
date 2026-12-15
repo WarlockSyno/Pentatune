@@ -65,6 +65,9 @@ def test_parity_editors_open(window, car_mpt):
         from PySide6.QtWidgets import QLabel
         texts = [l.text() for l in w.tune.editor.widget().findChildren(QLabel)]
         assert not any("not decoded" in t for t in texts), name
+        if name in ("PTTIME", "FTTIME"):   # pin the computed-view note wording
+            assert any(t.startswith("Computed from GOVNER") for t in texts), name
+            assert not any(t.startswith("Calculated from") for t in texts), name
 
 
 @pytest.mark.synth_twin("test_synth_app.py::test_fuel_dialog_applies_targets_and_undoes")

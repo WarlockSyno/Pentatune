@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBo
                                QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QTableWidget,
                                QToolButton, QWidget)
 
+from . import theme
 from ..cal import curves, fuel, tabletools
 from ..cal.model import Kind, Table
 from ..cal.parser import CalFile
@@ -77,6 +78,7 @@ class CellTools(QWidget):
         b.setToolTip("Bulk edits on the selected cells. Also on the right-click menu.")
         b.setPopupMode(QToolButton.InstantPopup)
         b.setMenu(menu)
+        theme.menu_button(b)
         lay.addWidget(b)
         for text, steps in (("−", -1), ("+", 1)):
             nb = QToolButton()

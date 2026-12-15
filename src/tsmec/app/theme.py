@@ -17,6 +17,20 @@ _COLORS = {
              "heat_lo": "#1f4f9a", "heat_mid": "#1f7a3d", "heat_hi": "#a82f2f"},
 }
 
+# Drop-down tool buttons (InstantPopup): Qt draws the menu arrow hard against the label, so reserve
+# room on the right and park the arrow inside it. Apply with menu_button().
+MENU_BUTTON_QSS = (
+    "QToolButton { padding: 0 22px 0 8px; }"
+    "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center;"
+    " right: 7px; width: 9px; }"
+)
+
+
+def menu_button(button) -> None:
+    """Give an InstantPopup QToolButton a visible gap between its text and the menu arrow."""
+    button.setStyleSheet(MENU_BUTTON_QSS)
+
+
 _current = "light"   # resolved mode ("light"/"dark") from the last apply()
 
 

@@ -485,7 +485,7 @@ class TableEditor(QWidget):
     def _sync_live_btns(self):
         box = getattr(self, "_live_btns", None)
         if box is not None and self._plot is not None:
-            box.setVisible(self._live_x is not None or self._plot.active is not None or bool(self._plot.trail))
+            box.setVisible(self._live_x is not None or self._plot.active is not None or self._plot.has_trail())
 
     # ----- auto tune's view of a fuel table -----
     def _at_cells(self) -> dict:
@@ -577,6 +577,7 @@ class TableEditor(QWidget):
         self._live_x, self._live_sample = x, sample
         if x is None:
             self._plot.set_cursor(None)
+            self._plot.clear_trail()      # stopped: the recent positions are gone with it
             self._mark({})
             self.where.setText("")
             self._sync_live_btns()
@@ -753,7 +754,7 @@ class TableEditor(QWidget):
         g = timing.grid(self.cal, self.t)
         w = QWidget()
         lay = QVBoxLayout(w)
-        note = QLabel("Calculated from GOVNER, HOTMAP / WOTMAP, MAPMUL, RPMLMT and SPKLMT the way the ECU adds them "
+        note = QLabel("Computed from GOVNER, HOTMAP / WOTMAP, MAPMUL, RPMLMT and SPKLMT the way the ECU adds them "
                       "(warm engine, no knock retard). Read only here: open Total timing under Computed views in the "
                       "tree to edit and preview changes back into the source curves.")
         note.setWordWrap(True)
@@ -965,6 +966,12 @@ class CurvePlot(QWidget):
     def clear_trail(self):
         self.trail.clear()
         self.update()
+
+    def has_trail(self) -> bool:
+        """True while any trail point is still young enough to be drawn (the fading trail)."""
+        import time
+        now = time.monotonic()
+        return any(now - at < self.TRAIL_S for _x, at in self.trail)
 
     def set_scatter(self, pts: list[tuple[float, float, float | None]], label: str = ""):
         self.scatter, self.scatter_label = pts, label

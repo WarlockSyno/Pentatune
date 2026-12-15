@@ -129,3 +129,20 @@ def test_dashboard_set_values(app):
     assert d.gauges[1].warn == 25 and d.layout_state()[1]["warn"] == 25
     d.resize(900, 600)
     d.grab()                                # paints dial and number widgets without error
+
+
+def test_instant_popup_buttons_reserve_room_for_the_menu_arrow(app):
+    """Ticket 20: the Table tools arrow used to touch its label (menu-indicator hard against the text)."""
+    from PySide6.QtWidgets import QTableWidget, QToolButton
+
+    from tsmec.app.celltools import CellTools
+    assert "QToolButton::menu-indicator" in theme.MENU_BUTTON_QSS
+    for mode in ("light", "dark"):
+        theme.apply(app, mode)
+        plain = QToolButton()
+        plain.setText("Table tools")
+        w = CellTools(None, object(), QTableWidget(2, 2), lambda: [], lambda: None)
+        b = next(x for x in w.findChildren(QToolButton) if x.text() == "Table tools")
+        assert b.popupMode() == QToolButton.InstantPopup
+        assert b.styleSheet() == theme.MENU_BUTTON_QSS
+        assert b.sizeHint().width() >= plain.sizeHint().width() + 14   # room for a gap before the arrow

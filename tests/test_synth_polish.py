@@ -262,3 +262,89 @@ def test_packaging_spec_bundles_user_guide():
     root = Path(__file__).resolve().parents[1]
     spec = (root / "packaging" / "tsmec.spec").read_text(encoding="utf-8")
     assert "user-guide.md" in spec
+
+
+def test_live_buttons_follow_live_source_and_hidden_shortcuts_cannot_nudge(_session_qapp, synth_lf):
+    """Ticket 21: the arrow nudges, Wideband fix and Clear trail show only while a live source
+    (logged sample, replay row or Ostrich trace point) feeds the table, hide again when it stops,
+    and their keyboard shortcuts edit nothing while the buttons are hidden."""
+
+    from PySide6.QtWidgets import QPushButton
+    from tsmec.app.livedata import STORE
+    from tsmec.app.widgets import TableEditor
+    from tsmec.cal import tabletools
+    from tsmec.cal.parser import CalFile
+
+    cal = CalFile.load(synth_lf)
+    t = cal.by_name["MAPTBL"]
+    STORE.set_replay([])
+    STORE.recent.clear()
+    STORE.autotune = None
+    ed = TableEditor(cal, t)
+    ed.show()
+    xs = tabletools.xs(t)
+    s = {"MAP": 14.7 + xs[0], "BARO": 14.7, "TPSV": 2.0, "AFRatio": 14.7, "WBAFR": 14.2, "RPM": 3000}
+
+    # 1. Tune open, no live source: the whole live bar is hidden
+    assert ed._live_x is None and ed._plot.active is None and not ed._plot.trail
+    assert ed._live_btns.isHidden()
+    # The shortcuts (QActions armed on the editor: Ctrl+Up / Ctrl+Down / Ctrl+Shift+W) stay
+    # active while the buttons are hidden, but with no live position they edit nothing
+    before = tabletools.cells(t)
+    act = lambda name: next(a for a in ed.actions() if a.text() == name)
+    act("\u25b2").trigger(); act("\u25bc").trigger(); act("Wideband fix").trigger()
+    assert tabletools.cells(t) == before
+    assert ed.live_nudge(1) == {} and ed.live_wideband() is None
+
+    # 2. A live position arrives (logger running / replay row): the bar appears
+    ed.set_cursor(s)
+    assert not ed._live_btns.isHidden()
+    cells = tabletools.cells(t)
+    act("\u25b2").trigger()
+    assert tabletools.cells(t) != cells            # the shortcut action really nudges while live
+    nudged = tabletools.cells(t)
+    # Clearing the trail mid-run keeps the bar: there is still a live position to step
+    next(b for b in ed._live_btns.findChildren(QPushButton) if b.text() == "Clear trail").click()
+    assert not ed._plot.trail and not ed._live_btns.isHidden()
+
+    # Stopping (the empty sample the app sends when logging/replay stops) hides it again
+    ed.set_cursor({})
+    assert ed._live_btns.isHidden()
+
+    # 3. An Ostrich trace point keeps the bar up; when the trace stops and the trail has faded
+    #    (nothing drawn for longer than the plot's trail window), the bar hides again
+    ed.set_active(2)
+    assert not ed._live_btns.isHidden()
+    ed._plot.add_trail(xs[1])
+    x, at = ed._plot.trail[-1]
+    ed._plot.trail[-1] = (x, at - 10 * ed._plot.TRAIL_S)     # faded: older than the trail window
+    ed.set_active(None)
+    assert ed._live_btns.isHidden()
+    # A still-fresh trail keeps the bar until it is cleared
+    ed.set_active(2)
+    ed._plot.add_trail(xs[1])
+    ed.set_active(None)
+    assert not ed._live_btns.isHidden()
+    next(b for b in ed._live_btns.findChildren(QPushButton) if b.text() == "Clear trail").click()
+    assert ed._live_btns.isHidden()
+    # And the shortcut actions are harmless again now that everything is hidden
+    act("\u25b2").trigger()
+    assert tabletools.cells(t) == nudged
+
+
+def test_stopped_replay_hides_the_live_bar(window, synth_lf, tmp_path):
+    """Ticket 21, app level: opening a replay shows the live bar on the open table; stopping the
+    replay hides it again."""
+    w, _app = window
+    w._load(str(synth_lf))
+    w.tune.go("MAPTBL")
+    ed = w.tune.ed
+    assert ed._live_btns.isHidden()
+    csv = tmp_path / "sample.csv"
+    csv.write_text("t,RPM,MAP,BARO,TPSV,AFRatio\n0.0,2000,14.7,14.7,1.5,14.7\n0.1,2100,15.0,14.7,1.6,14.6\n",
+                   encoding="utf-8")
+    w.log.replay(str(csv))
+    assert not ed._live_btns.isHidden()            # replay rows feed the table
+    w.log._stop_replay()
+    assert w.tune.live in (None, {})               # the stop clears the app-wide live sample
+    assert w.tune.ed._live_btns.isHidden()         # and the bar hides again

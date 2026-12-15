@@ -22,7 +22,7 @@ def describe(cal: CalFile, t: Table) -> str:
     """One-line human value of a table, used by diffs and the tree view."""
     k = t.kind
     if t.tbltype == 16:
-        return f"calculated view, {t.data[0].value} x {t.data[1].value}" if len(t.data) > 1 else "calculated view"
+        return f"computed view, {t.data[0].value} x {t.data[1].value}" if len(t.data) > 1 else "computed view"
     from . import ramp
     if ramp.is_ramp(t):
         kicks = [ramp.cell(t, "ramp", c) for c in range(10)]

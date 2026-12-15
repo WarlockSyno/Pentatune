@@ -543,6 +543,7 @@ class LogTab(QWidget):
             self.wb.close()
             self.wb = None
         eventlog.add("log", "Logging stopped" + (f", saved {Path(self.writer.f.name).name}" if self.writer else ""))
+        self.sample_seen.emit({})         # one last empty sample: the tables drop their live cursor
         if self.writer:
             self.writer.close()
             msg = f"Saved {self.writer.f.name}"
@@ -663,6 +664,7 @@ class LogTab(QWidget):
         from .livedata import STORE
         if STORE.replay:
             STORE.set_replay([])
+            self.sample_seen.emit({})     # one last empty sample: the tables drop their live cursor
 
     # ----- round 15: rolling buffer, WOT trigger, profiles, point hits, wideband watch -----
     def _save_last_clicked(self):

@@ -60,7 +60,7 @@ def _show(cal: CalFile, name: str) -> str:
         g = timing.grid(cal, t)
         head = "  psi  " + " ".join(f"{r:5.0f}" for r in g.rpm)
         rows = [f"{p:+5.0f}  " + " ".join(f"{v:5.1f}" for v in row) for p, row in reversed(list(zip(g.map_psi, g.deg)))]
-        return f"{t.cname} total timing, degrees (calculated)\n{head}\n" + "\n".join(rows)
+        return f"{t.cname} total timing, degrees (computed view)\n{head}\n" + "\n".join(rows)
     from .cal import ramp
     if ramp.is_ramp(t):
         rows = []

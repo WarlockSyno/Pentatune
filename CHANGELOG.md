@@ -12,6 +12,7 @@ work landed on `main`.
 - In-app documentation dialogs (`app/helpdocs.py`) accessible from the expanded Help menu and Start Page: offline searchable User Guide (`Help > User guide...`, bundled in PyInstaller builds), Keyboard Shortcuts & Icons Legend (`Help > Keyboard shortcuts and icons...`), Table Help Pane (`F1`), and About Pentatune (`Help > About Pentatune...`).
 
 ### Changed
+- One name for one concept: the total-timing grids are called `computed views` everywhere (the Total timing editor note, the CLI `show` output and diff/tree descriptions) instead of mixing `Calculated ...` and `Computed views`.
 - Contextual GUI layout and controls:
   - The toolbar `PANIC (F12)` button now appears only when connected to a bank-capable Ostrich, and a contextual `Back to working bank` toolbar button appears while the car is on the safe bank or bank B.
   - The `Ostrich` menu hides inapplicable hardware actions while open (disconnected, Ostrich vs One ROM), and the status bar hides the duplicate `Ostrich: not connected` text when disconnected.
