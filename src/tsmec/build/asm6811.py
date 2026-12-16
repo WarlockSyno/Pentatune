@@ -298,7 +298,7 @@ class _Assembler:
     def lookup(self, name):
         if name == ".":
             return self.pc
-        # Symbols are case-insensitive, as in the ASxxxx build MP Tuner uses
+        # Symbols are case-insensitive, as in the ASxxxx build MPTune uses
         # (v19 references FANTMP_FanTurnOnTempAbove45Mph, the cal spells it ...MPH).
         key = name.lower()
         if self.symbols.get(key) is not None:
@@ -691,7 +691,7 @@ class _Assembler:
 def assemble(asm_path, cal_path=None, *, defines: dict[str, str] | None = None,
              include_dirs=(), base: int = ROM_BASE, size: int = ROM_SIZE, fill: int = 0xFF) -> Result:
     """Assemble `asm_path`. `cal_path` replaces the file named by `.define
-    CalDataFile` (what MP Tuner rewrites). Returns a Result; raises AsmError."""
+    CalDataFile` (what MPTune rewrites). Returns a Result; raises AsmError."""
     asm_path = Path(asm_path)
     defs = dict(defines or {})
     if cal_path is not None:

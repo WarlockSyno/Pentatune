@@ -16,7 +16,7 @@ def _oracle_wanted(image, cal):
     for addr, d in ost.cal_layout(cal):
         off = addr - checksum.ROM_BASE
         img[off:off + d.size] = d.value.to_bytes(d.size, "big")
-    return checksum.fix(bytes(img), checksum.MP_TUNER_FIX)
+    return checksum.fix(bytes(img), checksum.MPTUNE_FIX)
 
 
 def _oracle_mismatches(image, cal):

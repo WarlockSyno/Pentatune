@@ -34,8 +34,8 @@ def report_text(exc_type, exc, tb) -> str:
 
 
 def write_report(exc_type, exc, tb, folder: Path | None = None) -> Path:
-    from ..hwcheck import reports_dir
-    folder = folder or reports_dir()
+    from .. import appdata
+    folder = folder or appdata.crashes_dir()
     p = folder / f"crash-{datetime.now():%Y%m%d-%H%M%S}.txt"
     p.write_text(report_text(exc_type, exc, tb), encoding="utf-8")
     return p

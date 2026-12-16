@@ -50,10 +50,7 @@ SHORTCUTS: list[tuple[str, list[tuple[str, str]]]] = [
         ("Ctrl+Shift+V", "Paste Special (add, subtract, multiply %, half %, average, replace)"),
         ("Ctrl+B", "Build BIN from the open tune and firmware ASM"),
     ]),
-    ("Workspaces and views", [
-        ("Ctrl+1", "Tune workspace (table list and editor)"),
-        ("Ctrl+2", "Live workspace (editor above live gauges, following the ECU)"),
-        ("Ctrl+3", "Review workspace (changed tables, safety checks, and undo history)"),
+    ("Views", [
         ("Ctrl+Shift+L", "Pop out the Log tab into its own window (for a second screen)"),
     ]),
     ("Logging and live tuning", [
@@ -297,7 +294,7 @@ class AboutDialog(QDialog):
         lay.addLayout(top)
 
         body = QLabel(
-            "<p>Open and edit MP Tuner calibrations losslessly, inspect 2D/3D computed timing views, "
+            "<p>Open and edit MPTune calibrations losslessly, inspect 2D/3D computed timing views, "
             "log and auto-tune, tune live with an Ostrich 2.0 or One ROM, and build verified BIN images.</p>"
             "<p><b>Disclaimer:</b> Pentatune is provided as is, with no warranty of any kind and no liability "
             "for harm or damage to equipment, vehicles, property or persons. The full text opens "

@@ -129,7 +129,7 @@ def test_cell_maths_parse_and_apply(synth_lf):
 
 def _grouped_tables():
     """The default tune with two tables in their own group ("2 - Boost / A - Target"), written the way
-    MP Tuner tags it (underscores for spaces, trailing backslash)."""
+    MPTune tags it (underscores for spaces, trailing backslash)."""
     tables = synth.default_tables()
     for t in tables:
         if t.cname in ("WSGRPM", "MAPGRD"):

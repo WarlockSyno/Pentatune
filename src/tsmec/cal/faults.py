@@ -150,7 +150,7 @@ class ChannelRef:
 class MaskBit:
     table: str
     bit: int
-    label: str                    # MP Tuner's label
+    label: str                    # MPTune's label
     is_set: bool
     effect: str                   # what a set bit does
     faults: list[Fault] = field(default_factory=list)

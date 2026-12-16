@@ -398,7 +398,7 @@ class TuneTab(QWidget):
     def edit_note(self, name: str):
         from PySide6.QtWidgets import QInputDialog
         text, ok = QInputDialog.getMultiLineText(self, f"Note for {name}",
-                                                 "Kept beside the tune in a .notes.json file (MP Tuner never sees it):",
+                                                 "Kept beside the tune in a .notes.json file (MPTune never sees it):",
                                                  self.notes.get(name, ""))
         if ok:
             self.set_note(name, text)

@@ -2,7 +2,7 @@
 
 The calibration data in a .mpt/.tpl is contiguous from 0x8000 (`.org DataOrg`;
 the `.org` lines inside it are commented out), so the n-th byte of the cal's
-data is the n-th byte of the BIN. The car's tune and the BIN MP Tuner built
+data is the n-th byte of the BIN. The car's tune and the BIN MPTune built
 from it agree byte for byte over all 1959 bytes, which is what this relies on.
 
 The template supplies the tags, comments and layout; the BIN supplies the

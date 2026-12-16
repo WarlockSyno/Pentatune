@@ -35,12 +35,12 @@ not ours to publish.
 ## The calibration files are the definition
 
 There is no hand-written second copy of the table layouts. `cal/parser.py` reads
-the MP Tuner `;mp...` tags, and every edit splices single number tokens in place,
+the MPTune `;mp...` tags, and every edit splices single number tokens in place,
 so an unedited file saves back byte for byte and an edited one differs only in
-the numbers that changed. Keep that property: it is what lets MP Tuner still open
+the numbers that changed. Keep that property: it is what lets MPTune still open
 a file this suite has touched.
 
-**The firmware ASM is the truth.** MP Tuner's labels, the community wiki and the
+**The firmware ASM is the truth.** MPTune's labels, the community wiki and the
 old FAQs are wrong in several known places (see "Known traps" in
 `docs/firmware-refactor-playbook.md`, section 9). When a display scale disagrees
 with a tag, the fix is a `SCALE_FIXES`/`RANGE_FIXES` entry in `cal/parser.py`

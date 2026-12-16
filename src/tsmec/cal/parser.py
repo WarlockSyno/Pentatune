@@ -2,7 +2,7 @@
 
 `CalFile.load()` keeps every line as written. Edits replace single number
 tokens in place, so an unedited file saves back byte for byte and an edited
-one differs only in the numbers that changed (MP Tuner keeps working).
+one differs only in the numbers that changed (MPTune keeps working).
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ TAG_RE = re.compile(r"^\s*;(mp[a-z0-9]+)[ \t]*(.*)$")
 DATA_RE = re.compile(r"^\s*\.(byte|word)\s+([^;]*)")
 NUM_RE = re.compile(r"0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+|\d+")
 
-# MP Tuner table type -> how we decode it. Anything missing stays RAW.
+# MPTune table type -> how we decode it. Anything missing stays RAW.
 KIND_BY_TYPE = {
     3: Kind.SCALAR, 19: Kind.SCALAR,
     4: Kind.WORD,
@@ -163,7 +163,7 @@ class CalFile:
                     cur.data.append(Datum(i, start + n.start(), tok, size, comment))
 
         if not tables:
-            raise ValueError(f"{path.name} isn't a calibration: it has no ';mp' tagged tables. A tune is an MP Tuner "
+            raise ValueError(f"{path.name} isn't a calibration: it has no ';mp' tagged tables. A tune is an MPTune "
                              ".mpt/.tpl text file; to read a ROM image use File > Open BIN.")
         for t in tables:
             cls._finish(t)
@@ -184,7 +184,7 @@ class CalFile:
         t.choices = g("mpchoices", "").split()
         t.mapaxis = g("mpmapaxis")
         t.kind = KIND_BY_TYPE.get(t.tbltype, Kind.RAW)
-        # Signed y is set by the table type, as MP Tuner does (cTblStructure); SECRMP's x is signed too.
+        # Signed y is set by the table type, as MPTune does (cTblStructure); SECRMP's x is signed too.
         if t.yaxis and t.tbltype in SIGNED_TYPES:
             t.yaxis.signed = True
         for cname, which, tagged, real, why, *named in SCALE_FIXES:

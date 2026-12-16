@@ -190,7 +190,7 @@ def car_mpt(tmp_path):
 @pytest.fixture(params=["crlf", "lf"])
 def synth_mpt(tmp_path, request):
     """A writable synthetic .mpt (tests/synth.py): invented data, needs no private fixture.
-    Runs once with CRLF line ends (as MP Tuner writes them) and once with LF."""
+    Runs once with CRLF line ends (as MPTune writes them) and once with LF."""
     import synth
     return synth.write_synth_mpt(tmp_path / "synth.mpt", synth.CRLF if request.param == "crlf" else synth.LF)
 

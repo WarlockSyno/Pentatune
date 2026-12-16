@@ -77,7 +77,7 @@ def ostrich_fixture() -> None:
     img[0x400:0x600] = bytes(i & 0xFF for i in range(0x200))
     img[0x7000:0x7003] = b"\x7e\x00\x00"          # jmp, at 0xF000
     img[-2:] = b"\xf0\x00"                        # reset vector 0xF000
-    img = bytearray(checksum.fix(bytes(img), checksum.MP_TUNER_FIX))
+    img = bytearray(checksum.fix(bytes(img), checksum.MPTUNE_FIX))
     assert checksum.is_valid(img) and checksum.reset_ok(img)
     steps = [_step("Open the port", "port open at 921600 baud"),
              _step("Ostrich answers its version", "Ostrich 20.09"),

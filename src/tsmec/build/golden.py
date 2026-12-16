@@ -3,7 +3,7 @@
 Assemble the T-SMEC firmware source once per golden calibration, compare each
 image with its reference BIN byte for byte, and report every difference by
 address with the nearest assembler label. Two bytes are masked and only two:
-0x800C (CHKFIX_ChecksumFixupValue) and 0xFF50 (the byte MP Tuner writes its
+0x800C (CHKFIX_ChecksumFixupValue) and 0xFF50 (the byte MPTune writes its
 checksum correction into), because both are written after assembly and the
 assembler output legitimately differs there. Every other byte, including the
 last one at 0xFFFE/0xFFFF, is compared and must match.
@@ -49,8 +49,8 @@ GOLDEN_ENV = "TSMEC_GOLDEN"
 FIXTURES_ENV = "TSMEC_FIXTURES"
 
 CHKFIX = 0x800C        # CHKFIX_ChecksumFixupValue, the firmware's own spare byte
-MP_TUNER_FIX = 0xFF50  # where MP Tuner (and this suite) puts the checksum correction
-MASKED = (CHKFIX, MP_TUNER_FIX)
+MPTUNE_FIX = 0xFF50  # where MPTune (and this suite) puts the checksum correction
+MASKED = (CHKFIX, MPTUNE_FIX)
 
 CAR_PAIR = ("car_3bar.mpt", "car_3bar.bin")
 DEFAULT_FIRMWARE = "T-SMEC_v19.asm"
@@ -276,7 +276,7 @@ def _assemble_asxxxx(asm: Path, cal: Path, asx_dir: Path | None) -> tuple[bytes,
         rec = pipeline.build(asm, cal, out, asx_dir=asx_dir, force=True, assembler="asxxxx")
         image = (out / "smec.bin").read_bytes()
         symbols = load_symbols(out / "smec.lst")
-    if rec.fix_address and rec.fix_address not in (f"{CHKFIX:#06x}", f"{MP_TUNER_FIX:#06x}"):
+    if rec.fix_address and rec.fix_address not in (f"{CHKFIX:#06x}", f"{MPTUNE_FIX:#06x}"):
         raise GoldenError(f"checksum went to {rec.fix_address}, not one of the two masked bytes")
     return image, symbols
 

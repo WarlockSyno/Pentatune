@@ -16,7 +16,7 @@ For a team of coding agents working locally, with Claude reviewing at the gates.
 4. **One phase at a time.** A phase starts only after the previous one passes its gate review.
 5. **Small changes.** One subsystem or one idea per branch. If a diff can't be reviewed in one sitting, split it.
 6. **When unsure, stop and write it down.** Put open questions in `QUESTIONS.md` with the file:line and what you'd need to know. Don't guess on interrupt code, timing, or anything that drives an output.
-7. **Firmware facts beat documentation.** The MP Tuner labels, the community wiki and old FAQs are wrong in several known places (section 9). The ASM is the truth.
+7. **Firmware facts beat documentation.** The MPTune labels, the community wiki and old FAQs are wrong in several known places (section 9). The ASM is the truth.
 
 ---
 
@@ -38,7 +38,7 @@ For a team of coding agents working locally, with Claude reviewing at the gates.
 
 ### Golden set (checked 2026-10-09)
 
-The unchanged v19 source plus each calibration rebuilds its BIN byte for byte with `asm6811`. The only exceptions are the checksum bytes (0x800C CHKFIX and 0xFF50, the MP Tuner fix byte), which are set after assembly:
+The unchanged v19 source plus each calibration rebuilds its BIN byte for byte with `asm6811`. The only exceptions are the checksum bytes (0x800C CHKFIX and 0xFF50, the MPTune fix byte), which are set after assembly:
 
 | Calibration | Differences vs its BIN |
 |---|---|
@@ -49,10 +49,10 @@ These five are the golden set. Every "identical" change has to reproduce all fiv
 
 ### Build path (decided by Warlock, 2026-10-09)
 
-**The tuning suite builds the firmware** (`pentatune build`, using `asm6811`). MP Tuner no longer assembles it. That means:
+**The tuning suite builds the firmware** (`pentatune build`, using `asm6811`). MPTune no longer assembles it. That means:
 
 - Source may use `.macro/.endm` (ASxxxx syntax) once task P1-T0 adds them to `asm6811`. Other assembler features beyond the stock source's directive set need the same treatment: implemented in `asm6811`, unit-tested, and documented.
-- The calibration files keep their MP Tuner `;mp...` tags and layout, so MP Tuner (and the suite) can still open and edit tunes. Don't break the `.mpt`/`.tpl` format.
+- The calibration files keep their MPTune `;mp...` tags and layout, so MPTune (and the suite) can still open and edit tunes. Don't break the `.mpt`/`.tpl` format.
 - The `.define CalDataFile` line stays; the suite passes the calibration path when building.
 - Builds that ship to the car always go through `pentatune build` (checksum fix, safety rules, build record).
 
@@ -128,7 +128,7 @@ Each change must pass the differential test as "equivalent", or come with an "in
 ### Phase 5: new features
 
 One feature per branch, in the order Warlock picks from `notes/firmware-enhancements.md`. Each needs:
-1. A spec in `docs/features/<name>.md`: behaviour, inputs, outputs, tables (with MP Tuner tags), RAM claimed from the pool, option bit, failure behaviour, and how it interacts with fuel cut, launch control and protection.
+1. A spec in `docs/features/<name>.md`: behaviour, inputs, outputs, tables (with MPTune tags), RAM claimed from the pool, option bit, failure behaviour, and how it interacts with fuel cut, launch control and protection.
 2. Default **off** via an option bit. The build with the bit off must be equivalent to the build without the feature.
 3. Routine-level tests (the `test_protect.py` pattern) and scenario tests in the harness.
 4. Calibration defaults using the two-step `.ifndef` pattern (section 5), so old tunes still build.
@@ -184,7 +184,7 @@ A bug fix is "intended", even if it's one byte. Known open firmware bugs and qui
 
 ### Calibration entries
 
-Add new entries at the end of the `.mpt`/`.tpl`, before `.msg "Complete."`, with full MP Tuner tags. Boost and MAP entries carry `;mpsubtype 1` and `;mpmapaxis y`. To keep old tunes building, use the two-step default (a plain `.ifndef` around the bytes fails on the second pass):
+Add new entries at the end of the `.mpt`/`.tpl`, before `.msg "Complete."`, with full MPTune tags. Boost and MAP entries carry `;mpsubtype 1` and `;mpmapaxis y`. To keep old tunes building, use the two-step default (a plain `.ifndef` around the bytes fails on the second pass):
 
 ```
 .ifndef MYLIM_MyLimit
@@ -246,13 +246,13 @@ pentatune footprint <asm> <cal>                 # per-feature code/RAM/table use
 - Timer prescaler 8: 4 µs per tick. Speed constants are hard-coded in `CalculateVehicleSpeed`.
 - OC3, OC4 and IC3 vectors point at reset; no handlers.
 - CONFIG bits: 0x80 A/C, 0x40 EGR, 0x20 ATX, 0x10 charge temp sensor (comments in the ASM say otherwise in places).
-- OPTN1 nitrous bits are 2 and 3 (MP Tuner labels say 5 and 6). OPTN2 bit 2 is launch control only. `NO2RET` > 0x7F adds timing (signed shift).
-- Instant overboost cut = `MPSHFT` + `MPSHFA`. `REVLMT`/`REVLMT2` meanings are swapped in MP Tuner. `BAUDMD` is never read.
+- OPTN1 nitrous bits are 2 and 3 (MPTune labels say 5 and 6). OPTN2 bit 2 is launch control only. `NO2RET` > 0x7F adds timing (signed shift).
+- Instant overboost cut = `MPSHFT` + `MPSHFA`. `REVLMT`/`REVLMT2` meanings are swapped in MPTune. `BAUDMD` is never read.
 - Fault registers 0x1E–0x25 are an index list (newest at 0x25); `FLTMSK` bytes hold indexes too.
 - Cruise code writes `VehicleSpeed`; EGR writes `EGRVar2`, which fuel code reads.
 - RAM 0x1C and 0x1D are unused and battery-backed. RAM 0xD1 is unused in v19.
 - The EEPROM at 0xB600–0xB7FF is on-chip and isn't emulated by the Ostrich; the scan tool area is 0xB620–0xB65F.
-- MP Tuner's checksum fix byte is 0xFF50; the ROM checksum skips 0xB600–0xB7FF.
+- MPTune's checksum fix byte is 0xFF50; the ROM checksum skips 0xB600–0xB7FF.
 
 ---
 

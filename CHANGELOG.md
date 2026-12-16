@@ -7,6 +7,14 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Added
+- A log-replay accuracy harness for the emulator (`src/tsmec/emu/replay_check.py`, `python -m tsmec.emu.replay_check ASM CAL LOG.csv`): feeds a steady segment of a recorded log back into the emulator as stimulus and prints, per channel, the logged median against the emulated one with the error and a tolerance verdict, so emulator accuracy is measured instead of assumed (ticket 29). Limp-in/fault-code runs are flagged comparison-invalid, and pre-189cfa8 logs (old InjPW/FINADV scales) are refused unless `--old-scales` applies the inverse correction.
+
+### Changed
+- Reports, logs and crash reports moved into the per-user Pentatune data folder (`tsmec.appdata`, ticket 31): `%LOCALAPPDATA%\Pentatune` on Windows, `~/Library/Application Support/Pentatune` on macOS, `~/.local/share/pentatune` on Linux, in `reports/` (hardware check reports, WOT trigger pulls), `logs/` (event log, the Log tab's recording default) and `crashes/` sub-folders — instead of `~/T-SMEC Suite reports` / `~/Pentatune reports` in the home folder. The first run moves whatever the old folders hold into the new one (one log line, nothing deleted, a folder whose move fails is kept whole, and the move never repeats), `$TSMEC_REPORTS` still overrides, and Help > **Open Pentatune reports folder** opens the new location. The Log tab's "Record to file" and "Save last 10 min" dialogs now start in the `logs` folder but can still save anywhere; files you already saved elsewhere are never moved.
+- One name for the companion tuning program: it is called MPTune everywhere (About box, help, dialogs, CLI output, docs, comments) instead of the old two-word spelling. Nothing parsed from the files or output MPTune itself writes changed: the `;mp...` / `;MPScan;` tags and the header lines MPTune writes are untouched. (ticket 32)
+- Removed the Tune / Live / Review workspace buttons (Ctrl+1/2/3) from the toolbar and View menu. Everything they did stays reachable: View > Show live gauges, the Safety Checks badge, View > Show undo history, the Changed only box (`Ctrl+Shift+D`) and Go > Follow the ECU. A workspace setting saved by an older build is ignored.
+
 ## [0.1.1] - 2026-12-15
 
 ### Added
@@ -23,7 +31,7 @@ work landed on `main`.
   - The toolbar `PANIC (F12)` button now appears only when connected to a bank-capable Ostrich, and a contextual `Back to working bank` toolbar button appears while the car is on the safe bank or bank B.
   - The `Ostrich` menu shows every action but disables the ones that do not apply (disconnected, Ostrich vs One ROM, no tune open) with the reason as a tooltip, and the status bar hides the duplicate `Ostrich: not connected` text when disconnected.
   - Status bar lights (`ECU`, `Wideband`, `Ostrich`) are all clickable with pointer cursors.
-  - Tune-dependent actions (`Save`, `Compare`, `Fuel calc`, `Build BIN`, `Undo`/`Redo`, workspace buttons, and the Safety Checks badge) disable or hide until a calibration is open.
+  - Tune-dependent actions (`Save`, `Compare`, `Fuel calc`, `Build BIN`, `Undo`/`Redo`, and the Safety Checks badge) disable or hide until a calibration is open.
   - Curve editors hide log scatter, scatter colour, live-nudge/wideband-fix/clear-trail buttons, and auto-tune `Apply all`/`Apply half` buttons until log/live/auto-tune data applies.
   - The Log tab disables `Save last 10 min` and `Marker (M)` when idle, and hides `Reconnect if the link drops` when using Simulated data.
   - `File > Settings...` now includes plain-language helper captions explaining optional fields (including the built-in 68HC11 assembler).

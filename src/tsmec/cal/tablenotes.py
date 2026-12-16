@@ -1,6 +1,6 @@
 """Per-table notes ("leaned 2% after the 10/8 pull"), kept in `<tune>.notes.json` beside the tune.
 
-They live outside the .mpt so MP Tuner never sees them and the tune bytes don't change.
+They live outside the .mpt so MPTune never sees them and the tune bytes don't change.
 """
 from __future__ import annotations
 

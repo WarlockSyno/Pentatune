@@ -1,13 +1,13 @@
 """Readable names and descriptions for tables.
 
-The tune's own short names (TMPHLD) and MP Tuner's descriptions are often
+The tune's own short names (TMPHLD) and MPTune's descriptions are often
 cryptic or placeholders ("Detailed Description", "Desc"). `tabledocs.DOCS`
 holds a name and description for every T-SMEC v19 table, written from what
 the firmware does with it; this module picks the best text available:
 
     display_name(t)   short readable name ("Curve A hold/decay temp switch")
     description(t)    -> Doc(text, basis, tune_text): basis is "asm" (read from the
-                      firmware), "tune" (MP Tuner's text), "inferred" or "name"
+                      firmware), "tune" (MPTune's text), "inferred" or "name"
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ UPPER = {"map": "MAP", "tps": "TPS", "afr": "AFR", "egr": "EGR", "ais": "AIS", "
 class Doc:
     text: str
     basis: str          # asm | tune | inferred | name
-    tune_text: str      # MP Tuner's own description ("" if it was a placeholder)
+    tune_text: str      # MPTune's own description ("" if it was a placeholder)
 
 
 def _docs() -> dict:

@@ -98,7 +98,7 @@ log_channels:
 
 **Manifests for the stock features come from the code, not by hand.** An analyser walks each feature's routines from its main-loop call and records its ROM bytes, the RAM it reads and writes, the tables it reads, the output bits it drives, the fault codes it tests, and its cycles per loop (from the emulator). It flags shared RAM, for example when cruise writes a byte the speed calculation reads, so nothing is removed that something else needs. Fuel, spark, idle, ASD, sync, the drivers, MAP and coolant and core diagnostics are locked on.
 
-**Regression rule:** with every stock module on and no new ones, the build must give your car's BIN byte for byte, apart from MP Tuner's checksum byte. That proves the wrapping changed nothing.
+**Regression rule:** with every stock module on and no new ones, the build must give your car's BIN byte for byte, apart from MPTune's checksum byte. That proves the wrapping changed nothing.
 
 ## Layer 2: output routing table
 
@@ -145,7 +145,7 @@ Anything that has to protect the engine, such as cutting boost when the meth tan
 
 ## Layer 4: the module segment and segment swap
 
-The stock calibration at 0x8000 stays exactly where it is, so MP Tuner and the existing `.mpt` files keep working. Everything new goes into a **module segment** in the free 2.1 KB right after it (0x87A7 to 0x8FFF).
+The stock calibration at 0x8000 stays exactly where it is, so MPTune and the existing `.mpt` files keep working. Everything new goes into a **module segment** in the free 2.1 KB right after it (0x87A7 to 0x8FFF).
 
 | Part | Size | Holds |
 | --- | --- | --- |
@@ -216,4 +216,4 @@ Each step is useful on its own, and nothing touches the car until step 2's emula
 - [ ] Is cruise fitted, and do you want to keep it? It holds the most RAM.
 - [ ] Is the evap canister still fitted?
 - [ ] For the 2-speed fan: are you happy to run a wire from the EGR driver to the low-speed relay coil?
-- [ ] Must module tables be editable in MP Tuner, or is the suite enough? MP Tuner can only see them if the generated template carries their tags.
+- [ ] Must module tables be editable in MPTune, or is the suite enough? MPTune can only see them if the generated template carries their tags.

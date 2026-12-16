@@ -607,7 +607,8 @@ def test_layout_round11(window, car_mpt):
     assert follow_table(cal, {"TPSV": 2.0}, "fuel") == "MAPTBL"
     assert follow_table(cal, {"TPSV": 0.5}, "spark") == "HOTMAP"
     assert follow_table(cal, {}, "fuel") is None
-    w.set_workspace("live")
+    w.set_follow("fuel")
+    w.live_dock.show()
     assert tune.follow == "fuel" and not w.live_dock.isHidden()
     tune.go("GOVNER")
     tune.set_live({"TPSV": 4.6, "MAP": 30, "RPM": 5000})
@@ -617,10 +618,12 @@ def test_layout_round11(window, car_mpt):
     w.set_follow("off")
     tune.set_live({"TPSV": 4.6, "MAP": 30, "RPM": 5000})
     assert tune.current() == "MAPTBL"
-    # review workspace shows changed tables only
-    w.set_workspace("review")
+    # changed-only box shows changed tables; the undo dock is reachable on its own
+    w.undo_dock.show()
+    tune.changed_only.setChecked(True)
     assert tune.changed_only.isChecked() and not w.undo_dock.isHidden()
-    w.set_workspace("tune")
+    tune.changed_only.setChecked(False)
+    w.live_dock.hide()
     assert not tune.changed_only.isChecked() and w.live_dock.isHidden()
 
 

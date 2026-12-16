@@ -75,7 +75,7 @@ def test_an_empty_curve_has_no_weights(synth_lf):
 
 # ---- display axes the firmware needs corrected (SCALE_FIXES / RANGE_FIXES in cal/parser.py) ----
 def _scalar_tables():
-    """Scalars tagged the way MP Tuner tags them, under the names the corrections are keyed on."""
+    """Scalars tagged the way MPTune tags them, under the names the corrections are keyed on."""
     def s(name, y, **kw):
         return synth.scalar(name, 0, y, **kw)
     return [s(n, "RPM 0 255 raw") for n in ("ACLRPM", "ACCRPM", "MPRPML", "MPRPMH", "RPMDLT", "PNDLT", "PNDLTP", "MPRMPD")] + \

@@ -1,4 +1,4 @@
-"""Calculated total spark timing (MP Tuner type 16: PTTIME, FTTIME).
+"""Calculated total spark timing (MPTune type 16: PTTIME, FTTIME).
 
 These "tables" hold no data of their own beyond a grid size. The view is
 computed from the spark tables the same way the firmware does it, traced from

@@ -1,4 +1,4 @@
-"""A small, valid MP Tuner style calibration (.mpt) built in code, for tests that must run anywhere.
+"""A small, valid MPTune style calibration (.mpt) built in code, for tests that must run anywhere.
 
 Everything here is invented. Nothing is copied or derived from the private tune, template, firmware
 or BIN (tests/fixtures/ is git-ignored and never published; see NOTICE). Only the *grammar* is

@@ -95,7 +95,7 @@ def test_a_bank_with_other_firmware_is_refused_against_the_working_bank(svc, cal
     sim = _connected(svc, cal)
     svc.run_blocking(C.CopyBank(0, 1))
     sim.banks[1][0x8000 + len(cal_bytes(cal)) + 10] ^= 0x55         # past the cal, then a valid checksum again
-    sim.banks[1][0x8000:] = checksum.fix(bytes(sim.banks[1][0x8000:]), checksum.MP_TUNER_FIX)
+    sim.banks[1][0x8000:] = checksum.fix(bytes(sim.banks[1][0x8000:]), checksum.MPTUNE_FIX)
     with pytest.raises(HwError) as e:
         svc.run_blocking(C.SetEmulationBank(1, _check(sim, cal)))
     assert "different firmware build" in e.value.failure.message and sim.emu == 0

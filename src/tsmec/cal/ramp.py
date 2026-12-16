@@ -1,4 +1,4 @@
-"""O2 controller ramp grids (MP Tuner type 11: PRIRMP, SECRMP).
+"""O2 controller ramp grids (MPTune type 11: PRIRMP, SECRMP).
 
 Layout, traced from DetermineRampCellFromRPMandMAP in the T-SMEC ASM:
 

@@ -274,7 +274,7 @@ def _eng_points(t: Table) -> list[tuple[float, float]]:
 def overlay_options(cal: CalFile, t: Table) -> list[tuple[str, Callable[[], list[tuple[float, float]]]]]:
     """What can be drawn behind this curve: the saved file's version, the
     pulsewidth that hits the target AFR (fuel tables), or another curve with the
-    same axes (MP Tuner's "Set As Overlay Table")."""
+    same axes (MPTune's "Set As Overlay Table")."""
     out: list[tuple[str, Callable]] = []
     if cal.path and cal.path.exists():
         def saved():

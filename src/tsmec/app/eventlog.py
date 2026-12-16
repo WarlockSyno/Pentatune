@@ -2,7 +2,7 @@
 
 Connects, writes, builds, faults, wideband dropouts and alarms go here, so after
 a drive you can see what happened when. Every event is also appended to
-`events-<date>.txt` in the reports folder (Help > Open reports folder).
+`events-<date>.txt` in the logs folder under the Pentatune data root.
 """
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ class EventLog(QObject):
         if self._folder is not None:
             return self._folder
         try:
-            from ..hwcheck import reports_dir
-            return reports_dir()
+            from .. import appdata
+            return appdata.logs_dir()
         except OSError:
             return None
 

@@ -1,9 +1,9 @@
 """Moates Ostrich 2.0 EPROM emulator: read/write the ROM and live-update a tune.
 
-Protocol (Moates hardware protocols v19, and MP Tune's own Ostrich routines):
+Protocol (Moates hardware protocols v19, and MPTune's own Ostrich routines):
 
 - 921600 baud, 8-N-1. Every request ends in CS = sum of the request bytes & 0xFF.
-- 'V''V' -> major, minor, 'O'. MP Tune takes major >= 20 with 'O' as an Ostrich.
+- 'V''V' -> major, minor, 'O'. MPTune takes major >= 20 with 'O' as an Ostrich.
 - 'Z''R' n MMSB MSB CS          -> n*256 bytes + CS     bulk read from MMSB:MSB:00
 - 'Z''W' n MMSB MSB data CS     -> 'O'                  bulk write, n*256 bytes
 - 'R' n MSB LSB CS              -> n bytes + CS         small read (n = 0 means 256)
@@ -12,11 +12,11 @@ Protocol (Moates hardware protocols v19, and MP Tune's own Ostrich routines):
 
 The 32K T-SMEC ROM sits at the top of the Ostrich's 64K window, so file
 offset 0 of the BIN is emulator address 0x8000, the same as the ECU sees it.
-MP Tune reads and writes 4K blocks from page (65536 - size) / 256.
+MPTune reads and writes 4K blocks from page (65536 - size) / 256.
 
-Live update works like MP Tune's "auto update the Ostrich": after each edit,
+Live update works like MPTune's "auto update the Ostrich": after each edit,
 only the changed bytes go over (one 'W' per run of changes), followed by the
-checksum fix-up byte (0xFF50, where MP Tuner puts it), so the image stays valid for fault 53 at the next key-on.
+checksum fix-up byte (0xFF50, where MPTune puts it), so the image stays valid for fault 53 at the next key-on.
 Each write is read back and compared.
 """
 from __future__ import annotations
@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 BAUD = 921600
 ROM_SIZE = 0x8000
 ROM_BASE = 0x10000 - ROM_SIZE
-BLOCK = 0x1000          # bulk transfer size, as MP Tune uses
+BLOCK = 0x1000          # bulk transfer size, as MPTune uses
 SMALL_MAX = 255         # largest 'W' / 'R' payload we send in one command
 OK = ord("O")
 
@@ -952,7 +952,7 @@ def demo_image(cal: CalFile) -> bytes:
         off = addr - checksum.ROM_BASE
         img[off:off + d.size] = d.value.to_bytes(d.size, "big")
     img[-2:] = b"\x80\x00"  # a reset vector, so it doesn't look blank
-    return checksum.fix(bytes(img), checksum.MP_TUNER_FIX)
+    return checksum.fix(bytes(img), checksum.MPTUNE_FIX)
 
 
 def cal_layout(cal: CalFile) -> list[tuple[int, object]]:
@@ -987,7 +987,7 @@ def bank_problem(img: bytes, ref: bytes | None = None, cal_len: int = 0) -> str 
     if not checksum.reset_ok(img):
         return "its reset vector doesn't point into the program"
     if ref is not None and cal_len:
-        skip = {checksum.MP_TUNER_FIX - checksum.ROM_BASE, *range(*checksum.EEPROM)}
+        skip = {checksum.MPTUNE_FIX - checksum.ROM_BASE, *range(*checksum.EEPROM)}
         if any(a != b for i, (a, b) in enumerate(zip(img[cal_len:], ref[cal_len:]), cal_len) if i not in skip):
             return "it holds a different firmware build than the working bank"
     return None
@@ -1003,7 +1003,7 @@ class LiveSync:
     def __init__(self, dev: Ostrich, cal: CalFile):
         self.dev, self.cal = dev, cal
         self.layout = cal_layout(cal)
-        self.chkfix = checksum.MP_TUNER_FIX     # MP Tuner's correction byte, free in every T-SMEC build
+        self.chkfix = checksum.MPTUNE_FIX     # MPTune's correction byte, free in every T-SMEC build
         self.image = bytearray(dev.read_rom(ROM_SIZE))   # what the Ostrich holds now
         self.bytes_sent = 0
 

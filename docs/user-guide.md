@@ -16,7 +16,7 @@ Download the latest release for your system from the GitHub Releases page:
 - **Installer (`Pentatune-*-windows-setup.exe`):** Double-click to install for your user account (no administrator password required by default). Includes a Start Menu entry and optional desktop shortcut.
 - **Portable (`Pentatune-*-windows-portable.zip`):** Unzip anywhere (even onto a USB stick) and run `pentatune.exe`.
 - **Unsigned app notice:** Pentatune is not code-signed yet, so Windows may warn about an unsigned app from an unknown publisher on first run. The exact warning has not been verified, so no specific wording is promised here. If you downloaded the file directly from the official GitHub Releases page, click **More info** and then **Run anyway**.
-- **Uninstalling (installer):** Uninstalling from **Settings > Apps** removes the program files, the shortcuts and the uninstall entry, but it leaves your personal settings behind in the registry under `HKEY_CURRENT_USER\Software\Pentatune` (last opened tune and replay, ports, units). Removing the app through Settings alone is not enough to clear them: to delete the settings too, run `reg delete HKCU\Software\Pentatune /f` in a Command Prompt, or delete that key in Registry Editor (`regedit`).
+- **Uninstalling (installer):** Uninstalling from **Settings > Apps** removes the program files, the shortcuts and the uninstall entry, but it leaves your personal settings behind in the registry under `HKEY_CURRENT_USER\Software\Pentatune` (last opened tune and replay, ports, units). Removing the app through Settings alone is not enough to clear them: to delete the settings too, run `reg delete HKCU\Software\Pentatune /f` in a Command Prompt, or delete that key in Registry Editor (`regedit`). Uninstalling also leaves your reports, logs and crash reports in `%LOCALAPPDATA%\Pentatune` (see *Where are my backups, logs, and crash reports stored?* below); delete that folder yourself to remove them.
 - **Portable copies share settings:** the portable ZIP runs without installing, and a portable copy and an installed copy read and write the same settings, so both see the same last opened tune, ports and units. Deleting the registry key above clears them for both.
 
 ### Linux
@@ -28,9 +28,9 @@ Download the latest release for your system from the GitHub Releases page:
 
 ## 2. What files you need
 
-Pentatune works with your existing MP Tuner files and does not include copyrighted Chrysler/T-SMEC firmware or stock tunes.
+Pentatune works with your existing MPTune files and does not include copyrighted Chrysler/T-SMEC firmware or stock tunes.
 
-- **Your tune (`.mpt` or `.tpl`):** Required for editing. Pentatune reads MP Tuner's tags directly and changes only the numbers you edit, so **MP Tuner can still open any file Pentatune saves**.
+- **Your tune (`.mpt` or `.tpl`):** Required for editing. Pentatune reads MPTune's tags directly and changes only the numbers you edit, so **MPTune can still open any file Pentatune saves**.
 - **A chip image (`.bin`), optional:** You can open a 32K `.bin` using a matching `.mpt`/`.tpl` as a template (**File > Open BIN with a tune as template...**), verify any `.bin` checksum (**File > Verify BIN...**), or compare your tune against a `.bin`.
 - **Firmware source (`T-SMEC_v19.asm` or similar), optional:** Needed only for live ECU logging (channel addresses), fault code lookup, the Firmware Emulator, and building a `.bin` from your tune. You can view and edit tunes without it.
 
@@ -43,7 +43,7 @@ The first time you open Pentatune, the **Setup Assistant** walks you through opt
 1. **Firmware ASM:** Browse to your T-SMEC `.asm` file if you have it. Leave it blank if you just want to explore or edit a tune first.
 2. **ECU logger port:** Leave on **Auto-detect** unless you want to pin a specific COM / serial port. Pentatune watches USB serial numbers automatically, even if Windows or Linux assigns a new port number after replugging.
 3. **Serial wideband (optional):** Pick the port and type (AEM ASCII or Innovate MTS) if you connect a serial wideband controller directly to your laptop.
-4. **Display units:** Choose °F or °C, psi / kPa / bar, AFR or Lambda, and mph or km/h. This only changes what Pentatune displays and accepts; the tune file always saves in MP Tuner's native units, and spark advance is never converted.
+4. **Display units:** Choose °F or °C, psi / kPa / bar, AFR or Lambda, and mph or km/h. This only changes what Pentatune displays and accepts; the tune file always saves in MPTune's native units, and spark advance is never converted.
 5. **Theme:** Light, Dark, or Follow the system.
 
 You can skip any step and change these settings anytime from **File > Setup assistant...**, **File > Settings...**, or **View > Units... / Theme**.
@@ -58,10 +58,10 @@ You can skip any step and change these settings anytime from **File > Setup assi
 - **Analyze:** Open saved logs (`.csv` or MP Scan `.mpl`) for an AFR heat map, Virtual Dyno, custom Histograms, and side-by-side Log Comparison.
 - **Emulator (Advanced mode):** Assemble your tune into the firmware and run the ECU's own routines on a built-in 68HC11 emulator to verify spark advance and behaviour before running on the car.
 
-### Workspaces (top toolbar, or `Ctrl+1` / `Ctrl+2` / `Ctrl+3`)
-- **Tune (`Ctrl+1`):** Clean table list and editor with extra panels tucked away.
-- **Live (`Ctrl+2`):** Editor above a live gauge strip, automatically following the fuel or spark table the ECU is currently using.
-- **Review (`Ctrl+3`):** Shows only the tables you changed, alongside Safety Checks and Undo History.
+### Panels (View menu)
+- **Live gauges (View > Show live gauges):** A live gauge strip, and **Go > Follow the ECU** opens the fuel or spark table the ECU is currently using with the live cursor on it.
+- **Changed tables:** Tick **Show only changed tables** (`Ctrl+Shift+D`) in the table list.
+- **Safety Checks** sit in the status-bar badge, and **Undo History** is under **View > Show undo history**.
 
 ### Simple mode vs Advanced mode
 Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hides tables that the firmware never actually reads and hides the Emulator tab (searching by exact table name still finds any table).
@@ -123,7 +123,7 @@ Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hid
 You do not need to be plugged into a car to learn the Log tab:
 1. Open the **Log** tab.
 2. Leave **Source** set to **Simulated data** and click **Start**.
-3. Watch the gauges, strip charts, live table cursor, and **Live** workspace (`Ctrl+2`) in action.
+3. Watch the gauges, strip charts, live table cursor, and the live gauge strip (**View > Show live gauges**) in action.
 
 ### Logging on the car
 1. Set your Firmware ASM in **File > Settings...** (this tells Pentatune where each RAM channel lives).
@@ -131,7 +131,7 @@ You do not need to be plugged into a car to learn the Log tab:
 3. On the **Log** tab, pick your logger port (or let Auto-detect pick it), tick **Record to file** if you want a continuous CSV, and click **Start**.
 4. **Helpful logging tools:**
    - **Save last 10 min:** Pentatune keeps a rolling 10-minute buffer while logging even if you forgot to tick Record.
-   - **WOT trigger:** Automatically marks full-throttle pulls in your recording, or saves each pull (with 5 seconds of lead-in) to `~/Pentatune reports/pulls`.
+   - **WOT trigger:** Automatically marks full-throttle pulls in your recording, or saves each pull (with 5 seconds of lead-in) to the `pulls` folder inside the Pentatune data folder (see *Where are my backups, logs, and crash reports stored?* below).
    - **Marker (`M`):** Drops a timestamped note while logging or replaying.
    - **Custom gauges:** Right-click any gauge to change its channel, range, warning limits, or switch it to a digital readout. Use **View > Log in its own window (`Ctrl+Shift+L`)** to put gauges on a second screen.
    - **Pull Packs:** Recording with a tune open automatically saves a copy of that tune beside the log so you always know which tune made which pull.
@@ -194,7 +194,6 @@ Open any Pentatune CSV or MP Scan `.mpl` log to inspect:
 | `Ctrl+F` | Search table list |
 | `Ctrl+K` | Command Palette (jump to any table or command) |
 | `F1` | Show Table Help Pane |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Tune / Live / Review workspace |
 | `Alt+Left` / `Alt+Right` | Back / Forward through visited tables |
 | `Ctrl+D` / `Ctrl+P` | Toggle Favourite / Pin table beside editor |
 | `Ctrl+Shift+D` | Show only changed tables |
@@ -214,7 +213,7 @@ Open any Pentatune CSV or MP Scan `.mpl` log to inspect:
 
 ## 10. Troubleshooting & FAQ
 
-**Can MP Tuner still open my `.mpt` file after I edit it in Pentatune?**
+**Can MPTune still open my `.mpt` file after I edit it in Pentatune?**
 Yes. Pentatune edits only the exact number tokens you changed and preserves everything else byte-for-byte. Extra data (snapshots, notes, locks, known-good) lives in separate side files beside your tune.
 
 **I tried to open a `.bin` file with File > Open calibration and got an error.**
@@ -225,7 +224,9 @@ Check if the table has a `🔑` icon. A few startup tables (`PRSHOT`, `TTEMPL`, 
 
 **Where are my backups, logs, and crash reports stored?**
 - Tune history snapshots: `<your-tune>.history/` next to your `.mpt` file.
-- Hardware check reports, crash reports, event logs, and WOT trigger pulls: `~/Pentatune reports` (open directly via **Help > Open reports folder**).
+- Hardware check reports and WOT trigger pulls, crash reports, and event logs: the `reports`, `crashes` and `logs` sub-folders of the per-user Pentatune data folder, which is `%LOCALAPPDATA%\Pentatune` on Windows, `~/Library/Application Support/Pentatune` on macOS, and `~/.local/share/pentatune` on Linux. Open it directly via **Help > Open Pentatune reports folder**.
+- If an older Pentatune version saved reports to `~/T-SMEC Suite reports` or `~/Pentatune reports` in your home folder, the first new version to run moves them into the new data folder once (the old, then-empty folders are left behind, and nothing is ever deleted). Setting the `TSMEC_REPORTS` environment variable sends reports somewhere else entirely and skips that move.
+- The Windows uninstaller leaves this data folder and your settings in place (see the uninstall note above); delete `%LOCALAPPDATA%\Pentatune` yourself if you want the reports and logs gone.
 
 **My window layout or panels got tangled up.**
 Choose **View > Reset window layout** to return to a clean default layout.

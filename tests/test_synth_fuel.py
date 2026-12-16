@@ -1,6 +1,6 @@
 """Fuel by target AFR on the synthetic tune (tests/synth.py): retargeting rescales pulsewidth, log suggestions.
-Runs without the private fixtures. The MP Tuner model oracle for delivered AFR (11.26 / 11.43 on the car's
-tune) stays in tests/test_cal.py: it compares against numbers from MP Tuner itself, which an invented tune cannot give.
+Runs without the private fixtures. The MPTune model oracle for delivered AFR (11.26 / 11.43 on the car's
+tune) stays in tests/test_cal.py: it compares against numbers from MPTune itself, which an invented tune cannot give.
 Expectations are computed by hand from the values in synth.py."""
 import pytest
 

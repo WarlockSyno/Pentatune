@@ -96,7 +96,7 @@ def _firmware_differs(w, sim, bank):
     cal_len = len(cal_bytes(w.tune.cal))
     other = bytearray(sim.banks[bank][0x8000:])
     other[cal_len + 100] ^= 0xFF
-    sim.banks[bank][0x8000:] = checksum.fix(bytes(other), checksum.MP_TUNER_FIX)
+    sim.banks[bank][0x8000:] = checksum.fix(bytes(other), checksum.MPTUNE_FIX)
 
 
 def test_check_banks_judges_each_bank_against_the_working_banks_firmware(elog, connected):

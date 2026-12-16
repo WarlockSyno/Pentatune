@@ -432,20 +432,6 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.help_pane_act = act(m, "Show help pane (follows the selected table)",
                                  lambda: (self.help_dock.show(), self.help_dock.raise_()), "F1")
         act(m, "Show live gauges", lambda: (self.live_dock.show(), self.live_dock.raise_()))
-        m.addSeparator()
-        from PySide6.QtGui import QActionGroup
-        self.ws_group = QActionGroup(self)
-        self.ws_acts = {}
-        for i, (key, label, tip) in enumerate((
-                ("tune", "Tune", "Table list and editor, nothing else"),
-                ("live", "Live", "Editor beside live gauges; the editor follows the table the ECU is using"),
-                ("review", "Review", "Changed tables only, with safety checks and undo history"))):
-            a = act(m, f"Workspace: {label}", lambda _=False, k=key: self.set_workspace(k), f"Ctrl+{i + 1}")
-            a.setCheckable(True)
-            a.setToolTip(f"{label} workspace (Ctrl+{i + 1}): {tip}")
-            a.setIconText(label)
-            self.ws_group.addAction(a)
-            self.ws_acts[key] = a
         m = self.menuBar().addMenu("&Tools")
         self._tune_actions.append(act(m, "Fuel calculator...", self.fuel_calc, tb=True))
         act(m, "Drivetrain: gears and tire size...", self.drivetrain)
@@ -503,17 +489,13 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Keyboard shortcuts and icons...", self.show_shortcuts)
         m.addAction(self.help_pane_act)
         m.addSeparator()
-        act(m, "Open reports folder (hardware checks, crash reports)",
+        act(m, "Open Pentatune reports folder (hardware checks, crash reports, logs)",
             lambda: hwdialogs.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
         m.addSeparator()
         act(m, "Check for updates...", self.check_for_updates)
         m.addSeparator()
         act(m, f"About {APP_NAME}...", self.show_about)
         act(m, "Disclaimer...", self.show_disclaimer)
-        self._ws_sep = self.toolbar.addSeparator()
-        for a in self.ws_acts.values():
-            self.toolbar.addAction(a)
-            self.toolbar.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonTextOnly)
         self._panic_sep = self.toolbar.addSeparator()
         self.toolbar.addAction(panic)
         self._style_panic(panic)
@@ -556,10 +538,6 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.health.setVisible(has_cal)
         if hasattr(self.tune, "left_panel"):
             self.tune.left_panel.setVisible(has_cal)
-        if hasattr(self, "_ws_sep"):
-            self._ws_sep.setVisible(has_cal)
-            for a in self.ws_acts.values():
-                a.setVisible(has_cal)
 
     def _sync_hardware_ui(self):
         """Show toolbar PANIC / Back-to-working-bank and status label only when they apply."""
@@ -802,7 +780,7 @@ class MainWindow(DocumentMixin, QMainWindow):
                  for i in range(self.tabs.count()) if self.tabs.isTabVisible(i)]
         return cmds
 
-    # ----- layout: status badge, workspaces, live dock, follow, start page -----
+    # ----- layout: status badge, docks, live follow, start page -----
     def toggle_checks(self):
         if self.dock.isVisible() and not self.dock.visibleRegion().isEmpty():
             self.dock.hide()
@@ -857,36 +835,11 @@ class MainWindow(DocumentMixin, QMainWindow):
         if kind in self.follow_acts:
             self.follow_acts[kind].setChecked(True)
 
-    def set_workspace(self, name: str):
-        """Tune: list and editor only. Live: editor beside gauges, following the ECU. Review: what changed."""
-        self.tabs.setCurrentWidget(self.tune)
-        if name == "tune":
-            for d in (self.live_dock, self.undo_dock):
-                d.hide()
-            self.tune.changed_only.setChecked(False)
-        elif name == "live":
-            self.undo_dock.hide()
-            self.live_dock.show()
-            self.live_dock.raise_()
-            if self.tune.follow == "off":
-                self.set_follow("fuel")
-            self.tune.changed_only.setChecked(False)
-        elif name == "review":
-            self.live_dock.hide()
-            self.dock.show()
-            self.undo_dock.show()
-            self.undo_dock.raise_()
-            if self.tune.cal:
-                self.tune.changed_only.setChecked(True)
-        if name in self.ws_acts:
-            self.ws_acts[name].setChecked(True)
-        self.settings.setValue("ui/workspace", name)
-
     def show_start_page(self):
         if self.tune.cal:
             return
         page = startpage.StartPage(str_list(self.settings.value("recent_cals")), self.settings.value("last_log", ""), [
-            ("Open a tune...", "An MP Tuner .mpt or .tpl file", self.open_cal),
+            ("Open a tune...", "An MPTune .mpt or .tpl file", self.open_cal),
             ("Open a BIN with a tune as template...", "Read a chip image into a copy of a tune", self.open_bin),
             ("Replay a log...", "Gauges and charts from a saved log",
              lambda: (self.tabs.setCurrentWidget(self.log), self.log.open_replay())),

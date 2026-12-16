@@ -21,7 +21,7 @@ in T-SMEC_v19.asm (lines 6330-6500). Where they differ the ASM wins:
 * With CONFIG TransFuelTPS set and the throttle closed, the MAP part is skipped (6347-6350).
 
 Units (inferred): PTPW is added to the pulsewidth in the same units as the fuel
-table words, which MP Tuner scales at 4 us per count (fuel.PW_FACTOR). MAP counts
+table words, which MPTune scales at 4 us per count (fuel.PW_FACTOR). MAP counts
 use MAPTRG's own axis; TPS counts are 5 V / 255 (TpsVolts).
 
     calc(cal, dmap_psi=0, dtps_v=0, coolant=195, map_psi=0, off_idle=True) -> Result

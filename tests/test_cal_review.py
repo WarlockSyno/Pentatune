@@ -143,11 +143,11 @@ def test_bank_problem():
     other[cal_len + 100] ^= 0xFF
     assert "checksum" in bank_problem(bytes(other))
     from tsmec.build import checksum
-    other = checksum.fix(bytes(other), checksum.MP_TUNER_FIX)
+    other = checksum.fix(bytes(other), checksum.MPTUNE_FIX)
     assert "different firmware build" in bank_problem(other, img, cal_len)
     tuned = bytearray(img)
     tuned[10] ^= 1                                          # a cal change is fine
-    assert bank_problem(checksum.fix(bytes(tuned), checksum.MP_TUNER_FIX), img, cal_len) is None
+    assert bank_problem(checksum.fix(bytes(tuned), checksum.MPTUNE_FIX), img, cal_len) is None
 
 
 @pytest.mark.needs_fixtures("car_3bar.bin")

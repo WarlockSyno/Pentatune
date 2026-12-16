@@ -1,7 +1,7 @@
 """Feature pages: the T-SMEC v19 firmware features, each with its tables, option bits and log channels.
 
 Every description was written from what the ASM (T-SMEC_v19.asm) does, with
-line numbers in the comments; where MP Tuner's labels disagree with the
+line numbers in the comments; where MPTune's labels disagree with the
 firmware, the page's `notes` say so.
 
     features(cal)                      -> list[Feature]   (.tables present, .missing names, .bits)
@@ -15,7 +15,7 @@ firmware, the page's `notes` say so.
 
 Option bits are found by the firmware's own symbol (`opt_StageLim`, ...),
 which the cal file defines right after the OPTN1/OPTN2/CONFIG byte. That
-matters: MP Tuner's `;mpchoices` labels OPTN1 bits 5 and 6 as the nitrous
+matters: MPTune's `;mpchoices` labels OPTN1 bits 5 and 6 as the nitrous
 bits, but the firmware tests opt_NO2Retard = bit 2 and opt_NO2Pol = bit 3.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ EQU_RE = re.compile(r"^\s*(\w+)\s*=\s*\$%([01]{8})\s*;?\s*(.*)$")
 class Bit(NamedTuple):
     table: str
     index: int      # 0 = least significant bit
-    name: str       # MP Tuner's label for the bit (`;mpchoices`)
+    name: str       # MPTune's label for the bit (`;mpchoices`)
     is_set: bool
 
 
@@ -76,7 +76,7 @@ FEATURES: tuple[FeatureDef, ...] = (
         (("OPTN2", "opt_StageLim"), ("OPTN2", "opt_FuelRevLim"), ("OPTN2", "opt_SprkRevLim"),
          ("OPTN2", "opt_BangBang")),
         ("RPM", "VEHSPD", "TPSV", "MinTPS", "TurbFlg", "PtnSPK", "CntSPK", "BSTT", "MAP"),
-        ("OPTN2 bit 2 (opt_StageLim, MP Tuner 'Launch_Control') is commented 'Suppress the EMR code' in the "
+        ("OPTN2 bit 2 (opt_StageLim, MPTune 'Launch_Control') is commented 'Suppress the EMR code' in the "
          "cal file, but the firmware uses it only to enable launch control (ASM 10057-10059); the EMR routine "
          "was removed (ASM 252).",
          "The Spark-based / Fuel-based rev limiter bits only choose how launch control cuts (ASM 10105-10112). "
@@ -89,7 +89,7 @@ FEATURES: tuple[FeatureDef, ...] = (
         ("ANTLAGX", "ANLGRP"),
         (("OPTN2", "opt_AntiLag"),),
         ("RPM", "FINADV", "ADV", "TurbFlg"),
-        ("The firmware calls this table ANTLAG (ASM 10193); MP Tuner's short name is ANTLAGX.",)),
+        ("The firmware calls this table ANTLAG (ASM 10193); MPTune's short name is ANTLAGX.",)),
     # CheckBoostSwitch, ASM 9392-9419.
     FeatureDef(
         "swboost", "Switchable boost",
@@ -107,10 +107,10 @@ FEATURES: tuple[FeatureDef, ...] = (
         ("NO2SWS", "NO2RET"),
         (("OPTN1", "opt_NO2Retard"), ("OPTN1", "opt_NO2Pol")),
         ("NO2RET", "FINADV", "Switch1", "Switch2"),
-        ("The firmware tests OPTN1 bit 2 (opt_NO2Retard) and bit 3 (opt_NO2Pol), which MP Tuner shows as "
-         "'Bit2' and 'Bit3'. MP Tuner's 'NO2_Retard_Enable' (bit 6) and 'NO2_Sw_Polarity' (bit 5) do nothing.",
+        ("The firmware tests OPTN1 bit 2 (opt_NO2Retard) and bit 3 (opt_NO2Pol), which MPTune shows as "
+         "'Bit2' and 'Bit3'. MPTune's 'NO2_Retard_Enable' (bit 6) and 'NO2_Sw_Polarity' (bit 5) do nothing.",
          "NO2RET is divided by 8 with a signed shift (asra, ASM 10282-10285): a raw value above 0x7F "
-         "(about 7.5 deg on MP Tuner's scale) becomes negative and adds timing instead of pulling it.")),
+         "(about 7.5 deg on MPTune's scale) becomes negative and adds timing instead of pulling it.")),
     # Alky routines are commented out: ASM 10479-10560.
     FeatureDef(
         "alky", "Alky injection",
@@ -321,7 +321,7 @@ def nb_axis_mismatch(cal: CalFile) -> str | None:
     if abs(x.lo - y.lo) < 1e-6 and abs(x.hi - y.hi) < 1e-6:
         return None
     return (f"AFR2NB's x axis is tagged {x.lo:g} to {x.hi:g} AFR but its input is WB2AFR's output, tagged "
-            f"{y.lo:g} to {y.hi:g} AFR. MP Tuner shows AFR2NB's AFRs on the wrong scale; this suite uses "
+            f"{y.lo:g} to {y.hi:g} AFR. MPTune shows AFR2NB's AFRs on the wrong scale; this suite uses "
             f"WB2AFR's.")
 
 

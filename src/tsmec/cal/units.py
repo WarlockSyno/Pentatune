@@ -1,9 +1,9 @@
 """Display units: show the tune and the log in °C, kPa, lambda or km/h.
 
-The tune and the ECU always work in MP Tuner's units (°F, psi, AFR, mph);
+The tune and the ECU always work in MPTune's units (°F, psi, AFR, mph);
 this only changes what is shown and typed. A unit string alone is not enough
 to tell what a number is: the tune tags coolant temps and spark advance both
-as "Degrees", and some MP Tuner axes are simply wrong. So `quantity` also
+as "Degrees", and some MPTune axes are simply wrong. So `quantity` also
 looks at the axis, table or channel it belongs to:
 
 - temperature: degF / F always; Deg / deg / Degrees only on the SMEC's
@@ -35,7 +35,7 @@ KPA_PER_PSI = 6.894757
 KMH_PER_MPH = 1.609344
 TEMP_RANGE = (-200.0, 260.0)   # the SMEC's coolant / charge / battery temp scale, °F
 
-# Tables whose MP Tuner axis looks like a temperature but isn't (see tabledocs).
+# Tables whose MPTune axis looks like a temperature but isn't (see tabledocs).
 NOT_TEMPERATURE = {"CLDLMT", "LOTTRG", "ADVCLS"}
 # psi values that are absolute MAP rather than boost or a MAP difference.
 ABSOLUTE_PRESSURE = {"MAP", "AvMAP", "BARO", "PkMAP", "MINAMP"}
@@ -78,7 +78,7 @@ class Prefs:
 
 
 PRESETS: dict[str, Prefs] = {
-    "US (MP Tuner)": Prefs(),
+    "US (MPTune)": Prefs(),
     "Metric": Prefs("C", "kPa", "AFR", "km/h"),
     "Metric, bar and lambda": Prefs("C", "bar", "lambda", "km/h"),
 }

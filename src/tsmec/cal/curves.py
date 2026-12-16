@@ -1,4 +1,4 @@
-"""Decode and re-encode MP Tuner curve tables.
+"""Decode and re-encode MPTune curve tables.
 
 Byte curves (types 0, 2, 12): one count byte, then per point `x, y` and, for
 sloped curves, a 16-bit slope to the next point: (y2 - y1) * 256 / (x2 - x1),

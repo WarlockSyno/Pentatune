@@ -51,7 +51,7 @@ Pentatune is built around T-SMEC itself. It reads the firmware to explain your t
 - **Firmware-aware tools.** MAP sensor swaps, injector resizing, a fuel calculator, a pump shot calculator, fault code decoding, and a tuning mode that stops the ECU's adaptive learning while you work.
 
 ### Comfortable to use
-Light and dark themes, workspaces for tuning, live use and review, a customizable gauge dashboard, display units (°F/°C, psi/kPa/bar, AFR/lambda, mph/km/h), and crash reports that save what happened instead of just closing.
+Light and dark themes, a customizable gauge dashboard, display units (°F/°C, psi/kPa/bar, AFR/lambda, mph/km/h), and crash reports that save what happened instead of just closing.
 
 The complete list, with how each feature has been tested, is in [`docs/features.md`](docs/features.md).
 

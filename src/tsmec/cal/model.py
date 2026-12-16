@@ -1,6 +1,6 @@
 """Data model for a T-SMEC calibration (.mpt / .tpl).
 
-The calibration file is assembler source with MP Tuner tags (`;mptbltype`,
+The calibration file is assembler source with MPTune tags (`;mptbltype`,
 `;mpyaxis`, ...) above each table. Those tags are the definition: we never keep
 a separate, hand-written copy of table layouts.
 """
@@ -29,10 +29,10 @@ class Axis:
     hi: float
     unit: str
 
-    signed: bool = False     # raw is two's complement (MP Tuner types 2, 12, 13, 14, 19)
+    signed: bool = False     # raw is two's complement (MPTune types 2, 12, 13, 14, 19)
 
     def to_eng(self, raw: int, raw_max: int = 255) -> float:
-        if self.signed:   # MP Tuner: (s - AxisMin) * factor + min, AxisMin = -128 or -32768
+        if self.signed:   # MPTune: (s - AxisMin) * factor + min, AxisMin = -128 or -32768
             raw = (raw + (raw_max + 1) // 2) & raw_max
         return self.lo + (self.hi - self.lo) * raw / raw_max
 

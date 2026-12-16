@@ -81,9 +81,9 @@ def test_only_the_two_checksum_bytes_differ_in_the_assembled_images():
     report = golden.check(asm=FIRMWARE, assembler="python")
     for r in report.results:
         if r.name == "car_3bar":
-            assert r.masked_hits == [golden.MP_TUNER_FIX], r.masked_hits
+            assert r.masked_hits == [golden.MPTUNE_FIX], r.masked_hits
         else:
-            assert r.masked_hits == [golden.CHKFIX, golden.MP_TUNER_FIX], r.masked_hits
+            assert r.masked_hits == [golden.CHKFIX, golden.MPTUNE_FIX], r.masked_hits
 
 
 # ---------------------------------------------------------------- planted changes

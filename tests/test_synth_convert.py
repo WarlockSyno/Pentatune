@@ -2,7 +2,7 @@
 
 Runs without the private fixtures. Expected numbers are worked out by hand (each is noted), not read
 back from the library. tests/test_convert.py compares against the 2-bar template and the owner's
-3-bar tune, which MP Tuner converted, as an extra check.
+3-bar tune, which MPTune converted, as an extra check.
 """
 import pytest
 import synth

@@ -4,7 +4,7 @@ Written 2026-10-09 from the car's firmware source (`Current Tunes/T-SMEC_v19.asm
 
 ## First, what the car is actually running
 
-The car runs **plain v19**, not the protect firmware. Building `Current Tunes/T-SMEC_v19.asm` with the car `.mpt` gives the car BIN exactly, apart from MP Tuner's checksum byte. So the overboost cut, lean protection, peak recorder and rotational idle written in the earlier chat are not in the car yet.
+The car runs **plain v19**, not the protect firmware. Building `Current Tunes/T-SMEC_v19.asm` with the car `.mpt` gives the car BIN exactly, apart from MPTune's checksum byte. So the overboost cut, lean protection, peak recorder and rotational idle written in the earlier chat are not in the car yet.
 
 ## How far the processor can be pushed
 
@@ -202,7 +202,7 @@ Not possible on this board: sequential injection or per-cylinder fuel trims (the
 - **CPU:** a few hundred cycles a loop, mostly cruise and purge, which run unconditionally. That's a couple of percent.
 - **Clarity:** less code to reason about when adding features.
 
-**How to cut.** Don't delete the code. Wrap each feature in an assembler switch (`.if` / `.endif`), the way the source already handles ATX/MTX and 2/3-bar builds. Then they can be switched back on, and the stock build stays reproducible. Only code moves; the calibration area at 0x8000 doesn't, so MP Tuner and the `.mpt` keep working. RAM bytes freed this way are only reused by features built with the matching switch off.
+**How to cut.** Don't delete the code. Wrap each feature in an assembler switch (`.if` / `.endif`), the way the source already handles ATX/MTX and 2/3-bar builds. Then they can be switched back on, and the stock build stays reproducible. Only code moves; the calibration area at 0x8000 doesn't, so MPTune and the `.mpt` keep working. RAM bytes freed this way are only reused by features built with the matching switch off.
 
 ### Small fixes worth folding in
 

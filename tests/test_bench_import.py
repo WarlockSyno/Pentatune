@@ -21,7 +21,7 @@ def synthetic_rom() -> bytes:
     img[:0x100] = bytes(range(0x100))
     img[0x7000:0x7003] = b"\x7e\x00\x00"
     img[-2:] = b"\xf0\x00"
-    return checksum.fix(bytes(img), checksum.MP_TUNER_FIX)
+    return checksum.fix(bytes(img), checksum.MPTUNE_FIX)
 
 
 def logger_report(folder: Path, port_name: str = "/dev/ttyUSB0") -> Path:

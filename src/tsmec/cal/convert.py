@@ -9,7 +9,7 @@ which of its values are MAP-valued with `;mpmapaxis`:
     b, w MAPMULT / MAPADD sensor constants, picked from the table's own choices
 
 Curves get their slopes recomputed. The rule set was checked against the 2-bar
-protect template and the car's 3-bar tune, which MP Tuner converted.
+protect template and the car's 3-bar tune, which MPTune converted.
 
 Injector resize. Tables tagged `;mpinjscale` hold pulsewidth-like values:
 `scale` and `word` values scale by old/new flow, `sqrt` by its square root.
@@ -25,7 +25,7 @@ from .parser import CalFile
 
 
 def _round(v: float) -> int:
-    return int(math.floor(v + 0.5))  # half up, as MP Tuner does on the stock data
+    return int(math.floor(v + 0.5))  # half up, as MPTune does on the stock data
 
 
 def _fmt(v: float) -> str:

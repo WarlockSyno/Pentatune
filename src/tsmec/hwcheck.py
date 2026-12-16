@@ -9,7 +9,6 @@ The ports are anything pyserial-like, so the simulated ECU and Ostrich run the s
 from __future__ import annotations
 
 import json
-import os
 import platform
 import time
 from dataclasses import asdict, dataclass, field
@@ -17,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, appdata
 
 
 @dataclass
@@ -63,12 +62,9 @@ class Report:
 
 
 def reports_dir() -> Path:
-    """Where hardware checks and crash reports go: $TSMEC_REPORTS, else ~/Pentatune reports (or the
-    folder from before the rename, ~/T-SMEC Suite reports, when that one already exists)."""
-    old = Path.home() / "T-SMEC Suite reports"
-    d = Path(os.environ.get("TSMEC_REPORTS") or (old if old.is_dir() else Path.home() / "Pentatune reports"))
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """Where hardware check reports (and WOT trigger pulls) go: $TSMEC_REPORTS, else the reports
+    folder under the per-user Pentatune data root, with the old home folders migrated in once."""
+    return appdata.reports_dir()
 
 
 def save(report: Report, folder: Path | None = None) -> Path:

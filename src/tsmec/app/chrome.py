@@ -92,7 +92,7 @@ class UnitsDialog(QDialog):
         self.settings = settings
         form = QFormLayout(self)
         note = QLabel("Only changes what the table editors show and accept. The tune itself stays in "
-                      "MP Tuner's units (°F, psi, AFR, mph). Spark advance is never converted.")
+                      "MPTune's units (°F, psi, AFR, mph). Spark advance is never converted.")
         note.setWordWrap(True)
         form.addRow(note)
         preset = QComboBox()

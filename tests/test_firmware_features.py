@@ -52,7 +52,7 @@ def test_bits_come_from_the_firmware_symbols(cal):
     assert launch.bits[0][:3] == ("OPTN2", 2, "Launch Control")      # opt_StageLim, the 'Suppress EMR' bit
     assert launch.bits[0].is_set                                     # 0x8D on the car
     no2 = ff.feature(cal, "nitrous")
-    assert [b.index for b in no2.bits] == [2, 3]                     # not MP Tuner's bits 5 and 6
+    assert [b.index for b in no2.bits] == [2, 3]                     # not MPTune's bits 5 and 6
     assert any("Bit2" in n for n in no2.notes)
     assert ff.bit_symbols(cal, "OPTN2")["opt_WB2NB"][0] == 7
 

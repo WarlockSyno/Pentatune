@@ -1,4 +1,4 @@
-"""MP Tuner parity: timing views, ramp grids, model code, notes, BIN import."""
+"""MPTune parity: timing views, ramp grids, model code, notes, BIN import."""
 import pytest
 
 from conftest import FIX

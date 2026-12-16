@@ -49,7 +49,7 @@ def test_live_sync_sends_only_changes_and_keeps_checksum(car_mpt):
     img = bytes(sim.mem[0x8000:])
     assert checksum.is_valid(img)
     assert live.in_sync()
-    # the ROM now matches the cal byte for byte, at the addresses MP Tuner uses
+    # the ROM now matches the cal byte for byte, at the addresses MPTune uses
     assert img[int(t.tags["mptbladdr"], 16) - 0x8000] == t.data[0].value
     cal.undo()
     cal.undo()

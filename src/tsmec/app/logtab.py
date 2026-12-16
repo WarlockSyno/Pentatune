@@ -352,7 +352,9 @@ class LogTab(QWidget):
         for c in self.charts.values():
             c.set_window([])
         if self.record.isChecked():
-            path, _ = QFileDialog.getSaveFileName(self, "Record log to", f"tsmec_{datetime.now():%Y%m%d_%H%M%S}.csv",
+            from .. import appdata
+            path, _ = QFileDialog.getSaveFileName(self, "Record log to",
+                                                  str(appdata.logs_dir() / f"tsmec_{datetime.now():%Y%m%d_%H%M%S}.csv"),
                                                   "Log (*.csv)")
             if path:
                 self.writer = LogWriter(path, names, note=where)
@@ -676,8 +678,10 @@ class LogTab(QWidget):
             self.status.setText("Nothing to save yet: start logging first (the last 10 minutes are kept).")
             return 0
         if path is None:
+            from .. import appdata
             path, _ = QFileDialog.getSaveFileName(self, "Save the last 10 minutes as",
-                                                  f"tsmec_last10_{datetime.now():%Y%m%d_%H%M%S}.csv", "Log (*.csv)")
+                                                  str(appdata.logs_dir() / f"tsmec_last10_{datetime.now():%Y%m%d_%H%M%S}.csv"),
+                                                  "Log (*.csv)")
             if not path:
                 return 0
         n = self.rolling.save(path, note="last 10 minutes (rolling buffer)")
@@ -702,8 +706,8 @@ class LogTab(QWidget):
                 self.status.setText(f"WOT pull {n} marked at {t:.1f} s")
                 eventlog.add("log", f"WOT pull {n} marked at {t:.1f} s")
             else:
-                from ..hwcheck import reports_dir
-                d = reports_dir() / "pulls"
+                from .. import appdata
+                d = appdata.reports_dir() / "pulls"
                 d.mkdir(exist_ok=True)
                 path = d / f"pull_{datetime.now():%Y%m%d_%H%M%S}_{n}.csv"
                 self.pull_writer = LogWriter(path, list(self.rolling.names), note=f"WOT pull {n} (trigger)")

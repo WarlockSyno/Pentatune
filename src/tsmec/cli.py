@@ -496,7 +496,7 @@ def _main(argv: list[str] | None) -> int:
         except ValueError:
             rows = []
         if rows:
-            print("Delivered now (MP Tuner's fuel model):")
+            print("Delivered now (MPTune's fuel model):")
             for d in rows:
                 print(f"  point {d.point + 1:2}  {d.map_abs:5.1f} psi abs  {d.pw_us:6.0f} us  "
                       f"AFR {d.afr:5.2f} vs target {d.target:5.2f}")

@@ -90,7 +90,7 @@ class FuelDialog(QDialog):
         except (ValueError, KeyError):
             rows = []
         if rows:
-            text += "\n\nWhat the table delivers now (MP Tuner's fuel model):\n" + "\n".join(
+            text += "\n\nWhat the table delivers now (MPTune's fuel model):\n" + "\n".join(
                 f"  point {d.point + 1:2}  {d.map_abs:5.1f} psi abs  {d.pw_us:6.0f} us  AFR {d.afr:5.2f} "
                 f"vs target {d.target:5.2f}" for d in rows)
         self.out.setPlainText(text)
@@ -182,7 +182,7 @@ def map_sensor_dialog(parent, cal: CalFile) -> list[str] | None:
     preview.setReadOnly(True)
     f.addRow(QLabel("Preview"))
     f.addRow(preview)
-    f.addRow(QLabel("Rescales every MAP-based table and the sensor constants. Matches MP Tuner's conversion "
+    f.addRow(QLabel("Rescales every MAP-based table and the sensor constants. Matches MPTune's conversion "
                     "of your car's tune."))
 
     def _preview():

@@ -1,4 +1,4 @@
-"""Fuel by target AFR, the way MP Tuner's fuel calculator stores it.
+"""Fuel by target AFR, the way MPTune's fuel calculator stores it.
 
 The calibration keeps three target-AFR lists in its header, 61 values each
 (split over two tag lines, 31 + 30):
@@ -10,14 +10,14 @@ The calibration keeps three target-AFR lists in its header, 61 values each
 Entry k is the target at k psi absolute MAP (0 to 60 psi), confirmed from MP
 Tuner's calcPW in the decompile.
 
-`delivered()` runs MP Tuner's own engine model the other way round: from each
+`delivered()` runs MPTune's own engine model the other way round: from each
 point's pulsewidth (raw word x 4 = microseconds) and the `;mpfuelparms` /
 `;mpinjsize` header it gives the AFR the table actually delivers, so you can
 see where a hand-tuned table has drifted from its targets.
 
 Changing a target scales pulsewidth by old AFR / new AFR at each point's MAP.
 That needs no engine model and is exact for a fixed air mass, so it holds
-whatever MP Tuner's own formula is. Suggestions from a log work the same way:
+whatever MPTune's own formula is. Suggestions from a log work the same way:
 measured AFR / target AFR at each point.
 """
 from __future__ import annotations
@@ -60,12 +60,12 @@ def point_map_abs(t: Table, x: int) -> float:
     return t.xaxis.to_eng(x) + ATMOSPHERIC
 
 
-PW_FACTOR = 4  # T-SMEC fuel words are pulsewidth / 4 microseconds (MP Tuner FuelFactor, codebase 11)
+PW_FACTOR = 4  # T-SMEC fuel words are pulsewidth / 4 microseconds (MPTune FuelFactor, codebase 11)
 
 
 @dataclass
 class Engine:
-    """MP Tuner's fuel model inputs, from `;mpfuelparms` and `;mpinjsize`."""
+    """MPTune's fuel model inputs, from `;mpfuelparms` and `;mpinjsize`."""
     iat_c: float
     fuel_psi: float
     inj_bar: float
@@ -109,7 +109,7 @@ class Delivered:
 
 
 def delivered(cal: CalFile, which: str) -> list[Delivered]:
-    """AFR each fuel point delivers by MP Tuner's model, next to its target."""
+    """AFR each fuel point delivers by MPTune's model, next to its target."""
     eng = Engine.from_cal(cal)
     t = cal.by_name[TABLES[which]]
     tgt = targets(cal, which)

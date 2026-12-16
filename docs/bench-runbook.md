@@ -38,10 +38,9 @@ Do these before connecting anything.
    fault.
 6. **Open the tune you mean to compare with**, or none. Do not have an edit pending
    and do not press Send changes during this session.
-7. **Find the reports folder.** `~/Pentatune reports`, or `~/T-SMEC Suite reports` if
-   that older folder already exists, or `$TSMEC_REPORTS` if it is set. The Hardware
-   check dialog has an "Open reports folder" button. Confirm it is writable before
-   starting.
+7. **Find the reports folder.** `~/.local/share/pentatune/reports` (the Pentatune data
+   root), or `$TSMEC_REPORTS` if it is set. The Hardware check dialog has an
+   "Open reports folder" button. Confirm it is writable before starting.
 
 ## What a session produces
 

@@ -289,7 +289,7 @@ def test_the_window_refuses_a_different_firmware_bank_against_the_working_bank(t
     different = bytearray(port.banks[WORK][0x8000:])
     off = len(cal_bytes(tw.tune.cal)) + 10
     different[off] ^= 0x55
-    port.banks[SAFE][0x8000:] = checksum.fix(bytes(different), checksum.MP_TUNER_FIX)
+    port.banks[SAFE][0x8000:] = checksum.fix(bytes(different), checksum.MPTUNE_FIX)
     tw._bank_bad[SAFE] = "its checksum is bad"                  # make the switch carry the worker-side re-check
     _no_modal_boxes.clear()
     tw.ostrich_panic()

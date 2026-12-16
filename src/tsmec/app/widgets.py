@@ -23,7 +23,7 @@ def _first_sentence(text: str) -> str:
 
 
 HEAT = True   # colour table cells by value (View > Heat colours); set by the main window
-UNITS = units.Prefs()   # display units (View > Units); the tune itself always stays in MP Tuner's units
+UNITS = units.Prefs()   # display units (View > Units); the tune itself always stays in MPTune's units
 
 
 class TableEditor(QWidget):
@@ -51,13 +51,13 @@ class TableEditor(QWidget):
         title.setTextInteractionFlags(Qt.TextBrowserInteraction)
         title.linkActivated.connect(lambda _: self.note_requested.emit(t.cname))
         lay.addWidget(title)
-        source = {"asm": "From the firmware.", "tune": "From the tune file (MP Tuner's text).",
+        source = {"asm": "From the firmware.", "tune": "From the tune file (MPTune's text).",
                   "inferred": "Inferred from the name; not confirmed in the firmware.", "name": ""}[doc.basis]
         full = escape(doc.text) + (f" <i style='color:#888'>{source}</i>" if source else "")
         if doc.tune_text and doc.basis != "tune" and doc.tune_text != doc.text:
-            full += f"<br><span style='color:#888'>MP Tuner says: {escape(doc.tune_text)}</span>"
+            full += f"<br><span style='color:#888'>MPTune says: {escape(doc.tune_text)}</span>"
         first = _first_sentence(doc.text)
-        short = escape(first) + (" <a href='more'>more</a>" if first != doc.text or "MP Tuner says" in full
+        short = escape(first) + (" <a href='more'>more</a>" if first != doc.text or "MPTune says" in full
                                  or source else "")
         d = QLabel(short)
         d.setWordWrap(True)
@@ -193,7 +193,7 @@ class TableEditor(QWidget):
         firmware = {b: (sym, note) for sym, (b, note) in bit_symbols(self.cal, t.cname).items()}
         for i, name in enumerate(t.choices[:8]):
             cb = QCheckBox(f"bit {i}: {name.replace('_', ' ')}")
-            if i in firmware:   # MP Tuner's label can differ from what the firmware tests (OPTN1 nitrous bits)
+            if i in firmware:   # MPTune's label can differ from what the firmware tests (OPTN1 nitrous bits)
                 sym, note = firmware[i]
                 cb.setText(cb.text() + f"   [firmware: {sym}{' - ' + note if note else ''}]")
             cb.setChecked(bool(t.data[0].value >> i & 1))

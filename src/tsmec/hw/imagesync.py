@@ -43,7 +43,7 @@ def layout_probes(cal: CalFile) -> tuple[Probe, ...]:
     return tuple(out)
 
 
-def wanted_image(image: bytes | bytearray, cal: bytes, chkfix: int | None = checksum.MP_TUNER_FIX) -> bytes:
+def wanted_image(image: bytes | bytearray, cal: bytes, chkfix: int | None = checksum.MPTUNE_FIX) -> bytes:
     """`image` with the tune's bytes laid over it and the checksum fix-up byte set: what the device should hold."""
     img = bytearray(image)
     img[:len(cal)] = cal
@@ -52,11 +52,11 @@ def wanted_image(image: bytes | bytearray, cal: bytes, chkfix: int | None = chec
     return bytes(img)
 
 
-def pending_runs(image: bytes | bytearray, cal: bytes, chkfix: int | None = checksum.MP_TUNER_FIX) -> list[tuple[int, int]]:
+def pending_runs(image: bytes | bytearray, cal: bytes, chkfix: int | None = checksum.MPTUNE_FIX) -> list[tuple[int, int]]:
     return ostrich._runs(bytes(image), wanted_image(image, cal, chkfix))
 
 
-def in_sync(image: bytes | bytearray, cal: bytes, chkfix: int | None = checksum.MP_TUNER_FIX) -> bool:
+def in_sync(image: bytes | bytearray, cal: bytes, chkfix: int | None = checksum.MPTUNE_FIX) -> bool:
     return not pending_runs(image, cal, chkfix)
 
 
@@ -114,7 +114,7 @@ class ImageSync:
 
     def __init__(self, dev, progress: Callable | None = None):
         self.dev = dev
-        self.chkfix = checksum.MP_TUNER_FIX     # MP Tuner's correction byte, free in every T-SMEC build
+        self.chkfix = checksum.MPTUNE_FIX     # MPTune's correction byte, free in every T-SMEC build
         if progress is None:
             image = dev.read_rom(ROM_SIZE)
         else:
@@ -149,7 +149,7 @@ class ImageView:
     def __init__(self, cal: CalFile, image: bytes | bytearray):
         self.cal, self.image = cal, bytearray(image)
         self.probes = layout_probes(cal)
-        self.chkfix = checksum.MP_TUNER_FIX
+        self.chkfix = checksum.MPTUNE_FIX
 
     def firmware_ok(self) -> bool:
         return firmware_ok(self.image)

@@ -58,7 +58,7 @@ The compare view is where other tools are furthest ahead.
 | Auto-tune guards | A wideband delay that varies with rpm instead of one fixed lag, and a coverage map of how much data each point had | TunerStudio VE Analyze Live ([msefi](https://www.msefi.com/viewtopic.php?p=249928)); users found default delays "way off" ([HybridZ](https://forums.hybridz.org/topic/88772-tried-out-auto-tune-with-tunerstudio-ms)) |
 | Snapshots | Automatic, with partial restore and a difference report before restoring (idea 11) | [TunerStudio](https://www.tunerstudio.com/index.php/products/tuner-studio), [MoTeC](https://help.motec.com.au/m1/tune/1.5/Topics/About_the_Package_History_1.5.html) |
 | Log replay | Replay drives every view, curves included, with a marker in the open table | ECUMaster EMU Black, [MaxxECU](https://www.maxxecu.com/webhelp/mtune-live_logger.html) |
-| Table names | A short fixed ID per table (EFILive's "B4001") that works in Ctrl+K and in forum posts. The suite's MP Tuner short names (GOVNER, WOTMAP) already do this job | [EFILive](https://www.enginelabs.com/?p=139192) |
+| Table names | A short fixed ID per table (EFILive's "B4001") that works in Ctrl+K and in forum posts. The suite's MPTune short names (GOVNER, WOTMAP) already do this job | [EFILive](https://www.enginelabs.com/?p=139192) |
 
 ## Already in the suite
 
@@ -69,5 +69,5 @@ The research also turned up several things the suite already has: paste special 
 Four research agents searched forums, manuals and release notes for HP Tuners, EFILive, COBB, EcuTek, TunerStudio, MegaLogViewer, rusEFI, Speeduino, Haltech, Link, ECUMaster, MaxxECU, MoTeC, Hondata, Honda Tuning Suite, TunerPro, WinOLS, Crome and Nistune. Every claim above links the page an agent opened. Evidence notes:
 
 - Strong user evidence: HP Tuners, TunerStudio, Link and TunerPro forums. Much of the rest is vendor documentation, marked as such in the tables.
-- Nothing usable was found on MP Tuner, MP Scan or D-Cal: the turbododge.com and turbo-mopar pages blocked fetching. If you know threads where people discuss MP Tuner's pain points, those would be the most relevant source of all.
+- Nothing usable was found on MPTune, MP Scan or D-Cal: the turbododge.com and turbo-mopar pages blocked fetching. If you know threads where people discuss MPTune's pain points, those would be the most relevant source of all.
 - LibreTune couldn't be found online (the closest match, LibreTuner, is an archived Mazdaspeed flashing tool), although Pentatune's docs folder has a comparison with it.

@@ -213,7 +213,7 @@ def test_fuel_prints_targets_and_delivered_points(synth_lf, capsys):
     lines = out.splitlines()
     assert lines[0] == "   0 psi abs  " + " ".join(["14.70"] * 5)
     assert lines[4] == "  20 psi abs  " + " ".join(["13.00"] * 5)       # the 21st target is the first 13.0
-    assert "Delivered now (MP Tuner's fuel model):" in lines
+    assert "Delivered now (MPTune's fuel model):" in lines
     assert sum(l.startswith("  point ") for l in lines) == 3          # one per MAPTBL point
 
 

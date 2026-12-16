@@ -10,7 +10,7 @@ Three parts, all usable with no hardware:
 
 One command per job:
 
-    python -m tsmec.bench import "~/Pentatune reports/logger-check-20261019-120000.json"
+    python -m tsmec.bench import "~/.local/share/pentatune/reports/logger-check-20261019-120000.json"
     python -m tsmec.bench replay tests/bench_fixtures/synthetic-logger-transcript.json
 
 Everything in `tests/bench_fixtures/` is synthetic and labelled so. A real capture is

@@ -3,7 +3,7 @@
 Python port of smec_tools/build.sh so it runs the same on Windows and Linux.
 Uses the ASxxxx V5 tools (as6811, aslink) when they are on PATH or in a
 folder passed as `asx_dir`. Without them it falls back to the built-in Python
-assembler (asm6811.py), which reproduces the MP Tuner build byte for byte.
+assembler (asm6811.py), which reproduces the MPTune build byte for byte.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ class BuildRecord:
     findings: list[dict] = field(default_factory=list)
     checksum_ok: bool = False
     assembler: str = ""  # "asxxxx" or "python"
-    fix_address: str = ""  # where the checksum correction went: 0xFF50 like MP Tuner, or CHKFIX
+    fix_address: str = ""  # where the checksum correction went: 0xFF50 like MPTune, or CHKFIX
 
 
 def _sha(p: Path) -> str:
@@ -118,7 +118,7 @@ def _assemble_asxxxx(out_dir: Path, asx_dir: Path | None) -> tuple[bytes, int]:
         raise BuildError("smec.s19 is older than smec.asm, so it is not from this build; nothing was built.")
     image = s19_to_image(s19)
     used = s19_addresses(s19)
-    return image, (checksum.MP_TUNER_FIX if checksum.MP_TUNER_FIX not in used
+    return image, (checksum.MPTUNE_FIX if checksum.MPTUNE_FIX not in used
                    else chkfix_address(out_dir / "smec.lst"))
 
 
@@ -130,7 +130,7 @@ def _assemble_python(out_dir: Path) -> tuple[bytes, int]:
         raise BuildError(f"Assembler errors:\n{e}") from None
     (out_dir / "smec.lst").write_text(res.listing_text(), encoding="latin-1")
     (out_dir / "smec.sym.json").write_text(json.dumps(res.symbols, indent=1, sort_keys=True))
-    return res.image, (checksum.MP_TUNER_FIX if checksum.MP_TUNER_FIX not in res.used else chk)
+    return res.image, (checksum.MPTUNE_FIX if checksum.MPTUNE_FIX not in res.used else chk)
 
 
 def build(asm: Path, cal: Path, out_dir: Path, asx_dir: Path | None = None, force: bool = False,

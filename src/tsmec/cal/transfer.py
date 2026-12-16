@@ -1,4 +1,4 @@
-"""Copy tables between two loaded tunes (MP Tuner "copy tables / groups /
+"""Copy tables between two loaded tunes (MPTune "copy tables / groups /
 entire cal", EFILive's copy tables).
 
 A table is copied raw, byte for byte (points, slopes and count byte included),

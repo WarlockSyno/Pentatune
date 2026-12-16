@@ -5,7 +5,7 @@ from conftest import FIX
 from tsmec.cal.convert import change_map_sensor, resize_injectors
 from tsmec.cal.parser import CalFile
 
-# Tables the owner tuned by hand after MP Tuner made the 3-bar file.
+# Tables the owner tuned by hand after MPTune made the 3-bar file.
 TUNED = {"WSGRPM", "LOWBST", "STGBST", "WSGTIM", "WSGCLT", "WSGCHG", "MXSBST", "WSGPRT", "PTEADJ",
          "MAPIDL", "MAPTBL", "WOTTBL"}
 

@@ -1,6 +1,6 @@
 """Help pane: everything known about the selected table, in a dock that follows the selection.
 
-Shows the full description (and MP Tuner's own text when it differs), the ASM
+Shows the full description (and MPTune's own text when it differs), the ASM
 lines the description was written from, related tables, units, range and
 resolution, your note, locked cells and whether a change needs a key cycle.
 """
@@ -54,13 +54,13 @@ def resolution(t) -> list[tuple[str, str]]:
 def html_for(cal, t, note: str = "", asm: str = "", cache: dict | None = None) -> str:
     cache = {} if cache is None else cache
     doc = names.description(t)
-    basis = {"asm": "from the firmware", "tune": "MP Tuner's text", "inferred": "inferred from the name",
+    basis = {"asm": "from the firmware", "tune": "MPTune's text", "inferred": "inferred from the name",
              "name": "no description"}[doc.basis]
     h = [f"<h3>{escape(names.display_name(t))}</h3>",
          f"<p style='color:gray'>{t.cname} · {escape(t.lname)} · {t.kind.value} · {basis}</p>",
          f"<p>{escape(doc.text)}</p>"]
     if doc.tune_text and doc.tune_text != doc.text:
-        h.append(f"<p><b>MP Tuner says:</b> {escape(doc.tune_text)}</p>")
+        h.append(f"<p><b>MPTune says:</b> {escape(doc.tune_text)}</p>")
     flag = startup.note(t.cname)
     if flag:
         h.append(f"<p style='background:rgba(242,201,76,0.3);padding:4px'>🔑 {escape(flag)}</p>")

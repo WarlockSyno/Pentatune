@@ -3,7 +3,7 @@ descriptions, and the model year / engine code in MDLCDE.
 
 Revision notes are the comment lines between `;mprevisionstart` and
 `;mprevisionend`. Group descriptions are the comment lines between
-`;mpgroupstart <path>` and `;mpgroupend`. MP Tuner shows both; we do too, and
+`;mpgroupstart <path>` and `;mpgroupend`. MPTune shows both; we do too, and
 the notes can be edited.
 
 MDLCDE is one word: the high byte picks the model year (`;mpmodelyr` list) and

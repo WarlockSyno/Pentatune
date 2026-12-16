@@ -1,4 +1,4 @@
-"""Bulk edits on a selection of cells of one table (HP Tuners / MP Tuner style).
+"""Bulk edits on a selection of cells of one table (HP Tuners / MPTune style).
 
 Cells are addressed by a flat index list, in the order the editor shows them:
 

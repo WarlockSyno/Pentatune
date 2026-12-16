@@ -7,7 +7,7 @@ from tsmec.build import checksum, pipeline
 from tsmec.build.asm6811 import AsmError, assemble
 
 FIRMWARE = FIX / "T-SMEC_v19.asm"
-MP_TUNER_FIXUP = 0xFF50  # MP Tuner puts its checksum correction here, not in CHKFIX
+MPTUNE_FIXUP = 0xFF50  # MPTune puts its checksum correction here, not in CHKFIX
 
 
 def _asm(tmp_path, body, name="t.asm"):
@@ -30,8 +30,8 @@ def v19():
 def test_v19_matches_mp_tuner_bin(v19):
     ref = (FIX / "car_3bar.bin").read_bytes()
     diff = [0x8000 + i for i in range(0x8000) if v19.image[i] != ref[i]]
-    assert diff == [MP_TUNER_FIXUP]  # the only byte MP Tuner adds after assembling
-    assert checksum.fix(v19.image, MP_TUNER_FIXUP) == ref
+    assert diff == [MPTUNE_FIXUP]  # the only byte MPTune adds after assembling
+    assert checksum.fix(v19.image, MPTUNE_FIXUP) == ref
 
 
 def test_v19_chkfix_fix_gives_valid_image(v19):
@@ -138,7 +138,7 @@ def test_pipeline_builds_without_asxxxx(tmp_path, monkeypatch):
     assert rec.assembler == "python" and rec.checksum_ok
     img = (out / "smec.bin").read_bytes()
     ref = (FIX / "car_3bar.bin").read_bytes()
-    # The checksum correction goes in 0xFF50 like MP Tuner's, so the BIN is identical.
+    # The checksum correction goes in 0xFF50 like MPTune's, so the BIN is identical.
     assert img == ref and rec.fix_address == "0xff50"
     meta = json.loads((out / "build.json").read_text())
     assert meta["bin_sha256"] == rec.bin_sha256 and meta["assembler"] == "python"

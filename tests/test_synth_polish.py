@@ -85,31 +85,27 @@ def test_help_menu_and_start_page_expose_docs(window):
     assert "User guide..." in btn_texts
 
 
-def test_tune_actions_and_workspace_follow_open_tune_state(window, synth_lf):
+def test_tune_actions_and_follow_open_tune_state(window, synth_lf):
     w, _app = window
     file_menu = next(a.menu() for a in w.menuBar().actions() if a.text().replace("&", "") == "File")
     build_menu = next(a.menu() for a in w.menuBar().actions() if a.text().replace("&", "") == "Build")
     save_act = _menu_action(file_menu, "Save")
     build_act = _menu_action(build_menu, "Build BIN")
 
-    # No tune open: tune-dependent actions disabled, safety badge, empty tree & workspace strip hidden
+    # No tune open: tune-dependent actions disabled, safety badge, empty tree hidden
     assert not save_act.isEnabled()
     assert not build_act.isEnabled()
     assert not w.undo_act.isEnabled() and not w.redo_act.isEnabled()
     assert w.health.isHidden()
     assert w.tune.left_panel.isHidden()
-    assert not w._ws_sep.isVisible()
-    assert all(not a.isVisible() for a in w.ws_acts.values())
 
-    # Load a tune: tune-dependent actions enabled, safety badge, tree & workspaces visible
+    # Load a tune: tune-dependent actions enabled, safety badge and tree visible
     w._load(str(synth_lf))
     assert save_act.isEnabled() and build_act.isEnabled()
     assert not w.undo_act.isEnabled() and not w.redo_act.isEnabled()
     assert not w.health.isHidden()
     assert not w.tune.left_panel.isHidden()
     assert "⚠ 0" not in w.health.text()
-    assert w._ws_sep.isVisible()
-    assert all(a.isVisible() for a in w.ws_acts.values())
 
     # Edit enables Undo; undo enables Redo
     cal = w.tune.cal
@@ -351,3 +347,35 @@ def test_stopped_replay_hides_the_live_bar(window, synth_lf, tmp_path):
     w.log._stop_replay()
     assert w.tune.live in (None, {})               # the stop clears the app-wide live sample
     assert w.tune.ed._live_btns.isHidden()         # and the bar hides again
+
+
+def test_workspace_actions_removed_shortcuts_freed_and_setting_ignored(window, synth_lf):
+    """Ticket 26: no Workspace: actions anywhere, Ctrl+1/2/3 free, an old saved workspace
+    setting is ignored without error, and opening a tune still works."""
+    w, _app = window
+    all_acts = []
+    stack = [m.menu() for m in w.menuBar().actions()]
+    while stack:
+        cur = stack.pop()
+        for a in cur.actions():
+            if a.menu() is not None:
+                stack.append(a.menu())
+            else:
+                all_acts.append(a)
+    all_acts += [a for a in w.toolbar.actions() if not a.isSeparator()]
+
+    texts = [a.text() for a in all_acts]
+    assert not any(t.startswith("Workspace:") for t in texts)
+    assert not hasattr(w, "ws_acts")
+    assert not hasattr(w, "ws_group")
+    assert not hasattr(w, "_ws_sep")
+    assert not hasattr(w, "set_workspace")
+
+    bound = {s.toString() for a in all_acts for s in a.shortcuts()}
+    for key in ("Ctrl+1", "Ctrl+2", "Ctrl+3"):
+        assert key not in bound, f"{key} is still bound to something"
+
+    # A workspace setting saved by an older build must be ignored, not crash or change the layout.
+    w.settings.setValue("ui/workspace", "review")
+    w._load(str(synth_lf))
+    assert w.tune.cal is not None

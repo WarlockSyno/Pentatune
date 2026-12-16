@@ -63,7 +63,7 @@ def test_temperatures_and_spark(cal):
         a = by[name].yaxis
         assert units.quantity(a.unit, (by[name], a)) is None
         assert units.to_display(20.0, a.unit, METRIC, (by[name], a)) == (20.0, a.unit)
-    # MP Tuner's wrong temperature axes
+    # MPTune's wrong temperature axes
     assert units.quantity(by["ADVCLS"].xaxis.unit, (by["ADVCLS"], by["ADVCLS"].xaxis)) is None
     assert units.quantity(by["CLDLMT"].yaxis.unit, (by["CLDLMT"], by["CLDLMT"].yaxis)) is None
     assert units.quantity(by["LOTTRG"].xaxis.unit, (by["LOTTRG"], by["LOTTRG"].xaxis)) is None
