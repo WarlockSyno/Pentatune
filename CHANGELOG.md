@@ -7,6 +7,8 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
 ### Added
 - The liability disclaimer (owner-approved wording, tickets 14 and 16): one constant (`src/tsmec/disclaimer.py`) shown by a new Help > `Disclaimer...` item, from the About box, and once on first run (a single OK, remembered in QSettings by a hash of the text, so it reappears only when the wording changes, and never while the setup assistant is open). The same text sits verbatim in `NOTICE` ("No warranty, no liability") and at the bottom of `README.md`, guarded by a drift test (`tests/test_synth_disclaimer.py`).
 - Help > `Check for updates...`: a manual, one-request check of GitHub Releases for a newer stable version (never automatic, no settings, no download). The request is a plain GET to `api.github.com` with a `User-Agent: Pentatune/<version>` header, run off the UI thread, and every failure (404, rate limit, offline, timeout) ends as a plain "couldn't check"; documented in the user guide. (`src/tsmec/updatecheck.py`)
