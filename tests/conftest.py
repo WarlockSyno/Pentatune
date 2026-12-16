@@ -73,7 +73,9 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #   210 measured: + tests/test_tgtidl_channel.py TgtIdl pin (1 fixture-backed skip; ticket 09).
 #   211 measured: + tests/test_injpw_channel.py InjPW scale (1 fixture-backed skip; ticket 11; the override
 #     mechanism test in that file needs no fixtures).
-CI_SKIP_BUDGET = 214 if sys.platform == "win32" else 211
+#   213 measured: + tests/test_replay_check.py (2 fixture-backed skips: the emulator replay check against the real
+#     firmware, ticket 29; the harness logic is covered by test_synth_replay_check.py with an injected emulator run).
+CI_SKIP_BUDGET = 216 if sys.platform == "win32" else 213
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
