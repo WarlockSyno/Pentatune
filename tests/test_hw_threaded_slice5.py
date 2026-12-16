@@ -18,13 +18,16 @@ _connect = G._connect
 _drain = G._drain
 
 
-def test_slice5_bulk_actions_are_live_on_threaded_window(tw):
-    """The seven actions refused by slice 4b become worker-backed in slice 5."""
+def test_slice5_bulk_actions_are_live_on_threaded_window(tw, ports):
+    """The seven actions refused by slice 4b become worker-backed in slice 5 (with a tune and an Ostrich, the
+    six that apply to that device; the commit needs a One ROM)."""
+    _connect(tw, ports)
     names = ("Connect a One ROM", "Compare with", "Banks", "Copy the working",
              "Write BIN", "Read BIN", "One ROM: save")
     for prefix in names:
         action = next(a for a in tw.ostrich_menu.actions() if a.text().startswith(prefix))
-        assert action.isEnabled(), prefix
+        assert action.isVisible(), prefix
+        assert action.isEnabled() == (prefix != "One ROM: save"), prefix
 
 
 def test_threaded_bulk_read_reports_progress_on_gui_thread(tw, ports):
@@ -45,7 +48,8 @@ def test_threaded_bulk_read_reports_progress_on_gui_thread(tw, ports):
 def test_threaded_one_rom_commit_is_not_reported_unavailable(tw):
     """The One ROM action is no longer a slice-4 refusal (the actual fake flow follows)."""
     action = next(a for a in tw.ostrich_menu.actions() if a.text().startswith("One ROM: save"))
-    assert action.isEnabled()
+    assert action.isVisible() and not tw._hw_unsupported(action.text())
+    assert "One ROM" in action.toolTip()                 # disabled only because no One ROM is connected
 
 
 

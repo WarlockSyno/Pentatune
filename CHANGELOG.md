@@ -10,6 +10,7 @@ work landed on `main`.
 ### Added
 - Non-technical user guide (`docs/user-guide.md`) covering installation (Windows installer/portable, Linux AppImage/Flatpak), first-run setup, safe tune editing, logging/auto-tune, live tuning, building BINs, keyboard shortcuts, icons, and troubleshooting.
 - In-app documentation dialogs (`app/helpdocs.py`) accessible from the expanded Help menu and Start Page: offline searchable User Guide (`Help > User guide...`, bundled in PyInstaller builds), Keyboard Shortcuts & Icons Legend (`Help > Keyboard shortcuts and icons...`), Table Help Pane (`F1`), and About Pentatune (`Help > About Pentatune...`).
+- User guide (Windows): documented that uninstalling the installer leaves your settings in `HKEY_CURRENT_USER\Software\Pentatune`, how to delete them (`reg delete HKCU\Software\Pentatune /f` or regedit), that a portable copy shares those settings with an installed copy, and that the SmartScreen first-run warning wording is unverified (the docs no longer promise the exact dialog text).
 
 ### Changed
 - One name for one concept: the total-timing grids are called `computed views` everywhere (the Total timing editor note, the CLI `show` output and diff/tree descriptions) instead of mixing `Calculated ...` and `Computed views`.

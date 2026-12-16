@@ -542,7 +542,10 @@ def test_the_switch_actions_are_enabled_again_after_a_failed_switch(tw, ports, _
     assert not _action(tw, "A/B").isEnabled()
     port.pull()
     wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: not tw._hw_connected() and tw._hw_switching == 0)
-    assert _action(tw, "A/B").isEnabled() and _action(tw, "Back to the working").isEnabled()
+    # the switch gate is released; what is left is "no device", shown as disabled with the reason
+    assert tw._hw_switching == 0
+    for text in ("A/B", "Back to the working"):
+        assert not _action(tw, text).isEnabled() and "Connect an Ostrich" in _action(tw, text).toolTip()
     assert len(_critical(_no_modal_boxes)) == 1
 
 
@@ -756,9 +759,12 @@ def test_panic_with_nothing_connected_is_quiet_for_the_watchdog_and_asks_for_a_c
 def test_slice5_bulk_actions_are_no_longer_switched_off(tw, ports):
     _connect(tw, ports)
     assert not hasattr(tw, "hw_banner")
-    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working",
-                "Write BIN", "Read BIN", "One ROM: save")
+    # connected to a (simulated) Ostrich: the One ROM commit is One ROM only, so it is shown but disabled with a
+    # reason (ticket 15); the other six are live.
+    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working", "Write BIN", "Read BIN")
     assert all(a.isEnabled() for a in tw.ostrich_menu.actions() if a.text().startswith(prefixes))
+    (commit,) = [a for a in tw.ostrich_menu.actions() if a.text().startswith("One ROM: save")]
+    assert commit.isVisible() and not commit.isEnabled() and "One ROM" in commit.toolTip()
 
 
 # ----- a bank nobody has checked yet (review finding F3) -----
@@ -1109,7 +1115,8 @@ def test_a_start_that_a_disconnect_overtook_does_not_start_the_polls(tw, ports):
     tw.ostrich_disconnect()
     port.release()
     _drain(tw)
-    assert not tw.trace_timer.isActive() and not tw.trace_act.isChecked() and tw.trace_act.isEnabled()
+    assert not tw.trace_timer.isActive() and not tw.trace_act.isChecked()
+    assert tw.trace_act not in tw._ost_trace_wait and not tw.trace_act.isEnabled()   # no longer waiting; no device
 
 
 def test_trace_handlers_drop_what_belongs_to_another_link_or_state(tw, ports, marks):
@@ -1180,7 +1187,8 @@ def test_a_failing_start_ends_the_link_and_gives_the_menu_item_back(tw, ports, _
     assert port.reached.wait(BACKSTOP)
     port.pull()
     wait_for((tw.hw.result, tw.hw.failed, tw.hw.executor.link_lost), lambda: not tw._hw_connected())
-    assert not tw.trace_act.isChecked() and tw.trace_act.isEnabled() and not tw.trace_timer.isActive()
+    assert not tw.trace_act.isChecked() and not tw.trace_timer.isActive()
+    assert tw.trace_act not in tw._ost_trace_wait and not tw.trace_act.isEnabled()   # given back: only "connect first" is left
     assert len(_critical(_no_modal_boxes)) == 1
 
 
@@ -1383,6 +1391,7 @@ def test_flag_off_window_has_no_switch_state_in_use_and_keeps_its_actions(flag_o
     w.ostrich_resume()
     w.trace_act.setChecked(True)
     w.ostrich_trace(True)
-    assert w._hw_switching == 0 and w.resume_act.isEnabled() and w.ab_act.isEnabled() and w.trace_act.isEnabled()
+    assert w._hw_switching == 0 and w.resume_act.isEnabled() and w.ab_act.isEnabled()
+    assert not w.trace_act.isEnabled() and w.trace_act.toolTip() == "Open a tune first" and w.trace_act.isVisible()
     w.ostrich_trace(False)
     w.ostrich_disconnect()

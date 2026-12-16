@@ -15,7 +15,12 @@ tw, ports = G.tw, G.ports
 _connect = G._connect
 
 
-def test_busy_widget_gates_conflicting_actions_but_never_safety_actions(tw):
+def _applies(tw, action):
+    return tw._ostrich_applicability().get(action) is None and action not in tw._ost_trace_wait
+
+
+def test_busy_widget_gates_conflicting_actions_but_never_safety_actions(tw, ports):
+    _connect(tw, ports)      # with a banked device the safety actions apply (without one they are disabled, ticket 15)
     tw._hw_busy_changed(True, "WriteRom", True)
     assert not tw.hw_busy.isHidden()
     assert not tw.hw_busy.abandon.isHidden()
@@ -28,7 +33,8 @@ def test_busy_widget_gates_conflicting_actions_but_never_safety_actions(tw):
 
     tw._hw_idle()
     assert tw.hw_busy.isHidden()
-    assert all(action.isEnabled() for action in tw._hw_conflicting_actions)
+    assert all(action.isEnabled() == _applies(tw, action) for action in tw._hw_conflicting_actions)
+    assert tw.ost_banks_act.isEnabled() and tw.ost_connect_act.isEnabled()
     assert tw.disconnect_act.text() == "Disconnect"
 
 
@@ -56,7 +62,8 @@ def test_hardware_service_relays_worker_busy_and_idle_signals(tw):
     assert got == [("busy", (True, "WriteRom", True)), ("idle", ())]
 
 
-def test_uncancellable_commit_has_no_abandon_button_or_route(tw):
+def test_uncancellable_commit_has_no_abandon_button_or_route(tw, ports):
+    _connect(tw, ports)
     tw._hw_busy_changed(True, "OneRomCommit", False)
     assert tw.hw_busy.abandon.isHidden()
     assert not tw._hw_abandon()
@@ -97,7 +104,9 @@ def test_failure_clears_the_busy_indicator_and_gate(tw, _no_modal_boxes):
     tw._hw_failed(tw._hw_gen, HwFailure("failed", "OstrichError"))
     assert not tw._hw_busy
     assert tw.hw_busy.isHidden()
-    assert all(action.isEnabled() for action in tw._hw_conflicting_actions)
+    # the busy gate is released: what stays off is only what does not apply (no device after the failure)
+    assert all(action.isEnabled() == _applies(tw, action) for action in tw._hw_conflicting_actions)
+    assert tw.ost_connect_act.isEnabled()
 
 
 def test_about_to_quit_joins_the_worker_without_close_event(tw, ports):

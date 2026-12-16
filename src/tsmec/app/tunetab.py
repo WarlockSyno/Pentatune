@@ -706,6 +706,7 @@ class AutoTunePanel(QWidget):
         except FilterError as e:
             QMessageBox.warning(self, "Filter", str(e))
             return
+        self.at.reset()       # a run reports the log alone, not the samples collected before it (#07)
         try:
             for r in rows:
                 self.feed(r, live=False)

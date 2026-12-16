@@ -15,7 +15,9 @@ Download the latest release for your system from the GitHub Releases page:
 ### Windows
 - **Installer (`Pentatune-*-windows-setup.exe`):** Double-click to install for your user account (no administrator password required by default). Includes a Start Menu entry and optional desktop shortcut.
 - **Portable (`Pentatune-*-windows-portable.zip`):** Unzip anywhere (even onto a USB stick) and run `pentatune.exe`.
-- **Windows SmartScreen notice:** Because Pentatune is an independent open-source release and is not code-signed yet, Windows may show a "Windows protected your PC" warning on first run. Click **More info** and then **Run anyway** if you downloaded it directly from the official GitHub Releases page.
+- **Unsigned app notice:** Pentatune is not code-signed yet, so Windows may warn about an unsigned app from an unknown publisher on first run. The exact warning has not been verified, so no specific wording is promised here. If you downloaded the file directly from the official GitHub Releases page, click **More info** and then **Run anyway**.
+- **Uninstalling (installer):** Uninstalling from **Settings > Apps** removes the program files, the shortcuts and the uninstall entry, but it leaves your personal settings behind in the registry under `HKEY_CURRENT_USER\Software\Pentatune` (last opened tune and replay, ports, units). Removing the app through Settings alone is not enough to clear them: to delete the settings too, run `reg delete HKCU\Software\Pentatune /f` in a Command Prompt, or delete that key in Registry Editor (`regedit`).
+- **Portable copies share settings:** the portable ZIP runs without installing, and a portable copy and an installed copy read and write the same settings, so both see the same last opened tune, ports and units. Deleting the registry key above clears them for both.
 
 ### Linux
 - **AppImage (`Pentatune-*-x86_64.AppImage`):** Mark the file as executable (`chmod +x Pentatune-*.AppImage` or via right-click > Properties) and run it.

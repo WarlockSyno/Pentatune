@@ -133,6 +133,8 @@ class AutoTune:
     def _use(self, r: dict, steady: int, afr: float | None) -> bool:
         tps = r.get("TPSV")
         if "MAP" not in r or afr is None or tps is None:
+            if "MAP" not in r and "MAPV" in r:
+                return self._skip("missing MAP (this log has MAPV volts; log MAP too)")
             return self._skip("missing MAP, AFR or TPSV")
         if r.get("COOL", self.min_coolant) < self.min_coolant:
             return self._skip("engine cold")

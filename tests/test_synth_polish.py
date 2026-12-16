@@ -127,15 +127,17 @@ def test_panic_and_ostrich_controls_follow_connected_device(window, synth_lf, mo
     w, _app = window
     w._load(str(synth_lf))
 
-    # Disconnected: PANIC toolbar button, Back button, and duplicate label are hidden; Ostrich menu only shows connect items
+    # Disconnected: PANIC toolbar button, Back button, and duplicate label are hidden; every Ostrich menu item stays
+    # visible but the ones that need a device are disabled (ticket 15)
     assert w.toolbar.widgetForAction(w.panic_act) is None
     assert not w._panic_sep.isVisible()
     assert not w._resume_tb_act.isVisible()
     assert w.ost_label.isHidden()
     w.ostrich_menu.aboutToShow.emit()
-    assert not w.panic_act.isVisible() and not w.ost_banks_act.isVisible() and not w.ab_act.isVisible()
-    assert not w.ost_commit_act.isVisible() and not w.disconnect_act.isVisible() and not w.trace_act.isVisible()
-    assert w.ost_connect_act.isVisible() and w.ost_one_connect_act.isVisible()
+    assert all(a.isVisible() for a in w.ostrich_menu.actions())
+    assert not w.panic_act.isEnabled() and not w.ost_banks_act.isEnabled() and not w.ab_act.isEnabled()
+    assert not w.ost_commit_act.isEnabled() and not w.disconnect_act.isEnabled() and not w.trace_act.isEnabled()
+    assert w.ost_connect_act.isEnabled() and w.ost_one_connect_act.isEnabled()
     w.ostrich_menu.aboutToHide.emit()
 
     # Connected to simulated Ostrich (has banks and trace): PANIC toolbar button & banks show, One ROM commit stays hidden
@@ -143,8 +145,8 @@ def test_panic_and_ostrich_controls_follow_connected_device(window, synth_lf, mo
     assert w.toolbar.widgetForAction(w.panic_act) is not None and w._panic_sep.isVisible()
     assert not w.ost_label.isHidden() and not w._resume_tb_act.isVisible()
     w.ostrich_menu.aboutToShow.emit()
-    assert w.panic_act.isVisible() and w.ost_banks_act.isVisible() and w.ab_act.isVisible() and w.trace_act.isVisible()
-    assert w.disconnect_act.isVisible() and not w.ost_commit_act.isVisible()
+    assert w.panic_act.isEnabled() and w.ost_banks_act.isEnabled() and w.ab_act.isEnabled() and w.trace_act.isEnabled()
+    assert w.disconnect_act.isEnabled() and not w.ost_commit_act.isEnabled() and w.ost_commit_act.isVisible()
     w.ostrich_menu.aboutToHide.emit()
 
     # After PANIC: Back-to-working-bank toolbar button appears; after resume it hides again
@@ -168,8 +170,9 @@ def test_panic_and_ostrich_controls_follow_connected_device(window, synth_lf, mo
     assert w.toolbar.widgetForAction(w.panic_act) is None and not w._panic_sep.isVisible()
     assert not w.ost_label.isHidden()
     w.ostrich_menu.aboutToShow.emit()
-    assert w.ost_commit_act.isVisible() and w.disconnect_act.isVisible()
-    assert not w.panic_act.isVisible() and not w.ost_banks_act.isVisible() and not w.ab_act.isVisible() and not w.trace_act.isVisible()
+    assert w.ost_commit_act.isEnabled() and w.disconnect_act.isEnabled()
+    assert not w.panic_act.isEnabled() and not w.ost_banks_act.isEnabled() and not w.ab_act.isEnabled() and not w.trace_act.isEnabled()
+    assert w.panic_act.isVisible() and w.ost_banks_act.isVisible() and w.trace_act.isVisible()
     w.ostrich_menu.aboutToHide.emit()
     w.ostrich_disconnect()
     assert w.ost_label.isHidden()

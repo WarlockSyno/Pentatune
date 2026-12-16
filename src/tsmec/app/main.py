@@ -231,6 +231,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self._hw_scans = 0                   # threaded: pick-port ScanPorts running on the worker (the 5 s scan must not probe)
         self._last_pushed = None             # threaded: coalesced waiters all get one Pushed; handle it once
         self._close_after_commit = False     # threaded: a refused close is retried after OneRomCommit resolves
+        self._ost_trace_wait: set = set()    # trace_act while a threaded TraceStart/TraceStop is unanswered
         self._hw_busy = False                # threaded: the worker has an operation in flight or waiting
         self._hw_busy_label = ""
         self._hw_busy_command = ""
@@ -440,8 +441,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Replay a log...", lambda: (self.tabs.setCurrentWidget(self.log), self.log.open_replay()))
         m = self.menuBar().addMenu("&Ostrich")
         self.ostrich_menu = m
+        self.ostrich_menu.setToolTipsVisible(True)
         self.ostrich_menu.aboutToShow.connect(self._sync_ostrich_menu)
-        self.ostrich_menu.aboutToHide.connect(self._restore_ostrich_menu)
         self.ost_connect_act = act(m, "Connect", lambda: self.ostrich_connect())
         self.ost_connect_other_act = act(m, "Connect on another port...", lambda: self.ostrich_connect(pick=True))
         self.ost_one_connect_act = act(m, "Connect a One ROM (USB)", self.onerom_connect)
@@ -514,6 +515,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         has_cal = cal is not None
         for a in getattr(self, "_tune_actions", ()):
             a.setEnabled(has_cal)
+        self._sync_ostrich_actions()
         if hasattr(self, "undo_act"):
             self.undo_act.setEnabled(bool(cal and cal.undo_stack))
             self.redo_act.setEnabled(bool(cal and cal.redo_stack))
@@ -540,41 +542,62 @@ class MainWindow(DocumentMixin, QMainWindow):
         elif not has_banks and on_tb:
             self.toolbar.removeAction(self.panic_act)
         self._resume_tb_act.setVisible(has_banks and (self.panicked or self.on_b))
+        self._sync_ostrich_actions()
 
-    def _ostrich_menu_items(self) -> tuple:
-        return (self.ost_send_act, self.ost_compare_act, self.trace_act, self.ost_banks_sep,
-                self.ost_banks_act, self.panic_act, self.resume_act, self.ab_act, self.ost_copy_act,
-                self.ost_rom_sep, self.ost_write_act, self.ost_read_act, self.ost_commit_act,
-                self.ost_disc_sep, self.disconnect_act)
-
-    def _sync_ostrich_menu(self):
-        """While the Ostrich menu is open, hide items that do not apply to the current device."""
+    def _ostrich_applicability(self) -> dict:
+        """action -> None when it applies to the current device and tune, else the reason it does not."""
         info = self._hw_info()
         connected = info is not None
         has_banks = bool(connected and info.has_banks)
-        can_trace = bool(connected and info.can_trace)
         is_onerom = bool(connected and not info.has_banks)
         has_cal = self.tune.cal is not None
-        self.ost_send_act.setVisible(connected and has_cal)
-        self.ost_compare_act.setVisible(connected and has_cal)
-        self.trace_act.setVisible(can_trace and has_cal)
-        self.ost_banks_sep.setVisible(has_banks)
-        self.ost_banks_act.setVisible(has_banks)
-        self.panic_act.setVisible(has_banks)
-        self.resume_act.setVisible(has_banks)
-        self.ab_act.setVisible(has_banks)
-        self.ost_copy_act.setVisible(has_banks)
-        self.ost_rom_sep.setVisible(connected)
-        self.ost_write_act.setVisible(connected)
-        self.ost_read_act.setVisible(connected)
-        self.ost_commit_act.setVisible(is_onerom)
-        self.ost_disc_sep.setVisible(connected)
-        self.disconnect_act.setVisible(connected)
+        no_dev = "Connect an Ostrich first"
+        no_banks = f"A {info.name} has no banks (it serves a single image)" if connected else no_dev
+        no_tune = "Open a tune first"
+        if not connected:
+            trace = no_dev
+        elif not info.can_trace:
+            trace = f"A {info.name} can't show where the ECU is reading; the trace needs an Ostrich"
+        else:
+            trace = None if has_cal else no_tune
+        needs_both = no_dev if not connected else None if has_cal else no_tune
+        return {
+            self.ost_send_act: needs_both,
+            self.ost_compare_act: needs_both,
+            self.trace_act: trace,
+            self.ost_banks_act: None if has_banks else no_banks,
+            self.panic_act: None if has_banks else no_banks,
+            self.resume_act: None if has_banks else no_banks,
+            self.ab_act: None if has_banks else no_banks,
+            self.ost_copy_act: None if has_banks else no_banks,
+            self.ost_write_act: None if connected else no_dev,
+            self.ost_read_act: None if connected else no_dev,
+            self.ost_commit_act: None if is_onerom else ("Only a One ROM has flash to save to" if connected
+                                                         else "Connect a One ROM first"),
+            self.disconnect_act: None if connected else "Not connected",
+        }
 
-    def _restore_ostrich_menu(self):
-        """Restore visibility on menu close so Qt6's visible/enabled coupling never disables actions."""
-        for a in self._ostrich_menu_items():
-            a.setVisible(True)
+    def _sync_ostrich_actions(self):
+        """Every Ostrich item stays visible; one that does not apply is disabled with the reason as its tooltip.
+        The busy gate (_hw_conflicting_actions), the switch gate (Back / A-B) and a trace start/stop in flight
+        only narrow it further. PANIC has no gate: a device with banks always leaves it enabled."""
+        if not hasattr(self, "disconnect_act") or not hasattr(self, "_hw_conflicting_actions"):
+            return
+        gated = set(self._ost_trace_wait)
+        if self._threaded and self._hw_busy:
+            gated |= set(self._hw_conflicting_actions)
+        if self._hw_switching:
+            gated |= {self.resume_act, self.ab_act}
+        for a, why in self._ostrich_applicability().items():
+            a.setEnabled(why is None and a not in gated)
+            a.setToolTip(why or "")
+            a.setStatusTip(why or "")
+        for a in (self.ost_connect_act, self.ost_connect_other_act, self.ost_one_connect_act):
+            a.setEnabled(a not in gated)
+
+    def _sync_ostrich_menu(self):
+        """Menu about to open: refresh only. Nothing is hidden; a disabled item explains itself in its tooltip."""
+        self._sync_ostrich_actions()
 
     def show_user_guide(self):
         from .helpdocs import UserGuideDialog
@@ -912,6 +935,7 @@ class MainWindow(DocumentMixin, QMainWindow):
 
     def update_lights(self):
         """Status bar: is the ECU streaming, is the wideband reading, Ostrich state, tuning mode."""
+        self._sync_ostrich_actions()      # the device may have changed without a menu sync (stale state must never block PANIC)
         log = self.log
         age = time.monotonic() - log.last_seen if log.last_seen else None
         if log.src and age is not None and age < 2:
@@ -1111,9 +1135,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         """Apply the one busy gate. Safety actions are deliberately not in this list."""
         if not self._threaded:
             return
-        enabled = not self._hw_busy
-        for action in getattr(self, "_hw_conflicting_actions", ()):
-            action.setEnabled(enabled)
+        self._sync_ostrich_actions()
         if self._hw_busy and self._hw_busy_cancellable:
             self.disconnect_act.setText("Disconnect (abandon)")
         else:
@@ -1970,10 +1992,8 @@ class MainWindow(DocumentMixin, QMainWindow):
     def _hw_sync_switch_actions(self):
         """A second switch would replace one still waiting in the queue ("last intent wins"), so Back to the working
         bank and A/B stay off until every switch has been answered. PANIC never waits."""
-        free = not self._hw_switching
-        self.resume_act.setEnabled(free)
-        self._resume_tb_act.setEnabled(free)
-        self.ab_act.setEnabled(free)
+        self._resume_tb_act.setEnabled(not self._hw_switching)
+        self._sync_ostrich_actions()
 
     def _hw_switch_busy(self, what: str) -> bool:
         """Said by the handlers of the actions switched off above, for a caller that is not the menu (palette, script)."""
@@ -2187,7 +2207,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         second click cannot queue a start behind a start (the queue lets a TraceStop cancel a queued TraceStart, and
         the Ostrich would then be started twice). The 200 ms polls start when the answer to the start is."""
         session = self._hw_session
-        self.trace_act.setEnabled(False)
+        self._ost_trace_wait.add(self.trace_act)
+        self._sync_ostrich_actions()
         if on:
             self.hw.submit(HW.TraceStart(self.trace_map.lo, self.trace_map.hi),
                            on_result=partial(self._trace_started, session), on_failure=partial(self._trace_cmd_failed, session))
@@ -2196,20 +2217,24 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.hw.submit(HW.TraceStop(), on_result=partial(self._trace_stopped, session),
                            on_failure=partial(self._trace_cmd_failed, session))
 
+    def _trace_wait_done(self):
+        self._ost_trace_wait.discard(self.trace_act)
+        self._sync_ostrich_actions()
+
     def _trace_started(self, session: int, _result):
-        self.trace_act.setEnabled(True)
+        self._trace_wait_done()
         if session != self._hw_session or not self.trace_act.isChecked():
             return      # disconnected since, or switched off again before the Ostrich answered: no polls
         self.trace_timer.start(200)
 
     def _trace_stopped(self, session: int, _result):
-        self.trace_act.setEnabled(True)
+        self._trace_wait_done()
         if session != self._hw_session:
             return
         self.tune.set_trace({})
 
     def _trace_cmd_failed(self, session: int, failure):
-        self.trace_act.setEnabled(True)
+        self._trace_wait_done()
         if session != self._hw_session:
             return
         if failure.kind in _BUSY_KINDS:     # refused for a full queue: the Ostrich was not asked

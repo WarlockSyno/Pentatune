@@ -647,6 +647,7 @@ class LogTab(QWidget):
     def _tune_log(self, panel):
         if not self.rows or not panel.tool:
             return
+        panel.reset()         # a run reports the log alone, not the samples collected before it (#07)
         for r in self._selected_rows():
             panel.feed(r, live=False)
         panel.refresh()

@@ -431,9 +431,12 @@ def _critical(boxes):
 def test_threaded_bulk_actions_are_not_hidden_by_a_slice4_warning(tw, ports):
     _connect(tw, ports)
     assert not hasattr(tw, "hw_banner")
-    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working",
-                "Write BIN", "Read BIN", "One ROM: save")
+    # connected to a (simulated) Ostrich: the One ROM commit is One ROM only, so it is shown but disabled with a
+    # reason (ticket 15); the other six are live.
+    prefixes = ("Connect a One ROM", "Compare with", "Banks", "Copy the working", "Write BIN", "Read BIN")
     assert all(a.isEnabled() for a in tw.ostrich_menu.actions() if a.text().startswith(prefixes))
+    (commit,) = [a for a in tw.ostrich_menu.actions() if a.text().startswith("One ROM: save")]
+    assert commit.isVisible() and not commit.isEnabled() and "One ROM" in commit.toolTip()
     tw.ostrich_disconnect()
     _connect(tw, ports, 2)
 
@@ -810,7 +813,8 @@ def test_every_slice5_action_is_enabled_and_no_handler_refuses(tw):
                 "Write BIN", "Read BIN", "One ROM: save")
     actions = [a for a in tw.ostrich_menu.actions() if a.text().startswith(prefixes)]
     assert len(actions) == 7
-    assert all(a.isEnabled() for a in actions)
+    assert all(a.isVisible() for a in actions)          # shown even when they do not apply (ticket 15)
+    assert not any(a.isEnabled() for a in actions if not a.text().startswith("Connect a One ROM"))   # no device yet
     assert all(not tw._hw_unsupported(a.text()) for a in actions)
 
 

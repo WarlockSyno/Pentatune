@@ -231,7 +231,7 @@ Notes:
   (`scripts/gen_third_party_licenses.py`, built from the installed package metadata; it names each component and
   points at the upstream licence texts, it does not reproduce them). The installer, AppImage and Flatpak install the
   same three files. How much more to ship (for example the full Qt/LGPL texts) is the owner's decision.
-- **Not signed.** Windows SmartScreen will warn on the installer until it is code-signed.
+- **Not signed.** Windows SmartScreen may warn about the unsigned installer and portable exe; this has not been verified on a real machine, and it stops once the build is code-signed.
 - **Windows CLI.** `pentatune.exe` is a windowed (GUI-subsystem) app, so `pentatune.exe cli ...` prints nothing
   in a terminal. The same folder (portable zip and installed copy) also holds `pentatune-cli.exe`, a console exe
   from the same build: `pentatune-cli check tune.mpt`, `pentatune-cli --help` (no leading `cli`; a bare launch
