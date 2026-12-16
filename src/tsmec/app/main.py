@@ -509,6 +509,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Check for updates...", self.check_for_updates)
         m.addSeparator()
         act(m, f"About {APP_NAME}...", self.show_about)
+        act(m, "Disclaimer...", self.show_disclaimer)
         self._ws_sep = self.toolbar.addSeparator()
         for a in self.ws_acts.values():
             self.toolbar.addAction(a)
@@ -642,6 +643,20 @@ class MainWindow(DocumentMixin, QMainWindow):
     def show_about(self):
         from .helpdocs import AboutDialog
         AboutDialog(self, open_guide=self.show_user_guide).exec()
+
+    def show_disclaimer(self):
+        from .helpdocs import DisclaimerDialog
+        DisclaimerDialog(self).exec()
+
+    def show_first_run_disclaimer(self):
+        """The liability disclaimer, once per wording (a text hash in QSettings, so an edited
+        wording shows it again); never twice in a session."""
+        from .. import disclaimer
+        from .helpdocs import DisclaimerDialog
+        if not disclaimer.disclaimer_needed(_settings()):
+            return
+        DisclaimerDialog(self).exec()
+        disclaimer.mark_disclaimer_seen(_settings())
 
     # ----- help: the manual update check (the app's only outbound web request) -----
 
@@ -2819,7 +2834,13 @@ def run(argv: list[str] | None = None) -> int:
         w._load(args[-1])
     w.show()
     if not _settings().value(chrome.SETUP_KEY, False):
-        QTimer.singleShot(0, w.setup_assistant)   # first run only; also under File > Setup assistant
+        # First run: the setup assistant first, the disclaimer only after it has closed -- two
+        # queued singleShots would fire the second inside the assistant's nested event loop,
+        # leaving two modal dialogs fighting. Afterwards (or on any later start until the
+        # wording changes) the disclaimer shows by itself.
+        QTimer.singleShot(0, lambda: (w.setup_assistant(), w.show_first_run_disclaimer()))
+    else:
+        QTimer.singleShot(0, w.show_first_run_disclaimer)
     return app.exec()
 
 

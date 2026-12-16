@@ -204,7 +204,7 @@ def test_boost_knock_dyno_and_history(window, car_mpt, tmp_path):
     rows = ["t,RPM,MAP,BARO,TPSV,BSTT,VEHSPD,RT1,InjPW"]
     for i in range(60):
         rows.append(f"{i * 0.05:.2f},{3500 + 40 * i},{14.7 + tgt - 2:.2f},14.7,4.6,{tgt:.2f},{30 + i * 0.4:.1f},"
-                    f"{2.5 if i % 10 == 0 else 0},9000")
+                    f"{2.5 if i % 10 == 0 else 0},9")
     log = tmp_path / "pull.csv"
     log.write_text("\n".join(rows) + "\n")
     w.log.replay(str(log))

@@ -27,9 +27,9 @@ def test_watchdog_needs_hold_and_repeats_slowly(car_mpt):
     assert [x.kind for x in w.check(over, 6.0)] == ["overboost"]
     w2 = Watchdog(Limits(hold=1))
     kinds = {x.kind for x in w2.check({"MAP": 25, "BARO": 14.7, "WBAFR": 13.5, "AFRatio": 11, "RT2": 4,
-                                       "COOL": 240, "RPM": 6000, "InjPW": 20000}, 0)}
+                                       "COOL": 240, "RPM": 6000, "InjPW": 20}, 0)}
     assert kinds == {"lean", "knock", "coolant", "idc"}   # 10.3 psi < 20: no overboost; WBAFR wins over AFRatio
-    assert injector_duty({"RPM": 6000, "InjPW": 10000}) == pytest.approx(100.0)
+    assert injector_duty({"RPM": 6000, "InjPW": 10}) == pytest.approx(100.0)   # 10 ms at 6000 rpm, batch fire
 
 
 def _wot(target, boost, rpm=4500, n=20):

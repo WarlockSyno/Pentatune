@@ -4,7 +4,7 @@ Welcome to Pentatune, a desktop tuning suite for the Dodge SMEC (T-SMEC) turbo E
 
 This guide is written for tuners and car owners. You do not need to be a programmer or use a command line to use Pentatune.
 
-> **Safety first:** Pentatune edits real engine calibrations. Always keep a backup copy of your original `.mpt` tune and `.bin` chip image somewhere safe before making changes, and review your edits before running them on an engine.
+> **Safety first:** Pentatune edits real engine calibrations. Always keep a backup copy of your original `.mpt` tune and `.bin` chip image somewhere safe before making changes, and review your edits before running them on an engine. Pentatune also shows the full no-warranty, no-liability notice under **Help > Disclaimer**; read it before you tune.
 
 ---
 

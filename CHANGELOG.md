@@ -8,6 +8,7 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- The liability disclaimer (owner-approved wording, tickets 14 and 16): one constant (`src/tsmec/disclaimer.py`) shown by a new Help > `Disclaimer...` item, from the About box, and once on first run (a single OK, remembered in QSettings by a hash of the text, so it reappears only when the wording changes, and never while the setup assistant is open). The same text sits verbatim in `NOTICE` ("No warranty, no liability") and at the bottom of `README.md`, guarded by a drift test (`tests/test_synth_disclaimer.py`).
 - Help > `Check for updates...`: a manual, one-request check of GitHub Releases for a newer stable version (never automatic, no settings, no download). The request is a plain GET to `api.github.com` with a `User-Agent: Pentatune/<version>` header, run off the UI thread, and every failure (404, rate limit, offline, timeout) ends as a plain "couldn't check"; documented in the user guide. (`src/tsmec/updatecheck.py`)
 - Non-technical user guide (`docs/user-guide.md`) covering installation (Windows installer/portable, Linux AppImage/Flatpak), first-run setup, safe tune editing, logging/auto-tune, live tuning, building BINs, keyboard shortcuts, icons, and troubleshooting.
 - In-app documentation dialogs (`app/helpdocs.py`) accessible from the expanded Help menu and Start Page: offline searchable User Guide (`Help > User guide...`, bundled in PyInstaller builds), Keyboard Shortcuts & Icons Legend (`Help > Keyboard shortcuts and icons...`), Table Help Pane (`F1`), and About Pentatune (`Help > About Pentatune...`).
@@ -18,7 +19,7 @@ work landed on `main`.
 - One name for one concept: the total-timing grids are called `computed views` everywhere (the Total timing editor note, the CLI `show` output and diff/tree descriptions) instead of mixing `Calculated ...` and `Computed views`.
 - Contextual GUI layout and controls:
   - The toolbar `PANIC (F12)` button now appears only when connected to a bank-capable Ostrich, and a contextual `Back to working bank` toolbar button appears while the car is on the safe bank or bank B.
-  - The `Ostrich` menu hides inapplicable hardware actions while open (disconnected, Ostrich vs One ROM), and the status bar hides the duplicate `Ostrich: not connected` text when disconnected.
+  - The `Ostrich` menu shows every action but disables the ones that do not apply (disconnected, Ostrich vs One ROM, no tune open) with the reason as a tooltip, and the status bar hides the duplicate `Ostrich: not connected` text when disconnected.
   - Status bar lights (`ECU`, `Wideband`, `Ostrich`) are all clickable with pointer cursors.
   - Tune-dependent actions (`Save`, `Compare`, `Fuel calc`, `Build BIN`, `Undo`/`Redo`, workspace buttons, and the Safety Checks badge) disable or hide until a calibration is open.
   - Curve editors hide log scatter, scatter colour, live-nudge/wideband-fix/clear-trail buttons, and auto-tune `Apply all`/`Apply half` buttons until log/live/auto-tune data applies.
@@ -27,6 +28,13 @@ work landed on `main`.
 - README and `docs/README.md` lead with release downloads and the User Guide for non-technical users; `docs/features.md` updates hardware verification status to match landed bench/car sessions.
 
 ### Fixed
+- The logger's FINADV (FinalAdvanceActual) channel decoded its byte through the MPScan tag's 0..255 ->
+  -64..64 mapping, which adds a -64 deg offset the firmware doesn't have: the ASM stores a signed byte in
+  0.5 deg units (dwell code: 0xA6 = 166 counts = 83 deg), so key-on read -64 and idle read -48..-31 where
+  the engine really sat at 0 and +16..+32 deg BTDC. FINADV now decodes as signed byte x 0.5 deg (gauge and
+  spark chart -64..+64 deg), via a new per-channel tag override table (`tsmec.logger.channels.TAG_OVERRIDES`).
+  Logs recorded before this fix keep their stored values: a log holds decoded numbers, not raws, so old
+  files are not re-scaled.
 - CLI: `show <cal>` no longer dies with `UnicodeEncodeError` on Windows when output is redirected (cp1252/cp437
   consoles); characters the code page cannot encode print as `?` and the stream's own encoding is kept.
 - CLI: an unknown table (`show`, `set`), unknown feature key (`feature`), a non-32K file given to `bin`, and a file
@@ -37,6 +45,12 @@ work landed on `main`.
 - The window title's `*` and the unsaved-changes prompt follow "differs from the file on disk": undoing back to the
   saved state (or re-entering the old value) clears them, redo and undo past a save set them again.
 - `docs/development.md` lists why 21 tests skip on a full-fixture Windows run (all intended).
+- Logger: the `InjPW` channel (InjectorPulsewidth word, RAM 0x5B/0x5C) now decodes as raw x 0.004 ms (one
+  output-compare count = 4 us: /8 timer prescaler at a 2 MHz E-clock, "timer resolution = 4uSec per tick"), not
+  the MPScan tag's raw x 0.75 "mSec". Idle is now ~2.1 ms, not ~400; the `mSec` label is kept and is now correct.
+  Injector duty (watchdog alarm and the dyno panel's peak duty) reads the new scale. **Logs recorded before this
+  fix hold values decoded with the old (wrong) scale and are not migrated — InjPW numbers in them are 187.5x too
+  big and their duty figures are wrong.** Re-record logs, or divide old InjPW values by 187.5 to get ms.
 
 ## [0.1.0] - 2026-12-02
 

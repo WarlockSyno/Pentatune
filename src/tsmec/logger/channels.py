@@ -29,12 +29,16 @@ class Channel:
     size: int = 1
     gauge_lo: float = 0.0
     gauge_hi: float = 255.0
+    signed_scale: float | None = None   # set: raw is two's complement, this many units a count
 
     @property
     def raw_max(self) -> int:
         return 0xFF if self.size == 1 else 0xFFFF
 
     def to_eng(self, raw: int) -> float:
+        if self.signed_scale is not None:
+            half = 1 << (8 * self.size - 1)
+            return (raw - 2 * half if raw >= half else raw) * self.signed_scale
         return self.lo + (self.hi - self.lo) * raw / self.raw_max
 
     @property
@@ -56,6 +60,33 @@ def afr_range(cal) -> tuple[float, float]:
     """AFRatio's scaling from the tune's WB2AFR y axis, or the template default."""
     t = cal.by_name.get("WB2AFR") if cal else None
     return (t.yaxis.lo, t.yaxis.hi) if t and t.yaxis else AFR_RANGE
+
+
+# --- Per-channel tag overrides ------------------------------------------------------
+# Some MPScan tags in the ASM carry scaling the firmware disproves. Each entry is one
+# additive fix, keyed by channel short name (or RAM symbol), merged over the fields the
+# tag parser produced in load_channels; a new fix is just another entry in this dict.
+#
+# FINADV (FinalAdvanceActual, RAM 0xD0): the ASM stores it as a signed byte in 0.5 deg
+# units, offset 0 (T-SMEC v19 asm 7038 `staa FinalAdvanceActual`; the dwell code at 7042
+# does `ldaa #0xa6` commented `0xa6 = 83deg`, i.e. 166 counts = 83 deg, and the
+# anti-lag substitute works out to +-16 deg in the same scale). The tag's 0..255 ->
+# -64..64 mapping adds a bogus -64 deg offset: key-on read -64 (raw 0, RAM zero-init)
+# and idle read -48..-31 where the engine really sat at +16..+32 deg BTDC. Logs
+# recorded before this fix keep their stored values: a log file holds decoded numbers,
+# not raws, so old logs stay as they are.
+#
+# InjPW (InjectorPulsewidth_HB/LB, word at 0x5B/0x5C): the ASM stores output-compare timer
+# ticks; TMSK2 = 0x02 sets the 68HC11 timer prescaler to /8 at a 2 MHz E-clock ("timer
+# resolution = 4uSec per tick", asm 4920), so one raw count is 4 us and the value is
+# raw * 0.004 ms (0 to 262.14 ms over the word), not the tag's raw * 0.75 "mSec" (ASM
+# trace: idle raw 532 = 2.128 ms; key-on prime raw 8000 = PRSHOT cold 32 * 250 = 32 ms).
+# The unit label "mSec" is kept: it is now correct. Logs recorded before this fix keep
+# their stored values (187.5x too big).
+TAG_OVERRIDES: dict[str, dict] = {
+    "FINADV": dict(signed_scale=0.5, gauge_lo=-64.0, gauge_hi=64.0),
+    "InjPW": dict(lo=0.0, hi=262.14, gauge_lo=0.0, gauge_hi=262.14),
+}
 
 
 def load_channels(asm: str | Path, map_bar: float = 2.0, afr: tuple[float, float] | None = AFR_RANGE) -> list[Channel]:
@@ -84,6 +115,8 @@ def load_channels(asm: str | Path, map_bar: float = 2.0, afr: tuple[float, float
             ch = replace(ch, hi=ch.lo + (ch.hi - ch.lo) * map_bar / 2, gauge_hi=ch.gauge_hi * map_bar / 2)
         if ch.symbol == "AFRatio" and afr:
             ch = replace(ch, lo=afr[0], hi=afr[1], gauge_lo=afr[0], gauge_hi=afr[1])
+        if ov := TAG_OVERRIDES.get(ch.name) or TAG_OVERRIDES.get(ch.symbol):
+            ch = replace(ch, **ov)
         out.setdefault(ch.name, ch)
     return sorted(out.values(), key=lambda c: c.address)
 
@@ -106,6 +139,7 @@ SIMULATED = [
     Channel("MAP", "MapValue", 0x63, "psi", 0, 29, 1, 0, 30),
     Channel("AFRatio", "AFRatio", 0xCE, "ratio", 0, 100, 1, 10, 20),
     Channel("WGDC", "CurrentWastegateDutyCycle", 0x0A, "%", 0, 127, 1, 0, 99),
-    Channel("FINADV", "FinalAdvanceActual", 0xD0, "deg", -64, 64, 1, -10, 45),
+    Channel("FINADV", "FinalAdvanceActual", 0xD0, "deg", 0, 63.5, 1, -64, 64,
+            signed_scale=0.5),   # lo/hi unused: signed 0.5 deg a count, like the live ASM channel
     Channel("PkRT", "PeakRec_KnockMax", 0xB4, "deg", 0, 127, 1, 0, 10),
 ]

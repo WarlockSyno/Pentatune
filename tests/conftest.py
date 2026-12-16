@@ -71,7 +71,9 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #   203 measured: + 7 test_app_smoke GUI tests (3 twinned with test_synth_app.py, 4 with new test_synth_app_tools.py).
 #   193 measured: + 10 test_round15 tests (locks, ramp/weighted nudge, hits, partial restore, rounding, live keys, correction view, log hits, WOT trigger); twins in test_synth_round15.py.
 #   210 measured: + tests/test_tgtidl_channel.py TgtIdl pin (1 fixture-backed skip; ticket 09).
-CI_SKIP_BUDGET = 213 if sys.platform == "win32" else 210
+#   211 measured: + tests/test_injpw_channel.py InjPW scale (1 fixture-backed skip; ticket 11; the override
+#     mechanism test in that file needs no fixtures).
+CI_SKIP_BUDGET = 214 if sys.platform == "win32" else 211
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:

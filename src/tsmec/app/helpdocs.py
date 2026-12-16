@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QHeaderVi
                                QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
+from ..disclaimer import DISCLAIMER_TEXT, DISCLAIMER_TITLE
 from .icons import app_icon
 
 REPO_URL = "https://github.com/WarlockSyno/Pentatune"
@@ -253,6 +254,26 @@ class ShortcutsDialog(QDialog):
         lay.addWidget(bb)
 
 
+class DisclaimerDialog(QDialog):
+    """The full liability disclaimer (Help > Disclaimer, first run, and from About)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"{APP_NAME} {DISCLAIMER_TITLE}")
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+        self.viewer = QTextBrowser()
+        self.viewer.setPlainText(DISCLAIMER_TEXT)
+        lay.addWidget(self.viewer, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def plain_text(self) -> str:
+        return self.viewer.toPlainText()
+
+
 class AboutDialog(QDialog):
     """About Pentatune: version, license, safety reminder, and quick links."""
 
@@ -278,8 +299,9 @@ class AboutDialog(QDialog):
         body = QLabel(
             "<p>Open and edit MP Tuner calibrations losslessly, inspect 2D/3D computed timing views, "
             "log and auto-tune, tune live with an Ostrich 2.0 or One ROM, and build verified BIN images.</p>"
-            "<p><b>Use at your own risk:</b> Pentatune edits engine calibrations. Always keep backups of your "
-            "original tune and BIN, and review your changes before running them on an engine.</p>"
+            "<p><b>Disclaimer:</b> Pentatune is provided as is, with no warranty of any kind and no liability "
+            "for harm or damage to equipment, vehicles, property or persons. The full text opens "
+            "below and is shown on first start.</p>"
             f"<p>Licensed under GPL-3.0-or-later (see LICENSE and NOTICE).<br>"
             f"Project page: <a href='{REPO_URL}'>{REPO_URL}</a></p>"
         )
@@ -288,6 +310,9 @@ class AboutDialog(QDialog):
         lay.addWidget(body)
 
         row = QHBoxLayout()
+        db = QPushButton("Read the full disclaimer...")
+        db.clicked.connect(lambda: DisclaimerDialog(self).exec())
+        row.addWidget(db)
         if open_guide is not None:
             gb = QPushButton("Open User Guide...")
             gb.clicked.connect(lambda: (self.accept(), open_guide()))

@@ -87,12 +87,11 @@ class Watchdog:
 
 
 def pulsewidth_ms(s: dict) -> float | None:
-    """Injector pulsewidth in ms from InjPW. The ASM tags it 0-49152 over the word,
-    i.e. 0.75 µs a count read as µs, so the logged value is µs (inferred)."""
+    """Injector pulsewidth in ms from InjPW, decoded as raw * 0.004: the ASM
+    stores output-compare ticks of the /8 timer prescaler at a 2 MHz E-clock,
+    4 us per count (logger.channels.TAG_OVERRIDES; issue 11)."""
     v = s.get("InjPW")
-    if v is None:
-        return None
-    return v / 1000 if v > 100 else v
+    return None if v is None else float(v)
 
 
 def injector_duty(s: dict, injections_per_cycle: int = 2) -> float | None:

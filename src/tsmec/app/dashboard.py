@@ -16,7 +16,7 @@ KEY = "dashboard/layout"
 LABELS = {"AFRatio": "AFR"}   # short display names for channels
 # what LogTab showed before the dashboard was adjustable: (name, unit, lo, hi)
 DEFAULT_CHANNELS = (("RPM", "rpm", 0, 8000), ("BOOST", "psi", -15, 30), ("AFRatio", "AFR", 10, 18),
-                    ("FINADV", "deg", -10, 45), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
+                    ("FINADV", "deg", -64, 64), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
 # default alarm limits (low, high) for channels that have an obvious safe band; a slot's own levels win
 DEFAULT_LIMITS = {"BATV": (12.0, 15.0), "COOL": (None, 220.0)}
 STALE_S = 5.0  # a channel that hasn't updated for this long, while others have, is shown as old

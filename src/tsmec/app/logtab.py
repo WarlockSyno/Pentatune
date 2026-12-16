@@ -37,7 +37,7 @@ class LogTab(QWidget):
     """MP Scan's job: live gauges and charts from the ECU, recording, and replay of a saved log."""
     sample_seen = Signal(dict)
     GAUGES = (("RPM", "rpm", 0, 8000), ("BOOST", "psi", -15, 30), ("AFRatio", "AFR", 10, 18),
-              ("FINADV", "deg", -10, 45), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
+              ("FINADV", "deg", -64, 64), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
     # more channels the dashboard can show (anything else logged is added with a 0-100 range)
     EXTRA = (("COOL", "degF", -40, 260), ("MAP", "psi", 0, 45), ("BARO", "psi", 10, 16), ("TPSV", "V", 0, 5),
              ("VEHSPD", "mph", 0, 160), ("WBAFR", "AFR", 10, 18), ("BATTV", "V", 8, 16))
@@ -167,7 +167,7 @@ class LogTab(QWidget):
             "BOOST": StripChart("Boost", "psi", -15, 30),
             "AFRatio": StripChart("AFR", "", 10, 18),
             "WGDC": StripChart("WG duty", "%", 0, 100),
-            "FINADV": StripChart("Spark", "deg", -10, 45),
+            "FINADV": StripChart("Spark", "deg", -64, 64),
             "KNOCK": StripChart("Knock retard", "deg", 0, 10),
         }
         for c in self.charts.values():

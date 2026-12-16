@@ -89,7 +89,9 @@ On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1` if they are not
 
 ## Use at your own risk
 
-Pentatune edits engine calibrations. Keep a backup of your original tune and BIN, and check your work before it goes near an engine.
+Use at your own risk. Pentatune edits engine calibrations and can write them to hardware such as an Ostrich or a One ROM. A wrong calibration can damage or destroy an engine, cause a fire, cause a crash, injure or kill people, and may break emissions and road-use law where you live. Pentatune and its safety checks cannot see your engine, your fuel system or your car, and they can be wrong.
+
+Pentatune is provided "as is", without warranty of any kind. The author and contributors are not responsible or liable for any harm or damage to equipment, vehicles, property or persons, or for lost data, however caused, arising from using this software or from any tune made with it. You are responsible for checking every change, keeping a backup of your original tune and BIN, and testing safely (off-road or on a dyno, with a way to stop). Nothing here is professional tuning or legal advice. This notice sits beside, and does not replace, the warranty and liability disclaimer in the GNU General Public License (sections 15 and 16, see LICENSE).
 
 ## License
 
