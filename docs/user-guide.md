@@ -112,6 +112,9 @@ Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hid
 - **Automatic History snapshots:** Every save, BIN build, Ostrich BIN write, and auto-tune pass automatically keeps a snapshot in `<tune>.history/`. Open **File > History (snapshots)...** to compare or restore individual tables.
 - **Known Good:** After a clean run on the car, use **File > Mark as known good...**. Pre-flight screens will compare future edits against it, and **File > Revert to known good** puts every changed table back in one click.
 
+### Changing the MAP sensor
+- **Tools > Change MAP sensor** (or `pentatune mapsensor <tune> 3` on the command line) rescales every MAP-based table and the sensor constants for a new bar rating. Pick a named sensor from the **Sensor** list - for example the GM/Delphi 12223861 3-bar (`pentatune mapsensor <tune> 3 --sensor gm-12223861`) - to write that sensor's fitted constants instead of the tune's own bar choice; the dialog previews the constant diff and the worst-case error against the sensor curve, and `pentatune mapsensor --list-sensors` lists the presets with their sources. Fuel tables are keyed to MAP: on a mismatched sensor every cell's effective load shifts by about 1 psi, so a sensor change needs a re-tune - Pentatune never retunes automatically, and the change is one undo step.
+
 ---
 
 ## 6. Logging, Auto Tune, and Analysis
@@ -226,6 +229,9 @@ Check if the table has a `🔑` icon. A few startup tables (`PRSHOT`, `TTEMPL`, 
 
 **My window layout or panels got tangled up.**
 Choose **View > Reset window layout** to return to a clean default layout.
+
+**How do I check if a newer version of Pentatune is out?**
+Choose **Help > Check for updates...**. This is the app's only outbound web request, and it happens only when you click it — never in the background and never at start-up. It sends one plain GET to `api.github.com` for the project's latest release, with two headers: a `User-Agent` naming Pentatune and your version (GitHub requires one), and an `Accept` naming the JSON format. Like any web request it reveals your IP address to GitHub; no tune data, no VIN, no serial data and no machine identifiers are ever sent. If a newer release is found it shows the version, a short excerpt of the release notes and an **Open release page** button; if it cannot reach GitHub, the answer is a plain "couldn't check" and nothing else happens. You can simply never use this item — everything works offline.
 
 **I found a bug or something does not match my car.**
 Open **Help > Open reports folder** to grab any hardware check or crash report, and open an issue on [GitHub](https://github.com/WarlockSyno/Pentatune/issues). Please do **not** attach copyrighted third-party firmware `.asm` files or commercial tunes/BINs to public issues.

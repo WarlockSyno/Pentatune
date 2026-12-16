@@ -7,7 +7,7 @@ back from the library. tests/test_convert.py compares against the 2-bar template
 import pytest
 import synth
 
-from tsmec.cal import curves
+from tsmec.cal import curves, convert
 from tsmec.cal.convert import change_map_sensor, resize_injectors
 from tsmec.cal.parser import CalFile
 
@@ -127,3 +127,82 @@ def test_injector_resize_needs_a_size_and_a_valid_target(tmp_path, synth_lf):
     p = synth.write_synth_mpt(tmp_path / "nosize.mpt", header={"mpbar": "2.0"})
     with pytest.raises(ValueError, match="no injector size"):
         resize_injectors(CalFile.load(p), 80.0)
+
+
+# ---------- named 3-bar MAP sensor presets (ticket 24) ----------
+# The GM/Delphi 12223861 datasheet curve, kPa = slope*V + offset. The pinned fit results were
+# derived independently of the library (converter form byte = (counts*(256+MULT)+ADD)//256,
+# counts = round(V/5*255), byte 255 = 3 bar = 43.5 psi, 1 psi = 6.895 kPa, range 0.5-4.9 V).
+GM_SLOPE, GM_OFFSET = 61.639, 1.106
+
+
+def test_gm_12223861_fit_hits_the_pinned_constants():
+    mult, add, rms, worst = convert.fit_map_constants(GM_SLOPE, GM_OFFSET, 0.5, 4.9, 3.0)
+    assert mult == 0x07 and add == 0x00F1
+    assert round(rms, 2) == 0.11 and round(worst, 2) == -0.48        # psi; worst is the top-end saturation
+
+
+def test_the_old_s60_constants_read_about_a_psi_high_on_the_gm_curve():
+    worst, rms = convert.map_converter_errors(0x09, 0x0700, GM_SLOPE, GM_OFFSET, 0.5, 4.9, 3.0)
+    assert 1.0 < rms < 1.2 and worst > 0.8                           # everything reads high, ~+1.1 psi rms
+
+
+def test_fit_refuses_a_curve_that_needs_a_negative_offset():
+    with pytest.raises(ValueError, match="negative MAPADD"):
+        convert.fit_map_constants(61.639, -40.0, 0.5, 4.9, 3.0)
+
+
+def test_preset_table_has_the_pinned_constants_and_a_source_each():
+    assert len(convert.MAP_SENSOR_PRESETS) == 2
+    gm = convert.MAP_SENSOR_PRESETS["gm-12223861"]
+    fit = convert.fit_map_constants(GM_SLOPE, GM_OFFSET, 0.5, 4.9, 3.0)
+    assert (gm.mult, gm.add, gm.rms_psi, gm.worst_psi) == fit
+    assert gm.source and gm.curve
+    s60 = convert.MAP_SENSOR_PRESETS["volvo-s60-3bar"]
+    assert (s60.mult, s60.add) == (0x09, 0x0700) and s60.source      # the tune's own 3.0 Bar constants
+
+
+def _tune_with_mapadd(tmp_path, name="with_mapadd.mpt"):
+    tables = synth.default_tables() + [
+        synth.T("MAPADD", 6, [(2, 0x0500)], lname="MAP offset",
+                choices="2.0_Bar 0500 3.0_Bar 0700", extra={"mpmapaxis": "w"})]
+    return synth.write_synth_mpt(tmp_path / name, tables=tables)
+
+
+def test_gm_preset_writes_the_fitted_constants_in_one_undo_step(tmp_path):
+    cal = CalFile.load(_tune_with_mapadd(tmp_path))
+    before = cal.text()
+    assert change_map_sensor(cal, 3.0, "gm-12223861") == []
+    assert cal.map_bar == 3.0
+    assert raws(cal, "MAPMULT") == [0x07] and raws(cal, "MAPADD") == [0x00F1]
+    assert len(cal.undo_stack) == 1 and "GM/Delphi 12223861 3-bar" in cal.undo_stack[-1][0]
+    cal.undo()
+    assert cal.text() == before and cal.map_bar == 2.0
+
+
+def test_s60_preset_writes_the_real_s60_constants_not_the_synth_choice(synth_mpt):
+    plain = CalFile.load(synth_mpt)
+    change_map_sensor(plain, 3.0)                                    # the tune's "3.0 Bar" choice
+    choice = plain.raw("MAPMULT")
+    preset = CalFile.load(synth_mpt)
+    change_map_sensor(preset, 3.0, "volvo-s60-3bar")
+    assert preset.raw("MAPMULT") == 0x09 and choice == 1             # the preset's own constants win
+
+
+def test_preset_at_the_current_bar_refits_the_constants_without_a_second_rescale(tmp_path):
+    cal = CalFile.load(_tune_with_mapadd(tmp_path))
+    change_map_sensor(cal, 3.0)                                      # plain 3-bar first
+    points = curves.points(cal.by_name["MAPTBL"])
+    assert change_map_sensor(cal, 3.0, "gm-12223861") == []          # same bar, different constants
+    assert raws(cal, "MAPMULT") == [0x07] and raws(cal, "MAPADD") == [0x00F1]
+    assert curves.points(cal.by_name["MAPTBL"]) == points            # MAP values are not rescaled twice
+    assert len(cal.undo_stack) == 2
+
+
+def test_preset_errors_leave_the_tune_alone(tmp_path):
+    cal = CalFile.load(_tune_with_mapadd(tmp_path))
+    with pytest.raises(ValueError, match="unknown MAP sensor preset"):
+        change_map_sensor(cal, 3.0, "aem-3point5bar")
+    with pytest.raises(ValueError, match="3-bar sensor"):
+        change_map_sensor(cal, 2.0, "gm-12223861")
+    assert cal.map_bar == 2.0 and not cal.undo_stack

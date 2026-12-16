@@ -73,6 +73,66 @@ def test_map_cancel_after_touching_the_combo_leaves_no_trace(qapp, tune, monkeyp
     assert tune.text() == before and not tune.undo_stack and tune.map_bar == 2.0
 
 
+# ---------- MAP sensor named presets ----------
+def _pick_preset(dlg, key):
+    from PySide6.QtWidgets import QComboBox
+    for box in dlg.findChildren(QComboBox):
+        i = box.findData(key)
+        if i != -1:
+            box.setCurrentIndex(i)
+            return box
+    raise AssertionError(f"no combo holds {key!r}")          # pragma: no cover
+
+
+def test_map_sensor_combo_lists_the_presets_and_the_tunes_bar_presets(qapp, tune, monkeypatch):
+    from PySide6.QtWidgets import QComboBox
+    from tsmec.app.dialogs import map_sensor_dialog
+    seen = {}
+    _auto_close(monkeypatch, False, lambda d: seen.update(
+        items=[d.findChild(QComboBox).itemData(i) for i in range(d.findChild(QComboBox).count())]))
+    assert map_sensor_dialog(None, tune) is None
+    data = seen["items"]
+    assert "gm-12223861" in data and "volvo-s60-3bar" in data
+    for bar in (1.0, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5):
+        assert bar in data                                   # the tune's own bar presets stay listed
+    assert tune.map_bar == 2.0
+
+
+def test_map_preset_preview_shows_the_diff_errors_and_the_fuel_warning_without_applying(qapp, tune, monkeypatch):
+    from PySide6.QtWidgets import QPlainTextEdit
+    from tsmec.app.dialogs import map_sensor_dialog
+    before = tune.text()
+    seen = {}
+
+    def probe(d):
+        box = _pick_preset(d, "gm-12223861")                 # selecting the preset builds the preview
+        seen["preview"] = d.findChild(QPlainTextEdit).toPlainText()
+        seen["selection"] = box.currentData()
+        seen["untouched"] = tune.text() == before and not tune.undo_stack
+
+    _auto_close(monkeypatch, False, probe)
+    assert map_sensor_dialog(None, tune) is None             # cancel: nothing applied
+    assert seen["untouched"]                                 # the preview applied and undid, net zero
+    assert seen["selection"] == "gm-12223861"
+    text = seen["preview"]
+    assert "MAP sensor 2 -> 3 bar" in text                   # the bar follows the preset
+    assert "0x07" in text and "0x00F1" in text               # the fitted constants
+    assert "-0.48" in text and "0.11" in text                # worst-case and rms error
+    assert "1 psi" in text and "retune" in text.lower()      # fuel is keyed to MAP; nothing is retuned
+
+
+def test_map_preset_reaches_the_model_in_one_reversible_undo_step(qapp, tune, monkeypatch):
+    from tsmec.app.dialogs import map_sensor_dialog
+    before = tune.text()
+    _auto_close(monkeypatch, True, lambda d: _pick_preset(d, "gm-12223861"))
+    warns = map_sensor_dialog(None, tune)
+    assert isinstance(warns, list) and tune.map_bar == 3.0
+    assert tune.raw("MAPMULT") == 0x07
+    assert len(tune.undo_stack) == 1                         # preview + apply = one kept undo step
+    tune.undo()
+    assert tune.map_bar == 2.0 and tune.text() == before
+
+
 # ---------- injectors ----------
 def test_injector_size_reaches_header_and_fuel_tables_in_one_undo_step(qapp, tune, monkeypatch):
     from tsmec.app.dialogs import injector_dialog

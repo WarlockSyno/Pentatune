@@ -5,6 +5,7 @@ firmware ASM or a BIN (faults, channels, bin, emu) stay in tests/test_cli.py and
 import json
 
 import pytest
+import synth
 
 from tsmec.cal import curves
 from tsmec.cal.parser import CalFile
@@ -159,6 +160,39 @@ def test_mapsensor_to_a_size_with_no_setting_exits_two_and_writes_nothing(synth_
     rc, _, err = _run(capsys, ["mapsensor", synth_lf, 1.0, "-o", tmp_path / "x.mpt"])
     assert rc == 2 and "no setting for a 1-bar sensor" in err
     assert not (tmp_path / "x.mpt").exists()
+
+
+def test_mapsensor_list_sensors_prints_both_presets(synth_lf, capsys):
+    rc, out, _ = _run(capsys, ["mapsensor", synth_lf, 3, "--list-sensors"])
+    assert rc == 0
+    assert "gm-12223861" in out and "volvo-s60-3bar" in out
+    assert "0x07" in out and "0x00F1" in out and "0x09" in out and "0x0700" in out
+    assert "-0.48" in out and "0.11" in out          # the GM preset's errors, printed next to it
+
+
+def test_mapsensor_sensor_preset_writes_the_constants_and_prints_the_diff(tmp_path, capsys):
+    tables = synth.default_tables() + [
+        synth.T("MAPADD", 6, [(2, 0x0500)], lname="MAP offset",
+                choices="2.0_Bar 0500 3.0_Bar 0700", extra={"mpmapaxis": "w"})]
+    src = synth.write_synth_mpt(tmp_path / "src.mpt", tables=tables)
+    out_mpt = tmp_path / "gm.mpt"
+    original = src.read_bytes()
+    rc, out, err = _run(capsys, ["mapsensor", src, 3.0, "--sensor", "gm-12223861", "-o", out_mpt])
+    assert rc == 0 and err == ""
+    assert "MAP sensor 2 to 3 bar" in out and "GM/Delphi 12223861 3-bar" in out
+    assert "MAPMULT 0x00 -> 0x07" in out and "MAPADD 0x0500 -> 0x00F1" in out
+    assert "worst error -0.48 psi" in out and "0.11 psi" in out
+    conv = CalFile.load(out_mpt)
+    assert conv.map_bar == 3.0 and conv.raw("MAPMULT") == 0x07 and conv.raw("MAPADD") == 0x00F1
+    assert src.read_bytes() == original              # the input stays 2-bar
+
+
+def test_mapsensor_bad_preset_exits_two_and_writes_nothing(tmp_path, synth_lf, capsys):
+    out_mpt = tmp_path / "x.mpt"
+    rc, _, err = _run(capsys, ["mapsensor", synth_lf, 3.0, "--sensor", "nope", "-o", out_mpt])
+    assert rc == 2 and "unknown MAP sensor preset" in err and not out_mpt.exists()
+    rc, _, err = _run(capsys, ["mapsensor", synth_lf, 2.0, "--sensor", "gm-12223861", "-o", out_mpt])
+    assert rc == 2 and "3-bar sensor" in err and not out_mpt.exists()
 
 
 def test_injectors_resize_and_bad_size(synth_lf, tmp_path, capsys):

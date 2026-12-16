@@ -77,6 +77,22 @@ def _save(cal: CalFile, out: str | None) -> None:
     print(f"saved {out or cal.path}")
 
 
+def _print_sensor_report(cal: CalFile, old: dict[str, int], sensor: str) -> None:
+    """The constant diff and the fit error for a named MAP sensor preset."""
+    from .cal.convert import MAP_SENSOR_PRESETS
+    preset = MAP_SENSOR_PRESETS[sensor]
+    for name, oldv in old.items():
+        t = cal.by_name.get(name)
+        if t is None:
+            continue
+        newv = t.data[0].value
+        w = 4 if t.data[0].size == 2 else 2
+        print(f"  {t.cname} 0x{oldv:0{w}X} -> 0x{newv:0{w}X}")
+    if preset.worst_psi is not None:
+        print(f"  worst error {preset.worst_psi:+.2f} psi, rms {preset.rms_psi:.2f} psi against "
+              f"{preset.name} ({preset.curve}) over {preset.v_lo:g}-{preset.v_hi:g} V")
+
+
 def _rbcp(a) -> int:
     from .logger import rbcp
     from .logger.channels import DEFAULT_NAMES, load_channels, pick
@@ -217,8 +233,11 @@ def _main(argv: list[str] | None) -> int:
     s.add_argument("--bar", type=float, default=2.0)
     s.add_argument("--seconds", type=float, default=0, help="log: stop after this long (0 = until Ctrl+C)")
     s = sub.add_parser("mapsensor", help="convert a calibration to a different MAP sensor")
-    s.add_argument("cal")
-    s.add_argument("bar", type=float, help="new sensor, e.g. 3 for a 3-bar")
+    s.add_argument("cal", nargs="?", help="the tune (.mpt); omit with --list-sensors")
+    s.add_argument("bar", type=float, nargs="?", help="new sensor, e.g. 3 for a 3-bar")
+    s.add_argument("--sensor", help="named sensor preset for the constants, e.g. gm-12223861 "
+                                    "(--list-sensors shows them)")
+    s.add_argument("--list-sensors", action="store_true", help="list the named MAP sensor presets and exit")
     s.add_argument("-o", "--out", help="write here instead of over the input")
     s = sub.add_parser("injectors", help="rescale fuel for new injectors (lb/hr, same fuel pressure)")
     s.add_argument("cal")
@@ -412,11 +431,28 @@ def _main(argv: list[str] | None) -> int:
     if a.cmd == "rbcp":
         return _rbcp(a)
 
+    if a.cmd == "mapsensor" and a.list_sensors:
+        from .cal.convert import MAP_SENSOR_PRESETS
+        for p in MAP_SENSOR_PRESETS.values():
+            err = (f"worst {p.worst_psi:+.2f} psi, rms {p.rms_psi:.2f} psi against its curve"
+                   if p.worst_psi is not None else "the constants define the sensor (no separate curve)")
+            print(f"{p.key}  {p.name}  {p.bar:g} bar  MAPMULT 0x{p.mult:02X} MAPADD 0x{p.add:04X}")
+            print(f"  {err}; source: {p.source}")
+        return 0
+
+    if a.cmd == "mapsensor" and (a.cal is None or a.bar is None):
+        print("usage: pentatune mapsensor CAL BAR [--sensor NAME] [-o OUT] "
+              "(or `mapsensor --list-sensors`)", file=sys.stderr)
+        return 2
+
     if a.cmd in ("mapsensor", "injectors"):
         from .cal import convert
         cal = _load_cal(a.cal)
+        sensor = a.sensor if a.cmd == "mapsensor" else None
+        if sensor:
+            old = {t.cname: t.data[0].value for t in cal.tables if t.mapaxis in ("b", "w")}
         try:
-            warn = (convert.change_map_sensor(cal, a.bar) if a.cmd == "mapsensor"
+            warn = (convert.change_map_sensor(cal, a.bar, sensor) if a.cmd == "mapsensor"
                     else convert.resize_injectors(cal, a.size))
         except ValueError as e:
             print(e, file=sys.stderr)
@@ -424,6 +460,8 @@ def _main(argv: list[str] | None) -> int:
         for w in dict.fromkeys(warn):
             print(f"WARNING  {w}")
         print(cal.undo_stack[-1][0] if cal.undo_stack else "nothing to change")
+        if sensor:
+            _print_sensor_report(cal, old, sensor)
         _save(cal, a.out)
         return 0
 

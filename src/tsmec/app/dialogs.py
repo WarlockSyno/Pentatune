@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpin
                                QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from ..cal import convert, fuel, meta
+from ..cal import convert, diff, fuel, meta
 from ..cal.parser import CalFile
 
 
@@ -169,21 +169,68 @@ def map_sensor_dialog(parent, cal: CalFile) -> list[str] | None:
     dlg.setWindowTitle("Change MAP sensor")
     f = QFormLayout(dlg)
     box = QComboBox()
+    for p in convert.MAP_SENSOR_PRESETS.values():
+        box.addItem(f"{p.name}  ({p.bar:g} bar)", p.key)
+    box.insertSeparator(box.count())
     for bar in (1.0, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5):
-        box.addItem(f"{bar:g} bar", bar)
+        box.addItem(f"{bar:g} bar (the tune's own choice)", bar)
         if bar == cal.map_bar:
             box.setCurrentIndex(box.count() - 1)
     f.addRow("Current", QLabel(f"{cal.map_bar:g} bar"))
-    f.addRow("New sensor", box)
+    f.addRow("Sensor", box)
+    preview = QPlainTextEdit()
+    preview.setReadOnly(True)
+    f.addRow(QLabel("Preview"))
+    f.addRow(preview)
     f.addRow(QLabel("Rescales every MAP-based table and the sensor constants. Matches MP Tuner's conversion "
                     "of your car's tune."))
+
+    def _preview():
+        """Show what the selection would change: apply on the cal, snapshot the diff, undo."""
+        sel = box.currentData()
+        lines = []
+        if isinstance(sel, str):
+            preset = convert.MAP_SENSOR_PRESETS[sel]
+            bar = preset.bar
+            lines.append(f"{preset.name}: MAPMULT 0x{preset.mult:02X}, MAPADD 0x{preset.add:04X} "
+                         f"({preset.source})")
+            if preset.worst_psi is not None:
+                lines.append(f"worst error {preset.worst_psi:+.2f} psi, rms {preset.rms_psi:.2f} psi "
+                             f"against the curve ({preset.curve}) over {preset.v_lo:g}-{preset.v_hi:g} V")
+        else:
+            bar = sel
+        old_bar = cal.map_bar
+        depth = len(cal.undo_stack)
+        try:
+            before = {t.cname: diff.describe(cal, t) for t in cal.tables if t.mapaxis in ("b", "w")}
+            warns = convert.change_map_sensor(cal, bar, sel if isinstance(sel, str) else None)
+            after = {t.cname: diff.describe(cal, t) for t in cal.tables if t.mapaxis in ("b", "w")}
+            if len(cal.undo_stack) > depth:
+                cal.undo()                       # nothing is kept until OK
+            lines.append(f"MAP sensor {old_bar:g} -> {bar:g} bar")
+            lines += [f"{name}: {before[name]}  ->  {after[name]}"
+                      for name in before if before[name] != after[name]]
+            lines += [f"WARNING  {w}" for w in warns]
+        except ValueError as e:
+            lines.append(str(e))
+        lines.append("Fuel tables are keyed to MAP: a mismatched sensor shifts every cell's effective "
+                     "load by about 1 psi. Nothing is retuned automatically.")
+        preview.setPlainText("\n".join(lines))
+
+    box.currentIndexChanged.connect(_preview)
+    _preview()
     bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     bb.accepted.connect(dlg.accept)
     bb.rejected.connect(dlg.reject)
     f.addRow(bb)
-    if dlg.exec() != QDialog.Accepted or box.currentData() == cal.map_bar:
+    if dlg.exec() != QDialog.Accepted:
         return None
-    return convert.change_map_sensor(cal, box.currentData())
+    sel = box.currentData()
+    if sel is None or sel == cal.map_bar:
+        return None
+    if isinstance(sel, str):
+        return convert.change_map_sensor(cal, convert.MAP_SENSOR_PRESETS[sel].bar, sel)
+    return convert.change_map_sensor(cal, sel)
 
 
 def notes_dialog(parent, cal: CalFile) -> bool:

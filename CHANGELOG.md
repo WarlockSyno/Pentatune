@@ -8,9 +8,11 @@ work landed on `main`.
 ## [Unreleased]
 
 ### Added
+- Help > `Check for updates...`: a manual, one-request check of GitHub Releases for a newer stable version (never automatic, no settings, no download). The request is a plain GET to `api.github.com` with a `User-Agent: Pentatune/<version>` header, run off the UI thread, and every failure (404, rate limit, offline, timeout) ends as a plain "couldn't check"; documented in the user guide. (`src/tsmec/updatecheck.py`)
 - Non-technical user guide (`docs/user-guide.md`) covering installation (Windows installer/portable, Linux AppImage/Flatpak), first-run setup, safe tune editing, logging/auto-tune, live tuning, building BINs, keyboard shortcuts, icons, and troubleshooting.
 - In-app documentation dialogs (`app/helpdocs.py`) accessible from the expanded Help menu and Start Page: offline searchable User Guide (`Help > User guide...`, bundled in PyInstaller builds), Keyboard Shortcuts & Icons Legend (`Help > Keyboard shortcuts and icons...`), Table Help Pane (`F1`), and About Pentatune (`Help > About Pentatune...`).
 - User guide (Windows): documented that uninstalling the installer leaves your settings in `HKEY_CURRENT_USER\Software\Pentatune`, how to delete them (`reg delete HKCU\Software\Pentatune /f` or regedit), that a portable copy shares those settings with an installed copy, and that the SmartScreen first-run warning wording is unverified (the docs no longer promise the exact dialog text).
+- Named 3-bar MAP sensor presets (ticket 24): a `Sensor` picker with a live diff/error preview in Tools > Change MAP sensor, and `pentatune mapsensor <cal> 3 --sensor gm-12223861` (plus `--list-sensors`). The GM/Delphi 12223861 constants (MAPMULT 0x07 / MAPADD 0x00F1) come from a fit helper (`tsmec.cal.convert.fit_map_constants`) that turns a datasheet curve into converter constants and refuses curves needing a negative MAPADD; its fit reads about 0.11 psi rms / -0.48 psi worst over 0.5-4.9 V, against about +1.1 psi rms for the tune's own S60 3-bar constants (`volvo-s60-3bar`).
 
 ### Changed
 - One name for one concept: the total-timing grids are called `computed views` everywhere (the Total timing editor note, the CLI `show` output and diff/tree descriptions) instead of mixing `Calculated ...` and `Computed views`.

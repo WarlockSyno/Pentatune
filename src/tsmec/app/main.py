@@ -10,14 +10,15 @@ from functools import partial
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QEventLoop, QObject, QThread, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget,
                                QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
+from .. import updatecheck
 from ..build import checksum, signatures
 from ..fsutil import atomic_write
 from ..hw import commands as HW
@@ -102,6 +103,35 @@ class _PortPump(QObject):
 
 class _BuildPump(QObject):
     done = Signal(object, str)
+
+
+# Module-level parking spot for an update-check QThread still running at window close (dead network):
+# a QThread destroyed while running aborts the process, so the window parks the wrapper here instead.
+_UPDATE_ORPHANS: list[QThread] = []
+
+
+class UpdateCheckThread(QThread):
+    """One-shot worker for Help > Check for updates...: fetch + classify off the UI thread.
+
+    `work()` is the whole check, synchronous and injectable (tests pass a canned fetch); `run()`
+    wraps it and reports through `done`, which the GUI thread receives queued. The check itself
+    never raises — `updatecheck` turns every failure into an `unknown` result with a plain reason.
+    """
+    done = Signal(object)
+
+    def __init__(self, fetch=None, parent=None):
+        super().__init__(parent)
+        self._fetch = fetch
+
+    def work(self):
+        fetch = self._fetch or updatecheck.fetch_latest
+        try:
+            return updatecheck.check_latest(fetch())
+        except Exception as exc:    # last resort: never surface the check as an error dialog
+            return updatecheck.CheckResult("unknown", reason=f"could not check ({exc.__class__.__name__})")
+
+    def run(self):
+        self.done.emit(self.work())
 
 
 # ---------------------------------------------------------------- window
@@ -476,6 +506,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Open reports folder (hardware checks, crash reports)",
             lambda: hwdialogs.open_folder(__import__("tsmec.hwcheck", fromlist=["x"]).reports_dir()))
         m.addSeparator()
+        act(m, "Check for updates...", self.check_for_updates)
+        m.addSeparator()
         act(m, f"About {APP_NAME}...", self.show_about)
         self._ws_sep = self.toolbar.addSeparator()
         for a in self.ws_acts.values():
@@ -610,6 +642,65 @@ class MainWindow(DocumentMixin, QMainWindow):
     def show_about(self):
         from .helpdocs import AboutDialog
         AboutDialog(self, open_guide=self.show_user_guide).exec()
+
+    # ----- help: the manual update check (the app's only outbound web request) -----
+
+    def check_for_updates(self):
+        """Ask GitHub for the latest release on a worker thread, then show one result dialog.
+
+        Started only from the menu item; nothing checks at start-up and nothing is sent but the
+        two headers updatecheck documents. Takes no argument: menu `triggered(bool)` must never
+        land in a parameter. Tests inject canned data at the `updatecheck.fetch_latest` seam or
+        by constructing `UpdateCheckThread(fetch=...)` directly.
+        """
+        self._update_thread = UpdateCheckThread()
+        self._update_thread.done.connect(self._show_update_result)
+        # Clear the reference before deleteLater: closeEvent must never touch a deleted wrapper.
+        self._update_thread.finished.connect(self._update_check_finished)
+        self._update_thread.finished.connect(self._update_thread.deleteLater)
+        self.statusBar().showMessage("Checking GitHub for the latest release…")
+        self._update_thread.start()
+
+    def _update_check_finished(self):
+        self._update_thread = None
+
+    def _show_update_result(self, result):
+        self.statusBar().clearMessage()
+        if result.state == "newer":
+            text = f"A newer release is available: {result.tag} (you are running {__version__})."
+            if result.excerpt:
+                text += f"\n\n{result.excerpt}"
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setWindowTitle(f"{APP_NAME} update available")
+            box.setText(text)
+            if result.html_url.startswith(f"https://github.com/{updatecheck.REPO_SLUG}/"):
+                # Only ever the project's own release page; the URL comes from the network, so gate it.
+                open_btn = box.addButton("Open release page", QMessageBox.ButtonRole.ActionRole)
+                open_btn.clicked.connect(lambda _checked=False, url=result.html_url: self._open_release_page(url))
+            box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            return
+        if result.state == "up_to_date":
+            QMessageBox.information(self, f"About {APP_NAME}", f"You are running the latest release ({__version__}).")
+        elif result.state == "ahead":
+            latest = f" ({result.tag})" if result.tag else ""
+            QMessageBox.information(self, f"About {APP_NAME}",
+                                    f"This build ({__version__}) is newer than the latest GitHub release{latest} — "
+                                    "probably a development build.")
+        else:
+            QMessageBox.information(self, "Check for updates", f"Could not check for updates. {result.reason}")
+
+    def _open_release_page(self, url):
+        if isinstance(url, str) and url.startswith(f"https://github.com/{updatecheck.REPO_SLUG}/"):
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _join_update_check(self):
+        """closeEvent: give an in-flight check a moment to finish; park the thread if it won't."""
+        th = getattr(self, "_update_thread", None)
+        if th is not None and th.isRunning():
+            if not th.wait(6000):      # fetch timeout is 5 s; only a truly stuck socket gets here
+                _UPDATE_ORPHANS.append(th)
 
     # ----- usability: navigation, view options, status lights, setup -----
     def find_table(self):
@@ -2665,6 +2756,7 @@ class MainWindow(DocumentMixin, QMainWindow):
                 self.log._gen += 1          # the reader's late "stopped" must not finish it twice
                 self.log._finish_stop()     # close the recording and write its pull pack now
             self.ostrich_disconnect()
+            self._join_update_check()   # a manual check in flight must not outlive the window's teardown
         finally:
             # Whatever failed above, a window that is going away must not leave the worker running: an unjoined
             # QThread aborts the process at exit. (An event that stays ignored keeps the window; and the link.)
