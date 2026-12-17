@@ -279,6 +279,17 @@ class ChannelPicker(QDialog):
         lay.addWidget(self.count)
         self.list.itemChanged.connect(self._count)
         self._count()
+        prow = QHBoxLayout()
+        prow.addWidget(QLabel("Preset:"))
+        self.preset = QComboBox()
+        from ..logger.channels import PRESETS
+        for name in PRESETS:
+            self.preset.addItem(name)
+        self.preset.setToolTip("Named channel sets; names the firmware doesn't tag are skipped")
+        self.preset.activated.connect(self._preset)
+        prow.addWidget(self.preset)
+        prow.addStretch(1)
+        lay.addLayout(prow)
         row = QHBoxLayout()
         for text, fn in (("Defaults", self._defaults), ("None", self._none)):
             b = QPushButton(text)
@@ -310,6 +321,10 @@ class ChannelPicker(QDialog):
         for i in range(self.list.count()):
             it = self.list.item(i)
             it.setCheckState(Qt.Checked if it.data(Qt.UserRole) in names else Qt.Unchecked)
+
+    def _preset(self, i):
+        from ..logger.channels import preset_names
+        self._set(preset_names(self.preset.itemText(i)))
 
     def _defaults(self):
         from ..logger.channels import DEFAULT_NAMES

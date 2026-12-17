@@ -15,9 +15,14 @@ engineering values go back to raw A/D counts with the channel scales in
 `logger.channels` (the same `;MPScan;` tags the Log tab decodes with, MAP and
 BARO rescaled for the cal's `mpbar`):
 
-- MAPV, TPSV (volts): counts = round(V / 5 * 255), the 5 V 8-bit A/D.
-- MAP (psi, only when MAPV is absent) and BARO (psi): the inverse of the
-  channel's linear tag scale.
+- TPS: TPSV, or AvTPS when TPSV is absent -- both volts (the logger's Av*
+  averages), counts = round(V / 5 * 255), the 5 V 8-bit A/D. The report and
+  `Stimulus.notes` say which column was used.
+- MAP: AvMAP, MAPV, or MAP (psi), in that order of preference. MAPV (volts)
+  goes back through the 5 V A/D; AvMAP is the averaged word (256x the A/D
+  byte) in psi through the cal's channel scale; MAP (psi, byte) through the
+  channel's linear tag scale. BARO (psi): the inverse of the channel's linear
+  tag scale.
 - BATV: counts = V / 16 * 255, per the TBAT/BATV channel scale (0..16 V).
 - COOL (degF): the inverse of the channel's linear tag scale -- the same
   transfer the Log tab uses to turn a coolant count into degrees (the ASM
@@ -26,9 +31,14 @@ BARO rescaled for the cal's `mpbar`):
 - RPM and VEHSPD stay engineering: the rpm script is in rpm, the speedo
   train in mph.
 
+TPS is clamped up to the firmware's learned closed-throttle minimum
+(`scenarios.TPS_LEARNED_MINIMUM`, 4 counts on this build): at or below it the
+MapStuck limp-in simulates MAP from TPS exactly like the car does at idle, so
+a limp-in idle log replays like against like instead of invalidating.
+
 The scenario is `default_scenarios()`' idle scenario with every stimulus
-field replaced (`dataclasses.replace`): a constant rpm, a constant mph from
-VEHSPD, and constant A/D counts per channel, on the real four-blade
+field replaced (`dataclasses.replace`); the same rules are available
+stand-alone as `scenarios.replay_idle()`. Constants on the real four-blade
 distributor (`dist_pulses=4`, `dist_sync=True` -- default_scenarios' notes),
 so the rpm word reads the same scale a real log does: on the single-blade
 shape the older scenarios keep for trace stability, 750 rpm reads 1499 on
@@ -37,9 +47,10 @@ decoded). Constants are correct here by construction -- the segment is
 chosen to be steady -- and they keep the MAP race from `default_scenarios()`'
 notes in mind (MAP must be fed at one count from t=0 or the per-edge update
 trips the stuck-sensor latch). The simulated run
-is capped at `--duration-ms` (default 2000, ~180 main loops): a steady hour
-of log would otherwise run for hours, and a constant stimulus needs only a
-few hundred loops to settle.
+is capped at `--duration-ms` (default 8000, `scenarios.REPLAY_IDLE_DURATION_MS`,
+the ticket-28 note's settled idle: long enough for the key-on prime and
+starting fuel to decay, which shorter runs still show; a steady hour of log
+would otherwise run for hours).
 
 Compared channels
 -----------------
@@ -58,15 +69,28 @@ FINADV deg -> (deg + 64) * 255 / 256 counts -> x 0.5 deg. Detection is a
 giveaway heuristic, not metadata: any InjPW value above 100 ms cannot be a
 new-scale log, so such a log is refused unless `--old-scales` is passed.
 
-Validity
---------
-The comparison is only meaningful on a healthy run. It is marked invalid --
-every verdict reads "invalid", and the tool exits nonzero -- when the run
-hit a chip escalation or Stop_Routine, when the MAP channel did not land on
-the fed counts (the stuck-sensor latch / limp-in the scenario notes
-describe), or when fault codes beyond the three deterministic model
-artifacts (42/43/44, the coil-driver verifications that the model's static
-PIA2 sense lines cannot satisfy; see test_scenarios.py) appear in the tail.
+Validity and the limp-in verdict
+--------------------------------
+A car's idle log can itself be in the MapStuck limp-in (ticket 25): the
+logged MAP/AvMAP sits at the TPS-simulated floor (32 counts) while the MAPV
+volts read higher, or the fault registers hold code 13 (MAP pneumatic). The
+harness recognises that on the log side, and recognises the emulator's own
+limp-in (code 13 thrown, or the emulated MAP not landing on the fed counts).
+Then:
+
+- both sides limp-in: a first-class verdict, "both in limp-in" -- the
+  emulated limp-in MAP is compared against the log's like any other channel,
+  and the fault codes such an idle drags in (the TPS-minimum code 24, the
+  late fan/wastegate timer artifacts) belong to the state, not to a broken
+  comparison;
+- exactly one side limp-in: the comparison is invalid -- the two runs are
+  not in the same state, and the table says which side is.
+
+It is also marked invalid -- every verdict reads "invalid", and the tool
+exits nonzero -- when the run hit a chip escalation or Stop_Routine, or when
+fault codes beyond the three deterministic model artifacts (42/43/44, the
+coil-driver verifications that the model's static PIA2 sense lines cannot
+satisfy; see test_scenarios.py) and the limp-in code 13 appear in the tail.
 
 Entry point
 -----------
@@ -93,8 +117,9 @@ from ..logger.channels import Channel, load_channels
 from ..logger.logfile import read_log
 from .firmware import Firmware
 from .scenarios import (AD_AMBIENT, AD_BATTERY, AD_COOLANT, AD_MAP, AD_TPS,
-                        Scenario, ScenarioResult, default_scenarios,
-                        run_scenario)
+                        DASH_TABLE_MAX, REPLAY_IDLE_DURATION_MS,
+                        TPS_LEARNED_MINIMUM, Scenario, ScenarioResult,
+                        default_scenarios, run_scenario)
 
 # Scales around the 189cfa8 fix, and the giveaway that dates a log.
 NEW_INJPW_MS_PER_COUNT = 0.004
@@ -106,6 +131,32 @@ OLD_INJPW_GIVEAWAY_MS = 100.0          # no new-scale log idles anywhere near th
 # Codes the model itself always raises a few hundred ms into a run (static
 # PIA2 driver-sense lines); anything else invalidates the comparison.
 MODEL_ARTIFACT_FAULTS = {"42", "43", "44"}
+
+# The limp-in marker: code 13 (MAP pneumatic) is what the firmware throws when
+# the stuck-sensor latch puts it on SimulateMapReadingFromTps. Expected on
+# both sides of a limp-in idle replay; on its own it means the emulator is
+# limping, not that the comparison is broken.
+LIMP_IN_FAULT = "13"
+
+# The MapValue the firmware simulates from TPS at a closed throttle (the
+# floor the car's own limp-in idle logs sit at), how close a logged MAP column
+# must be to it to count as pinned, and how far the logged psi/AvMAP column
+# may sit from what the MAPV volts decode to (through the same cal converter)
+# before the log's MAP is the TPS-simulated value, not the sensor's.
+MAP_SIM_FLOOR_COUNTS = 32
+MAP_SIM_FLOOR_TOL_COUNTS = 2
+LOG_LIMP_IN_TOL_COUNTS = 6.0
+
+# Log columns accepted for each stimulus channel, in preference order. The
+# Av* columns are the averages some logger channel sets store instead of the
+# instantaneous ones (AvTPS volts; AvMAP the averaged psi word, 256x the A/D
+# byte); MAP psi goes back through the cal's channel scale.
+TPS_COLUMNS = ("TPSV", "AvTPS")
+MAP_COLUMNS = ("AvMAP", "MAPV", "MAP")
+
+# Fault registers the code-13 check reads, in the logger's short names.
+FAULT_REGISTER_COLUMNS = ("ERR0", "ERR1", "ERR2", "ERR3",
+                          "ERS0", "ERS1", "ERS2", "ERS3")
 
 # channel -> (absolute tolerance, percent tolerance; None = not used).
 DEFAULT_TOLERANCES: dict[str, tuple[float, float | None]] = {
@@ -226,36 +277,61 @@ class Stimulus:
     ad: dict[int, int] = field(default_factory=dict)     # A/D index -> counts
     counts: dict[str, int] = field(default_factory=dict)  # channel -> counts, for the report
     notes: list[str] = field(default_factory=list)
+    map_column: str | None = None    # which log column the MAP counts came from
+    tps_column: str | None = None    # which log column the TPS counts came from
+    map_counts: dict[str, int] = field(default_factory=dict)  # every MAP column -> counts
 
 
 def build_stimulus(seg: list[dict[str, float]], channels: dict[str, Channel],
                    *, cool_counts: int | None = None) -> Stimulus:
     """Convert a steady segment's engineering values back into raw A/D counts
-    (see the module docstring for the per-channel scale)."""
+    (see the module docstring for the per-channel scale). TPSV/AvTPS and
+    AvMAP/MAPV/MAP are accepted in preference order -- a log that stores the
+    averages instead of the instantaneous columns still replays, and the
+    stimulus notes say which column was used."""
     cols = _columns(seg)
-    missing = [c for c in ("RPM", "TPSV", "BATV", "BARO") if c not in cols]
-    if "MAPV" not in cols and "MAP" not in cols:
-        missing.append("MAPV (or MAP)")
+    tps_column = next((c for c in TPS_COLUMNS if c in cols), None)
+    map_column = next((c for c in MAP_COLUMNS if c in cols), None)
+    missing = [c for c in ("RPM", "BATV", "BARO") if c not in cols]
+    if tps_column is None:
+        missing.append("TPSV (or AvTPS)")
+    if map_column is None:
+        missing.append("MAPV (or AvMAP / MAP)")
     if "COOL" not in cols and cool_counts is None:
         missing.append("COOL (or --cool-count)")
     if missing:
         raise UsageError("log is missing needed channel(s): " + ", ".join(missing))
 
-    stim = Stimulus(rpm=statistics.median(r["RPM"] for r in seg),
-                    mph=statistics.median(r["VEHSPD"] for r in seg) if "VEHSPD" in cols else 0.0)
     _need = lambda n: channels[n]  # noqa: E731  (checked just below)
-    for name in (("MAP",) if "MAPV" not in cols else ()) + ("BATV", "BARO") + \
-                (() if cool_counts is not None else ("COOL",)):
+    needed = {"AvMAP": ("AvMAP",), "MAP": ("MAP",)}.get(map_column, ())
+    for name in needed + ("BATV", "BARO") + (() if cool_counts is not None else ("COOL",)):
         if name not in channels:
             raise UsageError(f"the firmware has no {name} log channel to invert")
 
-    if "MAPV" in cols:
+    stim = Stimulus(rpm=statistics.median(r["RPM"] for r in seg),
+                    mph=statistics.median(r["VEHSPD"] for r in seg) if "VEHSPD" in cols else 0.0,
+                    map_column=map_column, tps_column=tps_column)
+
+    if map_column == "MAPV":
         map_counts = volts_to_counts(statistics.median(r["MAPV"] for r in seg))
-        stim.notes.append("MAP fed from MAPV volts (V/5*255)")
+        stim.notes.append("MAP fed from the MAPV column (V/5*255)")
+    elif map_column == "AvMAP":
+        ch = _need("AvMAP")
+        map_counts = eng_to_counts(ch, statistics.median(r["AvMAP"] for r in seg))
+        if ch.size == 2:
+            map_counts >>= 8        # AvMAP is the averaged word: 256x the A/D byte
+        stim.notes.append("MAP fed from the AvMAP column (averaged psi word through the cal's scale)")
     else:
         map_counts = eng_to_counts(_need("MAP"), statistics.median(r["MAP"] for r in seg))
-        stim.notes.append("MAP fed from logged psi through the cal's MAP channel scale")
-    tps_counts = volts_to_counts(statistics.median(r["TPSV"] for r in seg))
+        stim.notes.append("MAP fed from the MAP column (psi through the cal's MAP channel scale)")
+
+    tps_counts = volts_to_counts(statistics.median(r[tps_column] for r in seg))
+    stim.notes.append(f"TPS fed from the {tps_column} column (V/5*255)")
+    if tps_counts < TPS_LEARNED_MINIMUM:
+        stim.notes.append(f"TPS raised to the learned minimum ({TPS_LEARNED_MINIMUM} counts) "
+                          "so the MapStuck limp-in reproduces the car's idle")
+        tps_counts = TPS_LEARNED_MINIMUM
+
     bat_counts = eng_to_counts(_need("BATV"), statistics.median(r["BATV"] for r in seg))
     if cool_counts is not None:
         cool = _clamp(int(cool_counts), 0, 255)
@@ -265,8 +341,9 @@ def build_stimulus(seg: list[dict[str, float]], channels: dict[str, Channel],
         stim.notes.append("COOL fed from logged degF through the channel's linear tag scale")
     baro_counts = eng_to_counts(_need("BARO"), statistics.median(r["BARO"] for r in seg))
 
-    stim.counts = {"MAP": map_counts, "TPSV": tps_counts, "BATV": bat_counts,
+    stim.counts = {"MAP": map_counts, "TPS": tps_counts, "BATV": bat_counts,
                    "COOL": cool, "BARO": baro_counts}
+    stim.map_counts = _map_counts_by_column(seg, channels)
     stim.ad = {AD_MAP: map_counts, AD_TPS: tps_counts, AD_BATTERY: bat_counts,
                AD_COOLANT: cool, AD_AMBIENT: baro_counts}
     return stim
@@ -274,7 +351,9 @@ def build_stimulus(seg: list[dict[str, float]], channels: dict[str, Channel],
 
 def build_scenario(stim: Stimulus, idle: Scenario, duration_ms: float) -> Scenario:
     """The idle scenario with every stimulus field replaced by the segment's
-    constants (constant MAP per the race note in default_scenarios())."""
+    constants (constant MAP per the race note in default_scenarios(); the
+    same rules as `scenarios.replay_idle()`, which builds the stand-alone
+    version of this stimulus)."""
     return replace(idle, name="replay_check", duration_ms=duration_ms,
                    rpm=[(0, stim.rpm)], mph=[(0, stim.mph)],
                    dist_pulses=4, dist_sync=True,   # the real 4-blade distributor, so the
@@ -282,6 +361,82 @@ def build_scenario(stim: Stimulus, idle: Scenario, duration_ms: float) -> Scenar
                    ad={**idle.ad, **{ch: [(0, counts)] for ch, counts in stim.ad.items()}},
                    note="log-replay accuracy harness: steady segment fed back "
                         "as constant stimulus; " + "; ".join(stim.notes))
+
+
+# ------------------------------------------------------------------- limp-in
+def code13_indexes(fw: Firmware | None) -> dict[int, int] | None:
+    """The fault-index values whose dash code is 13 (MAP pneumatic), read out
+    of the firmware's own ErrorCodesToDash_Table (a ROM symbol: symbols sit
+    at 16-bit addresses, the image at 0x8000). None without a firmware (the
+    synthetic tests), which just skips that detection path."""
+    if fw is None:
+        return None
+    table = fw.addr("ErrorCodesToDash_Table")
+    base = table - 0x8000 if table >= 0x8000 else table
+    return {idx: fw.image[base + idx] for idx in range(1, DASH_TABLE_MAX)
+            if base + idx < len(fw.image) and fw.image[base + idx] == 0x13}
+
+
+def _map_counts_by_column(seg: list[dict[str, float]], channels: dict[str, Channel]) -> dict[str, int]:
+    """Every MAP column present, converted to A/D counts (AvMAP/MAPV/MAP in
+    volts/psi per the module docstring) -- the limp-in check compares them
+    against each other, so all of them are needed, not just the fed one."""
+    cols = _columns(seg)
+    out: dict[str, int] = {}
+    if "MAPV" in cols:
+        out["MAPV"] = volts_to_counts(statistics.median(r["MAPV"] for r in seg))
+    if "AvMAP" in cols and "AvMAP" in channels:
+        ch = channels["AvMAP"]
+        raw = eng_to_counts(ch, statistics.median(r["AvMAP"] for r in seg))
+        out["AvMAP"] = raw >> 8 if ch.size == 2 else raw
+    if "MAP" in cols and "MAP" in channels:
+        out["MAP"] = eng_to_counts(channels["MAP"], statistics.median(r["MAP"] for r in seg))
+    return out
+
+
+def log_limp_in(seg: list[dict[str, float]], stim: Stimulus, *,
+                code13_indexes: dict[int, int] | None = None) -> str | None:
+    """Whether the LOG shows the car in the MapStuck limp-in (ticket 25), and
+    why: a logged MAP column inconsistent with the MAPV volts through the
+    same cal converter, a fault register holding code 13, or a MAP column
+    pinned at the TPS-simulated floor. None when the log looks healthy."""
+    cols = _columns(seg)
+    by_column = stim.map_counts
+    reasons: list[str] = []
+    spread = max(by_column.values()) - min(by_column.values()) if len(by_column) > 1 else 0
+    if spread > LOG_LIMP_IN_TOL_COUNTS:
+        lo = min(by_column, key=by_column.get)
+        hi = max(by_column, key=by_column.get)
+        reasons.append(f"the logged {hi} column says {by_column[hi]} counts but the "
+                       f"{lo} column says {by_column[lo]} through the same converter")
+    for column, counts in sorted(by_column.items()):
+        if abs(counts - MAP_SIM_FLOOR_COUNTS) <= MAP_SIM_FLOOR_TOL_COUNTS:
+            reasons.append(f"the logged MAP ({column}) sits at the {MAP_SIM_FLOOR_COUNTS}-count "
+                           "TPS-simulated floor")
+            break
+    if code13_indexes:
+        for name in FAULT_REGISTER_COLUMNS:
+            if name in cols:
+                value = int(statistics.median(r[name] for r in seg))
+                if value in code13_indexes:
+                    reasons.append(f"the log's {name} register holds dash code 13 "
+                                   "(MAP pneumatic)")
+                    break
+    return "; ".join(reasons) if reasons else None
+
+
+def emulator_limp_in(result: ScenarioResult, stim: Stimulus,
+                     medians: dict[str, float]) -> str | None:
+    """Whether the EMULATED run is on the limp-in path (the stuck-sensor
+    latch / TPS-simulated MAP), and why. None when the MAP landed on the fed
+    counts with no code 13."""
+    if LIMP_IN_FAULT in result.fault_codes:
+        return (f"it threw code {LIMP_IN_FAULT} (MAP pneumatic): its MAP is the "
+                "TPS-simulated limp-in value")
+    if abs(medians["MAP"] - stim.counts["MAP"]) > 2:
+        return (f"its MAP ({medians['MAP']:.0f} counts) did not land on the fed "
+                f"{stim.counts['MAP']} -- stuck-sensor latch / limp-in")
+    return None
 
 
 # -------------------------------------------------------------- emulator side
@@ -316,21 +471,21 @@ def emulated_engineering(raw_medians: dict[str, float],
     return out
 
 
-def _validity(result: ScenarioResult, stim: Stimulus, medians: dict[str, float]) -> list[str]:
-    """Why the comparison is invalid (empty = valid)."""
+def _validity(result: ScenarioResult, medians: dict[str, float]) -> list[str]:
+    """Why the comparison is invalid, apart from the limp-in state (empty =
+    valid). The limp-in state is replay_check's own logic below: 'both in
+    limp-in' is a first-class verdict there, not an invalidity."""
     reasons: list[str] = []
     if result.error:
         reasons.append(f"chip escalation: {result.error}")
     if result.stop_hit is not None:
         reasons.append("Stop_Routine entered: the run did not keep running")
-    faults = set(result.fault_codes) - MODEL_ARTIFACT_FAULTS
+    faults = set(result.fault_codes) - MODEL_ARTIFACT_FAULTS - {LIMP_IN_FAULT}
     if faults:
         reasons.append("fault code(s) beyond the model artifacts "
-                       f"{sorted(MODEL_ARTIFACT_FAULTS)}: {sorted(faults)} -- limp-in path, "
+                       f"{sorted(MODEL_ARTIFACT_FAULTS)} and the limp-in code "
+                       f"{LIMP_IN_FAULT}: {sorted(faults)} -- limp-in path, "
                        "comparison invalid")
-    if abs(medians["MAP"] - stim.counts["MAP"]) > 2:
-        reasons.append(f"the emulated MAP ({medians['MAP']:.0f} counts) did not land on the fed "
-                       f"{stim.counts['MAP']} -- stuck-sensor latch / limp-in, comparison invalid")
     return reasons
 
 
@@ -365,6 +520,16 @@ class ReplayReport:
     compares: list[ChannelCompare] = field(default_factory=list)
     invalid: list[str] = field(default_factory=list)
     faults: list[str] = field(default_factory=list)
+    log_limp_in: str | None = None    # why the LOG is in limp-in (None = healthy)
+    emu_limp_in: str | None = None    # why the EMULATOR is in limp-in (None = healthy)
+
+    @property
+    def verdict(self) -> str:
+        if self.invalid:
+            return "invalid"
+        if self.log_limp_in and self.emu_limp_in:
+            return "both in limp-in"
+        return "valid"
 
     @property
     def ok(self) -> bool:
@@ -379,7 +544,8 @@ class ReplayReport:
 
 def replay_check(log_path: str | Path, idle: Scenario, channels: dict[str, Channel],
                  fw=None, *, run=run_scenario, t_from: float | None = None,
-                 t_to: float | None = None, tail: int = 20, duration_ms: float = 2000.0,
+                 t_to: float | None = None, tail: int = 20,
+                 duration_ms: float = REPLAY_IDLE_DURATION_MS,
                  cool_counts: int | None = None, old_scales: bool = False,
                  tolerances: dict[str, tuple[float, float | None]] | None = None,
                  frac: float = 0.05) -> ReplayReport:
@@ -405,12 +571,28 @@ def replay_check(log_path: str | Path, idle: Scenario, channels: dict[str, Chann
     result = run(sc, fw)
     medians = tail_medians(result, tail)
     channels.setdefault("RPM", Channel("RPM", "EngineRpm_HB", 0x5D, "rpm", 0, 8192, 2))
-    report = ReplayReport(stimulus=stim, segment=seg,
-                          invalid=_validity(result, stim, medians),
-                          faults=list(result.fault_codes))
+    report = ReplayReport(stimulus=stim, segment=seg, faults=list(result.fault_codes))
+    report.invalid = _validity(result, medians)
+    report.log_limp_in = log_limp_in(seg, stim, code13_indexes=code13_indexes(fw))
+    report.emu_limp_in = emulator_limp_in(result, stim, medians)
+    if report.log_limp_in and report.emu_limp_in:
+        # Both sides are in the same limp-in state: a first-class verdict, not
+        # an invalidity. The fault codes such an idle drags in (the TPS-minimum
+        # code 24, the late fan/wastegate timer artifacts) belong to that
+        # state, so only a dead run still invalidates here.
+        report.invalid = [r for r in report.invalid
+                          if "chip escalation" in r or "Stop_Routine" in r]
+    elif report.log_limp_in:
+        report.invalid.append(f"the LOG shows the car in limp-in ({report.log_limp_in}) "
+                              "but the emulated MAP landed on the fed counts -- exactly "
+                              "one side is in limp-in, comparison invalid")
+    elif report.emu_limp_in:
+        report.invalid.append(f"the emulator is in limp-in ({report.emu_limp_in}) but the "
+                              "log shows a healthy MAP sensor -- exactly one side is in "
+                              "limp-in, comparison invalid")
     logged = logged_medians(seg, old_scales=old_scales)
-    if "MAP" not in logged and "MAPV" in _columns(seg):
-        # MAPV-only log: the logged MAP is the converter's own decode of the
+    if "MAP" not in logged and stim.map_column in ("MAPV", "AvMAP"):
+        # volts-only log: the logged MAP is the converter's own decode of the
         # volts (exactly the "MAP != converter(MAPV)" check's other side).
         logged["MAP"] = channels["MAP"].to_eng(stim.counts["MAP"])
     emulated = emulated_engineering(medians, channels)
@@ -435,6 +617,10 @@ def format_report(report: ReplayReport) -> str:
         + ", ".join(f"{k} {v} counts" for k, v in sorted(report.stimulus.counts.items())),
     ]
     lines += [f"note: {n}" for n in report.stimulus.notes]
+    if report.log_limp_in:
+        lines.append(f"log limp-in: {report.log_limp_in}")
+    if report.emu_limp_in:
+        lines.append(f"emulator limp-in: {report.emu_limp_in}")
     if report.faults:
         lines.append(f"fault codes seen: {', '.join(report.faults)}")
     lines.append("")
@@ -451,6 +637,9 @@ def format_report(report: ReplayReport) -> str:
     lines.append("tolerances: " + ", ".join(
         f"{c.channel} abs {c.tol_abs:g}" + (f" / {c.tol_pct:g}%" if c.tol_pct is not None else "")
         for c in report.compares))
+    lines.append(f"verdict: {report.verdict}"
+                 + (" (comparing the emulated limp-in MAP against the log's)"
+                    if report.verdict == "both in limp-in" else ""))
     for reason in report.invalid:
         lines.append(f"INVALID: {reason}")
     return "\n".join(lines)
@@ -492,8 +681,9 @@ def main(argv: list[str] | None = None, *, run=run_scenario,
                    help="auto-segment RPM std threshold, fraction of the mean (default 0.05)")
     p.add_argument("--tail", type=int, default=20,
                    help="emulated median over the last N main-loop rows (default 20)")
-    p.add_argument("--duration-ms", type=float, default=2000.0,
-                   help="simulated run length cap in ms (default 2000)")
+    p.add_argument("--duration-ms", type=float, default=REPLAY_IDLE_DURATION_MS,
+                   help="simulated run length cap in ms (default 8000: long enough for "
+                        "the start fuel to decay and the idle to settle)")
     p.add_argument("--cool-count", type=int, default=None, metavar="COUNTS",
                    help="force the coolant A/D counts (overrides the logged COOL)")
     p.add_argument("--old-scales", action="store_true",

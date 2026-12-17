@@ -75,7 +75,9 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #     mechanism test in that file needs no fixtures).
 #   213 measured: + tests/test_replay_check.py (2 fixture-backed skips: the emulator replay check against the real
 #     firmware, ticket 29; the harness logic is covered by test_synth_replay_check.py with an injected emulator run).
-CI_SKIP_BUDGET = 216 if sys.platform == "win32" else 213
+#   214 measured: + tests/test_log_presets.py Idle-preset-vs-real-channel-table (1 fixture-backed skip; ticket 09;
+#     every other test in that file runs on in-code channels, no fixtures).
+CI_SKIP_BUDGET = 217 if sys.platform == "win32" else 214
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:

@@ -220,6 +220,8 @@ def _main(argv: list[str] | None) -> int:
     s.add_argument("port", help="serial port, e.g. COM3 or /dev/ttyUSB0")
     s.add_argument("out", help="CSV file to write")
     s.add_argument("--bar", type=float, default=2.0)
+    s.add_argument("--preset", help="named channel set instead of the default: "
+                                    "default or idle (case-insensitive; the Channels dialog lists them)")
     s.add_argument("--seconds", type=float, default=0, help="stop after this long (0 = until Ctrl+C)")
     s = sub.add_parser("footprint", help="what each firmware feature uses: code, RAM, tables, outputs (read only)")
     s.add_argument("asm")
@@ -395,11 +397,19 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "log":
         import time
-        from .logger.channels import load_channels, pick
+        from .logger.channels import DEFAULT_NAMES, PRESETS, load_channels, pick, preset_names
         from .logger.logfile import LogWriter
         from .logger.protocol import LinkError
         from .logger.sources import SerialSource
-        src = SerialSource(a.port, pick(load_channels(a.asm, a.bar)))
+        if a.preset:
+            try:
+                names = preset_names(a.preset)
+            except KeyError:
+                raise CliUsageError(f"no channel preset named {a.preset!r} "
+                                    f"(presets: {', '.join(PRESETS)})") from None
+        else:
+            names = DEFAULT_NAMES
+        src = SerialSource(a.port, pick(load_channels(a.asm, a.bar), names))
         w = LogWriter(a.out, [c.name for c in src.channels], note=f"{a.port}")
         start, n = time.monotonic(), 0
         try:

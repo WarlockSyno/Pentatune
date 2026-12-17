@@ -47,3 +47,44 @@ def test_log_suggestion_is_measured_over_target_and_applies(synth_lf):
     fuel.apply_suggestions(cal, "full", s)
     assert abs(ys(cal, "WOTTBL")[2] - 1260) <= 1                 # 1200 * 1.05
     assert ys(cal, "WOTTBL")[:2] == [500, 800]                   # other points untouched
+
+
+# ---------- live model AFR at a logged point (ticket 09) ----------
+def test_model_afr_is_the_delivered_model_at_every_table_point(synth_lf):
+    cal = CalFile.load(synth_lf)
+    # each fuel table, picked by throttle position exactly like suggest() does
+    for which, tps in (("none", 0.5), ("part", 2.0), ("full", 4.6)):
+        for d in fuel.delivered(cal, which):
+            assert fuel.model_afr(cal, d.map_abs, tps) == pytest.approx(d.afr)
+
+
+def test_model_afr_interpolates_the_pulsewidth_between_points(synth_lf):
+    cal = CalFile.load(synth_lf)
+    t = cal.by_name["WOTTBL"]
+    (x1, y1), (x2, y2) = curves.points(t)[1:3]
+    m1, m2 = fuel.point_map_abs(t, x1), fuel.point_map_abs(t, x2)
+    mid = (m1 + m2) / 2
+    eng = fuel.Engine.from_cal(cal)
+    assert fuel.model_afr(cal, mid, 4.6) == pytest.approx(eng.afr(mid, (y1 + y2) / 2 * fuel.PW_FACTOR))
+
+
+def test_model_afr_throttle_mode_boundaries_match_suggest(synth_lf):
+    cal = CalFile.load(synth_lf)
+    # at the boundary TPS values, the same MAP goes to the same table suggest() would pick
+    for which, tps in (("none", 0.89), ("part", 0.9), ("full", 4.0)):
+        t = cal.by_name[fuel.TABLES[which]]
+        m = fuel.point_map_abs(t, curves.points(t)[0][0])
+        assert fuel.model_afr(cal, m, tps) == pytest.approx(fuel.delivered(cal, which)[0].afr)
+
+
+def test_model_afr_needs_a_throttle_mode_and_a_fuel_model_header(synth_lf, tmp_path):
+    from tsmec.cal.parser import CalFile
+    cal = CalFile.load(synth_lf)
+    assert fuel.model_afr(cal, 20.0, None) is None          # no TPSV: throttle mode unknown
+    text = "\n".join(line for line in synth_lf.read_text().splitlines()
+                     if "mpfuelparms" not in line) + "\n"
+    nohdr = tmp_path / "nohdr.mpt"
+    nohdr.write_text(text)
+    cal2 = CalFile.load(nohdr)
+    with pytest.raises(ValueError):
+        fuel.model_afr(cal2, 20.0, 2.0)

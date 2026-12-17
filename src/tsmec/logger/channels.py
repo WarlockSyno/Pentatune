@@ -133,6 +133,29 @@ def pick(channels: list[Channel], names: list[str] = DEFAULT_NAMES) -> list[Chan
     return [by[n] for n in names if n in by]
 
 
+# Named channel sets, offered by the Channels dialog's Preset list and by
+# `pentatune log --preset <name>` (case-insensitive). "Default" IS the default
+# list (pinned byte for byte by tests: growing it costs real ECU bandwidth);
+# presets are additive, so a preset can name channels the default set leaves out.
+# "Idle" is the small set for idle-quality work: target idle speed (TgtIdl, a word
+# channel) plus the idle-relevant sensors and outputs. Names the firmware doesn't
+# tag are simply skipped by pick(), so a preset never crashes on an ASM.
+PRESETS: dict[str, list[str]] = {
+    "Default": DEFAULT_NAMES,
+    "Idle": ["RPM", "TgtIdl", "MAP", "MAPV", "TPSV", "COOL", "BATV", "InjPW", "FINADV",
+             "AFRatio", "O2SensorValue", "O2CNTR", "ERS2", "ERS3"],
+}
+
+
+def preset_names(name: str) -> list[str]:
+    """A preset's channel names by (case-insensitive) name; a copy, so callers can't
+    mutate the preset. Unknown names raise KeyError."""
+    for k, v in PRESETS.items():
+        if k.lower() == name.lower():
+            return list(v)
+    raise KeyError(name)
+
+
 # A small built-in set so the app's simulated dashboard works with no ASM loaded.
 SIMULATED = [
     Channel("RPM", "EngineRpm_HB", 0x5D, "rpm", 0, 8192, 2, 0, 8000),

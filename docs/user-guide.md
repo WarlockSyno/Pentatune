@@ -135,6 +135,8 @@ You do not need to be plugged into a car to learn the Log tab:
    - **Marker (`M`):** Drops a timestamped note while logging or replaying.
    - **Custom gauges:** Right-click any gauge to change its channel, range, warning limits, or switch it to a digital readout. Use **View > Log in its own window (`Ctrl+Shift+L`)** to put gauges on a second screen.
    - **Pull Packs:** Recording with a tune open automatically saves a copy of that tune beside the log so you always know which tune made which pull.
+   - **Channel presets:** **Channels...** opens the picker with a **Preset** list: **Default** (the standard 23-channel set) and **Idle**, a small set for idle-quality work (RPM, target idle speed `TgtIdl`, MAP, TPS, coolant, battery, injector pulsewidth, spark advance, AFR, O2 sensor, the ERS stored-fault-bit registers, and the O2 closed-loop countdown). The same presets work on the command line: `pentatune log ASM PORT OUT.csv --preset idle`. Channels the firmware doesn't tag are simply skipped, and custom selections are still saved as before.
+   - **ModelAFR (model, not measured):** With a tune open, the Log tab's Values list shows a `ModelAFR (model, not measured)` row next to AFRatio: the AFR the tune's own fuel tables deliver at the live MAP and throttle position, by the same MPTune fuel model the Fuel calculator reports per table point. It is a computed value from the tune, not a wideband reading - compare it against AFRatio to see where the tune and the engine disagree. It shows live only; it is not written into recordings (recordings keep the measured channels).
 
 ### Auto Tune (Fuel, Boost, Knock)
 In the **Log** tab's right-hand panel:

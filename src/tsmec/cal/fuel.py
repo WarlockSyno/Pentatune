@@ -121,6 +121,43 @@ def delivered(cal: CalFile, which: str) -> list[Delivered]:
     return out
 
 
+def _pw_at(pts: list[tuple[float, float]], map_abs: float) -> float:
+    """Pulsewidth (us) linearly interpolated between a fuel table's points at a live
+    absolute MAP — the per-point analogue of `afr_at` for targets."""
+    if map_abs <= pts[0][0]:
+        return pts[0][1]
+    if map_abs >= pts[-1][0]:
+        return pts[-1][1]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x0 <= map_abs <= x1 and x1 > x0:
+            return y0 + (y1 - y0) * (map_abs - x0) / (x1 - x0)
+    return pts[-1][1]
+
+
+def model_afr(cal: CalFile, map_abs: float, tps: float | None,
+              idle_tps: float = 0.9, wot_tps: float = 4.0) -> float | None:
+    """AFR the tune's fuel tables deliver at a live point (absolute MAP psi, TPS volts),
+    by the same MPTune model `delivered()` reports per table point: the table is picked
+    by throttle position like `suggest()` does, and the pulsewidth is interpolated
+    between the table's points at the live MAP (the model is per-cycle, so it needs no
+    RPM). This is a computed value from the tune — never a measurement.
+
+    Returns None when the throttle mode can't be told (`tps` is None). Raises
+    ValueError on a calibration without the ;mpfuelparms header, the named table or
+    any points in it.
+    """
+    which = _mode({"TPSV": tps}, idle_tps, wot_tps) if tps is not None else None
+    if which is None:
+        return None
+    t = cal.by_name.get(TABLES[which])
+    if t is None:
+        raise ValueError(f"this calibration has no {TABLES[which]} table")
+    pts = [(point_map_abs(t, x), y * PW_FACTOR) for x, y in curves.points(t)]
+    if not pts:
+        raise ValueError(f"the {TABLES[which]} table has no points")
+    return Engine.from_cal(cal).afr(map_abs, _pw_at(pts, map_abs))
+
+
 def _fmt(v: float) -> str:
     return f"{v:.2f}".rstrip("0").rstrip(".")
 

@@ -329,6 +329,64 @@ def default_scenarios(cal: CalFile) -> list[Scenario]:
     ]
 
 
+
+# ------------------------------------------- log-replay idle builder (ticket 28)
+# The stimulus the ticket-28 trace note (`.scratch/windows-smoke-2026-12/issues/
+# 28-emulator-trace-note.md`) measured as the smallest idle that matches the
+# car: the real four-blade distributor with the window-blade sync line
+# (without it the firmware never decides the engine is running and spends the
+# whole run on the key-on prime / starting-fuel paths), every channel fed at
+# ONE constant count from t=0 (the per-edge MAP update races the A/D
+# scan-group flip on any mid-run step), and a run long enough for the start
+# fuel to decay into run fuel.
+TPS_LEARNED_MINIMUM = 4           # the closed-throttle count the firmware learns at key-on
+REPLAY_IDLE_DURATION_MS = 8000.0  # the start fuel has decayed and the idle has settled by ~8 s
+
+
+def replay_idle(*, rpm: float, mph: float = 0.0, map_counts: int = 0x55,
+                tps_counts: int = 0, battery_counts: int = 0xC2,
+                o2_counts: int = 0x26, coolant_counts: int = 0x90,
+                ambient_counts: int = 0x55,
+                duration_ms: float = REPLAY_IDLE_DURATION_MS,
+                name: str = "replay_idle") -> Scenario:
+    """A steady idle stimulus for the log-replay harness (tsmec.emu.replay_check)
+    and for probing the emulator against a logged idle, built the way the
+    ticket-28 trace note says the car matches:
+
+    - the real distributor shape (`dist_pulses=4`, `dist_sync=True`): on the
+      single-blade default the firmware never recognises the engine as running;
+    - every A/D channel at one constant count from t=0 (never a mid-run step);
+    - TPS clamped up to `TPS_LEARNED_MINIMUM`, the count the firmware learns at
+      key-on: at or below it the MapStuck limp-in simulates MAP from TPS
+      exactly like the car does at idle (simulated 33 counts against the
+      car's 32), so a replay compares like with like;
+    - ~8 s by default so the start-to-run fuel decay has finished.
+
+    Measured on this fixture build with map_counts 41, tps_counts 4, rpm 1370:
+    last row map_raw 33 (the car: 32), inj_pw_raw 750 (the car: ~635 -- the
+    open ticket-28 gap), spark_adv_raw 2 (the car: 2), faults 24|13|61|43|44|
+    42|35 (the car stored 24 and the MAP pneumatic code). The stock scenarios
+    and the budget gates are untouched: this builder is for replay work, not
+    for the budgeted set.
+    """
+    ad = {
+        AD_MAP: [(0, map_counts)],
+        AD_BATTERY: [(0, battery_counts)],
+        AD_O2: [(0, o2_counts)],
+        AD_TPS: [(0, max(TPS_LEARNED_MINIMUM, tps_counts))],
+        AD_COOLANT: [(0, coolant_counts)],
+        AD_AMBIENT: [(0, ambient_counts)],
+    }
+    return Scenario(name=name, duration_ms=duration_ms,
+                    rpm=[(0, rpm)], mph=[(0, mph)], ad=ad,
+                    dist_pulses=4, dist_sync=True,
+                    note="log-replay idle stimulus (ticket 28 trace note): real "
+                         "4-blade distributor with window sync, every channel "
+                         "constant from t=0, TPS at the learned minimum so the "
+                         "MapStuck limp-in reproduces the car's, ~8 s so the "
+                         "start fuel decays")
+
+
 # ---------------------------------------------------------------- runner
 @dataclass
 class ScenarioResult:

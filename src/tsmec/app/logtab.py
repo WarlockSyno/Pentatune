@@ -207,6 +207,7 @@ class LogTab(QWidget):
         self.writer: LogWriter | None = None
         self.rows: list[dict] = []
         self._rows: dict[str, int] = {}
+        self._model_row: int | None = None   # the Values row for ModelAFR (only while a tune is open)
         self._wb_missing_since: float | None = None
         self._wb_down = False
         self._retry = None            # (port, channels, attempts) while reconnecting
@@ -240,6 +241,7 @@ class LogTab(QWidget):
     def set_cal(self, cal: CalFile | None):
         self.cal = cal
         self.map_bar = cal.map_bar if cal else 2.0
+        self._sync_model_row()
         from ..logger.channels import afr_range
         self.afr = afr_range(cal)
         self.overboost = cal.value("MPSHFT") if cal and "MPSHFT" in cal.by_name else None
@@ -314,6 +316,7 @@ class LogTab(QWidget):
             self.values.setItem(i, 0, QTableWidgetItem(n))
             self.values.setItem(i, 1, QTableWidgetItem(""))
         self._rows = {n: i for i, n in enumerate(names)}
+        self._sync_model_row()
 
     def toggle(self):
         if self._retry:          # stop while reconnecting
@@ -399,11 +402,27 @@ class LogTab(QWidget):
             pump.stopped.emit()
         threading.Thread(target=run, daemon=True).start()
 
-    @staticmethod
-    def _derived(vals: dict) -> dict:
+    def _derived(self, vals: dict) -> dict:
         boost = vals["MAP"] - vals.get("BARO", 14.7) if "MAP" in vals else vals.get("BOOST")
         knock = max((vals[k] for k in ("RT1", "RT2", "RT3", "RT4", "PkRT") if k in vals), default=vals.get("KNOCK"))
-        return {"BOOST": boost, "KNOCK": knock, "AFRatio": vals.get("WBAFR", vals.get("AFRatio"))}
+        out = {"BOOST": boost, "KNOCK": knock, "AFRatio": vals.get("WBAFR", vals.get("AFRatio"))}
+        model = self._model_afr(vals)
+        if model is not None:
+            out["ModelAFR"] = model
+        return out
+
+    def _model_afr(self, vals: dict) -> float | None:
+        """AFR the open tune's fuel tables deliver at the live MAP/TPS point — a model,
+        not a measurement (ticket 09). Only exists while a tune is open; anything the
+        model can't run on (no ;mpfuelparms header, unreadable table) gives no value,
+        never an error box."""
+        if self.cal is None or vals.get("MAP") is None:
+            return None
+        from ..cal import fuel
+        try:
+            return fuel.model_afr(self.cal, vals["MAP"], vals.get("TPSV"))
+        except Exception:   # no fuel-model header or no usable fuel table: no model AFR
+            return None
 
     def _show_values(self, vals: dict):
         d = self._derived(vals)
@@ -412,6 +431,28 @@ class LogTab(QWidget):
             i = self._rows.get(n)
             if i is not None:
                 self.values.item(i, 1).setText(f"{v:.2f}")
+        r = getattr(self, "_model_row", None)
+        if r is not None:
+            m = d.get("ModelAFR")
+            self.values.item(r, 1).setText("" if m is None else f"{m:.2f}")
+
+    def _sync_model_row(self):
+        """The ModelAFR row in the Values list exists only while a tune is open: the
+        value comes from the tune's fuel tables, so without a tune there is nothing to
+        model. Labelled a model, not a measurement."""
+        have = getattr(self, "_model_row", None)
+        if self.cal is not None and have is None:
+            r = self.values.rowCount()
+            self.values.insertRow(r)
+            it = QTableWidgetItem("ModelAFR (model, not measured)")
+            it.setToolTip("AFR the open tune's fuel tables deliver at the live MAP/TPS by "
+                          "MPTune's fuel model — computed from the tune, not measured")
+            self.values.setItem(r, 0, it)
+            self.values.setItem(r, 1, QTableWidgetItem(""))
+            self._model_row = r
+        elif self.cal is None and have is not None:
+            self.values.removeRow(have)
+            self._model_row = None
 
     def add_marker(self):
         from ..analysis import logtools
