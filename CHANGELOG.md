@@ -7,6 +7,8 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-16
+
 ### Added
 - A tune card in place of the start page once a tune is open but no table is (ticket 42): file name, table count, MAP/injector line, the safety-findings count and a button into the first table. A loaded tune is never shown beside the start page's recent-tunes list, so "No tunes opened yet" can't go stale under an open tune.
 - A readiness line on each auto-tune panel (Fuel, Boost, Knock, ticket 40): before any sample exists it names the channels and conditions a log sample must meet — Fuel: MAP, AFR (the wideband's WBAFR wins), TPSV, COOL, RPM, warm engine and steady throttle; Boost: the DCWOT/T2DCWOT duty table and MAP, BSTT, TPSV, RPM at full throttle above 3,000 rpm; Knock: the WOTMAP and HOTMAP spark tables and RT1-RT4, MAP, TPSV. A log missing a channel is known before the Run, not only as a skip count after it (the wording reuses the panels' existing skip reasons; no new eligibility rules).
