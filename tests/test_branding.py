@@ -3,7 +3,7 @@ from PySide6.QtWidgets import QApplication
 
 from pathlib import Path
 
-from tsmec import hwcheck
+from tsmec import appdata, hwcheck
 from tsmec.app import icons
 
 
@@ -19,13 +19,19 @@ def test_app_icon_has_every_size():
 
 
 def test_reports_folder_migrates_the_old_one(tmp_path, monkeypatch):
-    """The pre-data-root home folders are moved into the new reports folder once (ticket 31)."""
+    """The pre-data-root home folders are moved into the new reports folder once (ticket 31).
+
+    Every variable the data root can come from is redirected, so the test means the same thing
+    on Linux (XDG_DATA_HOME / ~/.local/share), macOS (HOME) and Windows (LOCALAPPDATA)."""
     monkeypatch.delenv("TSMEC_REPORTS", raising=False)
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     old = tmp_path / "T-SMEC Suite reports"
     old.mkdir()
     (old / "logger-check.txt").write_text("x", encoding="utf-8")
-    assert hwcheck.reports_dir() == tmp_path / ".local" / "share" / "pentatune" / "reports"
-    assert (hwcheck.reports_dir() / "logger-check.txt").exists()
+    new = appdata.reports_path()
+    assert tmp_path in new.parents                 # the new folder is inside the sandbox, not the real profile
+    assert hwcheck.reports_dir() == new
+    assert (new / "logger-check.txt").exists()
     assert not any(old.iterdir())
