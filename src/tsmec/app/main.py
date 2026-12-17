@@ -823,7 +823,7 @@ class MainWindow(DocumentMixin, QMainWindow):
 
     def _live_values(self, vals: dict):
         if self.live_dock.isVisible():
-            d = LogTab._derived(vals)
+            d = self.log._derived(vals)
             self.live_dash.set_values({**vals, **{k: v for k, v in d.items() if v is not None}})
 
     def set_follow(self, kind: str):

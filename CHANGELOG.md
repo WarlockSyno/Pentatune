@@ -18,6 +18,9 @@ work landed on `main`.
 - One name for the companion tuning program: it is called MPTune everywhere (About box, help, dialogs, CLI output, docs, comments) instead of the old two-word spelling. Nothing parsed from the files or output MPTune itself writes changed: the `;mp...` / `;MPScan;` tags and the header lines MPTune writes are untouched. (ticket 32)
 - Removed the Tune / Live / Review workspace buttons (Ctrl+1/2/3) from the toolbar and View menu. Everything they did stays reachable: View > Show live gauges, the Safety Checks badge, View > Show undo history, the Changed only box (`Ctrl+Shift+D`) and Go > Follow the ECU. A workspace setting saved by an older build is ignored.
 
+### Fixed
+- The Live gauge dock stopped updating during replay and live logging with an error (introduced after 0.1.1, never released); it now reads the Log tab's derived channels again, with a test that feeds it a sample.
+
 ## [0.1.1] - 2026-12-15
 
 ### Added
