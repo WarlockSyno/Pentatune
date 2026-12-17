@@ -11,7 +11,7 @@ from .. import APP_NAME, __version__
 from ..cal import binimage, meta
 from ..cal.diff import diff
 from ..cal.parser import CalFile
-from . import crash, commands
+from . import crash, commands, startpage
 from .settings import str_list
 from .tunetab import CompareDialog
 
@@ -122,6 +122,12 @@ class DocumentMixin:
         if self._hw_connected():
             self._bind_ostrich()
         self._restore_tune_view()
+        if self.tune.editor.widget() is getattr(self, "start_page", None):
+            # a tune is open but nothing was restored (first load): never leave the start page
+            # in the editor, or its recent-tunes list goes stale under a loaded tune
+            card = startpage.TuneCard(cal, self.findings.count())
+            card.open_table.connect(self.tune.show_table)
+            self.tune.editor.setWidget(card)
 
     def _template(self, title: str) -> str | None:
         """The open tune, or ask for one, to read a BIN with."""

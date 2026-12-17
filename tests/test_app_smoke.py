@@ -136,6 +136,7 @@ def test_ostrich_live_update_from_the_app(window, car_mpt):
     w.ostrich_dev.detect()
     w._bind_ostrich()
     assert w.live.in_sync()
+    w.live_act.trigger()                      # ticket 37: arm live updates for this connection
     cal = w.tune.cal
     t = cal.by_name["MPSHFT"]
     with cal.edit("test"):
@@ -221,11 +222,14 @@ def test_boost_knock_dyno_and_history(window, car_mpt, tmp_path):
     assert "injector duty" in w.analyze.dyno.text.text()
     w.save()
     from tsmec.cal import history
-    # the first save keeps the file it replaced as well as the new content
-    assert len(history.snapshots(cal.path)) == 2
+    # the first save keeps the file it replaced as well as the new content; Boost and Knock each
+    # also kept a restore point before their apply (ticket 40)
+    notes = [s.note for s in history.snapshots(cal.path)]
+    assert len(notes) == 4
+    assert "Before boost auto tune" in notes and "Before knock auto tune" in notes
     from tsmec.app.panels import HistoryDialog
     dlg = HistoryDialog(w, cal)
-    assert dlg.list.count() == 2
+    assert dlg.list.count() == 4
 
 
 def test_emulator_tab_spark_check(window, car_mpt):

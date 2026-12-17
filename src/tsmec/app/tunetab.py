@@ -611,6 +611,7 @@ class AutoTunePanel(QWidget):
         self.run_log = QPushButton("Run replayed log")
         self.run_log.setEnabled(False)
         self.apply_btn = QPushButton("Apply to tune")
+        self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self.apply)
         reset = QPushButton("Reset")
         reset.clicked.connect(self.reset)
@@ -655,6 +656,11 @@ class AutoTunePanel(QWidget):
         self.status = QLabel("Open a calibration to auto tune.")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
+        self.needs = QLabel("Needs a log with MAP, AFR (the serial wideband's WBAFR wins), TPSV, COOL and RPM; "
+                            "samples count only with the engine warm and the throttle steady — samples skip as "
+                            "engine cold, not running, or throttle moving before then.")
+        self.needs.setWordWrap(True)
+        lay.addWidget(self.needs)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Throttle, MAP abs", "Samples", "AFR", "Target", "Fuel"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -726,7 +732,10 @@ class AutoTunePanel(QWidget):
             STORE.autotune = self.at        # the fuel table editors show its cells
         except (KeyError, ValueError) as e:  # a cal without fuel targets
             self.at = None
-            self.status.setText(f"Auto tune unavailable for this calibration: {e}")
+            why = f"Auto tune unavailable for this calibration: {e}"
+            self.status.setText(why)
+            self.apply_btn.setEnabled(False)
+            self.apply_btn.setToolTip(f"Disabled: {why}")
             return
         self.refresh()
 

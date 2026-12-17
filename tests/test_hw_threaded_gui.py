@@ -148,6 +148,8 @@ def _connect(w, ports, n: int = 1):
     wait_for((w.hw.result, w.hw.failed), lambda: w.live is not None)
     assert w._connecting is False
     _drain(w)
+    if not w.live_act.isChecked():
+        w.live_act.trigger()      # ticket 37: live updates need an explicit arm; these tests arm at connect
     return ports.get(n)
 
 

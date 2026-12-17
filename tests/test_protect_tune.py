@@ -375,7 +375,7 @@ def test_build_does_not_start_from_an_unsaved_tune(window, tmp_path, monkeypatch
     asm = tmp_path / "x.asm"
     asm.write_text("", encoding="latin-1")
     w.settings.setValue("asm", str(asm))
-    w.preflight = lambda title: True
+    w.preflight = lambda *a, **k: True
     _dirty(w)
     w.save = lambda: False
     started = []

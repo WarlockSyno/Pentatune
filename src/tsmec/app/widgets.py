@@ -4,10 +4,11 @@ from __future__ import annotations
 import math
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHeaderView, QLabel,
-                               QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QSlider, QSplitter, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from ..cal import curves, meta, ramp, timing, units
 from . import theme
@@ -1191,23 +1192,95 @@ class HeatGrid(QTableWidget):
         self.resizeColumnsToContents()
 
 
+class TallButton(QPushButton):
+    """A push button whose minimumSizeHint guarantees a real hit target (ticket 41): setMinimumHeight
+    alone raises the layout minimum but leaves minimumSizeHint at the style's 25 px."""
+
+    def __init__(self, text: str = "", min_h: int = 44):
+        super().__init__(text)
+        self.min_h = min_h
+
+    def minimumSizeHint(self):
+        h = super().minimumSizeHint()
+        return QSize(h.width(), max(h.height(), self.min_h))
+
+
+class TallSlider(QSlider):
+    """A slider whose minimumSizeHint is a real hit target (ticket 41)."""
+
+    def __init__(self, orientation, min_h: int = 44):
+        super().__init__(orientation)
+        self.min_h = min_h
+
+    def minimumSizeHint(self):
+        h = super().minimumSizeHint()
+        return QSize(h.width(), max(h.height(), self.min_h))
+
+
 class StripChart(QWidget):
-    """Rolling plot of one channel."""
+    """Rolling plot of one channel.
+
+    The buffer holds (t, value-or-None) points: x comes from the samples' t when
+    it is known (a readable time axis is drawn along the bottom edge) and falls
+    back to buffer index when it is not. A None value is a gap in the series and
+    breaks the line instead of being collapsed (ticket 41).
+    """
 
     def __init__(self, name: str, unit: str, lo: float, hi: float, limit: float | None = None, n: int = 300):
         super().__init__()
         self.name, self.unit, self.lo, self.hi, self.limit = name, unit, lo, hi, limit
-        self.buf: deque[float] = deque(maxlen=n)
+        self.buf: deque[tuple] = deque(maxlen=n)      # (t or None, value or None)
         self.setMinimumHeight(70)
 
-    def push(self, v: float):
-        self.buf.append(v)
+    def push(self, v: float, t: float | None = None):
+        self.buf.append((t, v))
         self.update()
 
-    def set_window(self, values: list[float]):
-        """Show exactly these values (log replay)."""
-        self.buf = deque(values[-self.buf.maxlen:], maxlen=self.buf.maxlen)
+    def set_window(self, pts: list[tuple]):
+        """Show exactly these (t, value-or-None) points (log replay); gaps stay gaps."""
+        self.buf = deque((tuple(p) for p in pts[-self.buf.maxlen:]), maxlen=self.buf.maxlen)
         self.update()
+
+    def time_axis(self) -> tuple[float, float] | None:
+        """The (first, last) sample t of the window, or None when the samples carry no t."""
+        ts = [t for t, _ in self.buf if t is not None]
+        if len(ts) < 2 or ts[-1] <= ts[0]:
+            return None
+        return (ts[0], ts[-1])
+
+    def x_at(self, t: float) -> float:
+        """Pixel x for sample time t in the current window (or index position without t)."""
+        w = self.width() or 2
+        pad = 2.0
+        span = self.time_axis()
+        if span:
+            t0, t1 = span
+            return pad + (t - t0) / (t1 - t0) * (w - 2 * pad)
+        pts = [p for p in self.buf]
+        i = next((i for i, (pt, _) in enumerate(pts) if pt == t), 0)
+        return pad + (i / max(1, len(pts) - 1)) * (w - 2 * pad)
+
+    def breaks(self) -> int:
+        """How many line breaks the None gaps in the window produce."""
+        pts = [v for _, v in self.buf]
+        return sum(1 for i in range(1, len(pts)) if pts[i - 1] is None and pts[i] is not None) \
+            + (1 if pts and pts[0] is None else 0) \
+            + (1 if len(pts) > 1 and pts[0] is not None and None in pts else 0)
+
+    def _polylines(self, W, Y) -> list[list[QPointF]]:
+        """The window as one polyline per run of real values; None gaps split it."""
+        out, run = [], []
+        for i, (t, v) in enumerate(self.buf):
+            if v is None:
+                if len(run) > 1:
+                    out.append(run)
+                run = []
+                continue
+            x = self.x_at(t) if t is not None else 2.0 + i / max(1, len(self.buf) - 1) * (W - 4)
+            run.append(QPointF(x, Y(v)))
+        if len(run) > 1:
+            out.append(run)
+        return out
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -1215,17 +1288,30 @@ class StripChart(QWidget):
         w, h = self.width(), self.height()
         p.setPen(QPen(self.palette().mid().color(), 1))
         p.drawRect(0, 0, w - 1, h - 1)
-        Y = lambda v: h - 4 - (v - self.lo) / (self.hi - self.lo) * (h - 8)
+        Y = lambda v: h - 14 - (max(self.lo, min(self.hi, v)) - self.lo) / (self.hi - self.lo) * (h - 22)
         if self.limit is not None:
             p.setPen(QPen(QColor(theme.colors()["bad"]), 1, Qt.DashLine))
             p.drawLine(QPointF(0, Y(self.limit)), QPointF(w, Y(self.limit)))
-        if len(self.buf) > 1:
-            step = w / (self.buf.maxlen - 1)
+        lines = self._polylines(w, Y)
+        if lines:
             p.setPen(QPen(QColor(theme.colors()["accent"]), 1.5))
-            p.drawPolyline(QPolygonF([QPointF(i * step, Y(v)) for i, v in enumerate(self.buf)]))
+            for run in lines:
+                p.drawPolyline(QPolygonF(run))
         p.setPen(self.palette().text().color())
-        last = f"{self.buf[-1]:.1f}" if self.buf else "-"
-        p.drawText(6, 16, f"{self.name}  {last} {self.unit}")
+        last = next((v for _, v in reversed(self.buf) if v is not None), None)
+        p.drawText(6, 16, f"{self.name}  {'-' if last is None else f'{last:.1f}'} {self.unit}")
+        span = self.time_axis()               # shared readable time axis along the bottom (ticket 41)
+        if span:
+            t0, t1 = span
+            p.setPen(self.palette().mid().color())
+            p.drawLine(QPointF(0, h - 12), QPointF(w, h - 12))
+            p.setPen(self.palette().text().color())
+            f = QFont(self.font())
+            f.setPointSizeF(max(7.0, f.pointSizeF() - 1))
+            p.setFont(f)
+            p.drawText(4, h - 2, f"{t0:.1f}s")
+            p.drawText(QRectF(0, h - 14, w, 13), Qt.AlignCenter, f"span {t1 - t0:.1f}s")
+            p.drawText(QRectF(0, h - 14, w - 4, 13), Qt.AlignRight, f"{t1:.1f}s")
 
 
 class DialGauge(QWidget):

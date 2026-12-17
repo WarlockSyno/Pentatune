@@ -7,8 +7,8 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QMessageBox, QPlainTextEdit, QPushButton, QSlider, QSplitter, QTabWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
+                               QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTabWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..cal.parser import CalFile
@@ -17,12 +17,16 @@ from ..logger.channels import DEFAULT_NAMES, SIMULATED, load_channels, pick
 from ..logger.logfile import LogWriter
 from ..logger.sources import SerialSource, SimulatedSource
 from .dashboard import Dashboard
+from .livedata import STORE
 from .panels import BoostPanel, DynoView, KnockPanel, WatchdogPanel
 from .settings import _settings, str_list
 from .tunetab import AutoTunePanel
-from .widgets import GridView, StripChart
+from .widgets import GridView, StripChart, TallButton, TallSlider
 
 # ---------------------------------------------------------------- Log
+
+STALE_S = 5.0        # a live source with no sample for this long shows as Stale (ticket 38)
+
 
 class _Pump(QObject):
     sample = Signal(float, dict)
@@ -36,6 +40,7 @@ SIM = "Simulated data"
 class LogTab(QWidget):
     """MP Scan's job: live gauges and charts from the ECU, recording, and replay of a saved log."""
     sample_seen = Signal(dict)
+    source_changed = Signal(str)     # what feeds the gauges changed: Live adapter / Replay of ... (ticket 38)
     GAUGES = (("RPM", "rpm", 0, 8000), ("BOOST", "psi", -15, 30), ("AFRatio", "AFR", 10, 18),
               ("FINADV", "deg", -64, 64), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
     # more channels the dashboard can show (anything else logged is added with a 0-100 range)
@@ -52,19 +57,19 @@ class LogTab(QWidget):
         self.notes_getter = lambda: {}          # table notes for pull packs (set by the main window)
         self.known_good_getter = lambda: False
         lay = QVBoxLayout(self)
-        row = QHBoxLayout()
-        self.port = QComboBox()
-        self.port.setMinimumWidth(180)
+        row = QHBoxLayout()          # ticket 36: the source controls sit in their own short row
+        self.port = QComboBox()      # so they don't force a 1000+ px window minimum
+        self.port.setMinimumWidth(140)
         refresh = QPushButton("Refresh ports")
         refresh.clicked.connect(self.refresh_ports)
         pickb = QPushButton("Channels...")
         pickb.clicked.connect(self.pick_channels)
         self.record = QCheckBox("Record to file")
-        self.btn = QPushButton("Start")
+        self.btn = TallButton("Start")       # ticket 41: real hit targets (44 px minimumSizeHint)
         self.btn.clicked.connect(self.toggle)
         replay = QPushButton("Replay log...")
         replay.clicked.connect(self.open_replay)
-        mark = QPushButton("Marker (M)")
+        mark = TallButton("Marker (M)")
         mark.setToolTip("Mark this moment in the log, with an optional note (while recording or replaying)")
         mark.setShortcut("M")
         mark.clicked.connect(self.add_marker)
@@ -74,10 +79,10 @@ class LogTab(QWidget):
         self.profile.setToolTip("Channel profile: a named set of channels to log (takes effect at the next Start)")
         self._fill_profiles()
         self.profile.activated.connect(self._pick_profile)
-        for w in (QLabel("Source"), self.port, refresh, pickb, self.profile, self.record, self.btn, mark):
+        self.src_label = QLabel("Source")
+        for w in (self.src_label, self.port, refresh, pickb, self.profile):
             row.addWidget(w)
         row.addStretch(1)
-        row.addWidget(replay)
         lay.addLayout(row)
         row2 = QHBoxLayout()
         self.rolling = Rolling(600)
@@ -98,23 +103,27 @@ class LogTab(QWidget):
                                   "carry on in the same recording")
         self.reconnect.setChecked(_settings().value("log/reconnect", True) not in (False, "false"))
         self.reconnect.toggled.connect(lambda on: _settings().setValue("log/reconnect", on))
-        for w in (self.save_last, self.wot, self.reconnect):
+        for w in (self.record, self.btn, mark, self.save_last, self.wot, self.reconnect):
             row2.addWidget(w)
         row2.addStretch(1)
+        row2.addWidget(replay)
         lay.addLayout(row2)
         self.PROFILES = PROFILES
         self.replay_bar = QWidget()
         rb = QHBoxLayout(self.replay_bar)
         rb.setContentsMargins(0, 0, 0, 0)
-        self.play = QPushButton("Play")
+        self.play = TallButton("Play")       # ticket 41: real hit targets
         self.play.clicked.connect(self._play)
-        self.slider = QSlider(Qt.Horizontal)
+        self.slider = TallSlider(Qt.Horizontal)
         self.slider.valueChanged.connect(self._show_at)
         self.cursor = QLabel()
         self.marks = QComboBox()
         self.marks.setToolTip("Jump to a marker")
         self.marks.activated.connect(self._jump_mark)
-        for w in (self.play, self.slider, self.cursor, self.marks):
+        self.stop_replay = TallButton("Close replay")
+        self.stop_replay.setToolTip("Stop the replay; the gauges then have no source until you Start logging")
+        self.stop_replay.clicked.connect(self.close_replay)
+        for w in (self.play, self.slider, self.cursor, self.marks, self.stop_replay):
             rb.addWidget(w)
         rb.setStretch(1, 1)
         self.replay_bar.hide()
@@ -144,6 +153,12 @@ class LogTab(QWidget):
         self.timer.timeout.connect(self._tick)
         self.status = QLabel("")
         lay.addWidget(self.status)
+        self.source_label = QLabel("")           # persistent source + age line (ticket 38)
+        self.source_label.setStyleSheet("color: gray")
+        lay.addWidget(self.source_label)
+        self.source_timer = QTimer(self)
+        self.source_timer.timeout.connect(lambda: self.source_label.setText(self.source_line()))
+        self.source_timer.start(1000)
         self.banner = QLabel("")
         self.banner.setStyleSheet("background:#d64545;color:white;font-weight:bold;padding:6px;border-radius:4px")
         self.banner.setWordWrap(True)
@@ -158,17 +173,16 @@ class LogTab(QWidget):
         self.dash.set_channels(self.GAUGES + self.EXTRA)
         self.dash.load(_settings())
         self.dash.changed.connect(lambda: self.dash.save(_settings()))
-        lay.addWidget(self.dash)
         split = QSplitter()
         charts = QWidget()
         cl = QVBoxLayout(charts)
         self.charts = {
             "RPM": StripChart("RPM", "rpm", 0, 7000),
-            "BOOST": StripChart("Boost", "psi", -15, 30),
-            "AFRatio": StripChart("AFR", "", 10, 18),
-            "WGDC": StripChart("WG duty", "%", 0, 100),
-            "FINADV": StripChart("Spark", "deg", -64, 64),
-            "KNOCK": StripChart("Knock retard", "deg", 0, 10),
+            "BOOST": StripChart("BOOST", "psi", -15, 30),
+            "AFRatio": StripChart("AFRatio", "AFR", 10, 18),
+            "WGDC": StripChart("WGDC", "%", 0, 100),
+            "FINADV": StripChart("FINADV", "deg", -64, 64),
+            "KNOCK": StripChart("KNOCK", "deg", 0, 10),
         }
         for c in self.charts.values():
             cl.addWidget(c)
@@ -197,13 +211,24 @@ class LogTab(QWidget):
         split.addWidget(charts)
         split.addWidget(side)
         split.setSizes([760, 420])
-        lay.addWidget(split, 1)
+        body = QWidget()                 # ticket 36: dashboard and charts scroll inside the tab
+        bl = QVBoxLayout(body)           # instead of forcing a >1000 px minimum onto every tab
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(self.dash)
+        bl.addWidget(split, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(body)
+        lay.addWidget(scroll, 1)
         self.src = None
         self.wb = None
         self._last_t = 0.0
         self.last_seen = 0.0     # monotonic time of the last sample, for the status light
         self.last_vals: dict = {}
         self.replay_path = ""
+        self._source_kind = "none"       # none | replay | sim | live (ticket 38)
+        self._source_name = ""
         self.writer: LogWriter | None = None
         self.rows: list[dict] = []
         self._rows: dict[str, int] = {}
@@ -224,6 +249,31 @@ class LogTab(QWidget):
         self.save_last.setEnabled(bool(self.rolling.rows))
         self.mark_btn.setEnabled(bool(self.writer or self.rows))
         self.reconnect.setVisible(self.port.currentText() != SIM)
+
+    def source_line(self) -> str:
+        """What is feeding the gauges right now, with its age (ticket 38):
+        Live adapter / Replay of <file> / Simulated / Stale."""
+        if self._source_kind == "replay":
+            i = self.slider.value()
+            r = self.rows[i] if self.rows else {}
+            t = r.get("t")
+            where = f"t={t:.2f}s" if t is not None else f"sample {i + 1}/{len(self.rows)}"
+            return f"Replay of {self._source_name} · {where}"
+        if self._source_kind in ("sim", "live"):
+            age = time.monotonic() - self.last_seen
+            if age > STALE_S:
+                return f"Stale · last sample {age:.0f}s ago ({self._source_name})"
+            return f"{'Live adapter ' if self._source_kind == 'live' else 'Simulated '}{self._source_name}" \
+                   f" · last sample {age:.1f}s ago"
+        return "Source: none"
+
+    def _set_replay_active(self, on: bool):
+        """While a replay drives the gauges, the source picker and Start step aside (ticket 38)."""
+        self.port.setEnabled(not on)
+        self.btn.setEnabled(not on)
+        self.src_label.setText("Source (replay)" if on else "Source")
+        self.port.setToolTip("A replay is driving the gauges; close it to log live" if on else "")
+        self.btn.setToolTip("Close the replay first: it is feeding the gauges" if on else "")
 
     def refresh_ports(self):
         if self.src:
@@ -319,6 +369,8 @@ class LogTab(QWidget):
         self._sync_model_row()
 
     def toggle(self):
+        if self.rows:            # a replay is driving the gauges; Start must not silently discard
+            return               # it (ticket 38) — close it with Close replay first
         if self._retry:          # stop while reconnecting
             self._retry = None
             if self.src:
@@ -337,6 +389,7 @@ class LogTab(QWidget):
         if self.port.currentText() == SIM:
             self.src = SimulatedSource(chans if asm_name else SIMULATED)
             where = "simulated data"
+            self._source_kind, self._source_name = "sim", SIM
         else:
             if not asm_name:
                 QMessageBox.warning(self, "Log", "Set the firmware ASM in Settings first: channel addresses come from it.")
@@ -347,6 +400,7 @@ class LogTab(QWidget):
                 QMessageBox.critical(self, "Log", f"Couldn't open {self.port.currentText()}: {e}")
                 return
             where = f"{self.port.currentText()} (channels from {asm_name})"
+            self._source_kind, self._source_name = "live", self.port.currentText()
             from .. import portwatch
             portwatch.confirm(_settings(), "log", self.port.currentText())
         where += self._start_wideband()
@@ -368,6 +422,9 @@ class LogTab(QWidget):
         self.trigger = type(self.trigger)()
         self._chans = chans
         self.btn.setText("Stop")
+        STORE.set_source(self._source_kind, self._source_name)
+        self.source_changed.emit(self.source_line())
+        self.source_label.setText(self.source_line())
         self.status.setText(f"Logging from {where}" + (f", recording to {self.writer.f.name}" if self.writer else ""))
         from . import eventlog
         from .keepawake import AWAKE
@@ -517,7 +574,7 @@ class LogTab(QWidget):
         for n, c in self.charts.items():
             v = derived.get(n, vals.get(n))
             if v is not None:
-                c.push(v)
+                c.push(v, t)
         self._show_values(vals)
         self.autotune.feed(vals)
         self.boost.feed(vals)
@@ -603,6 +660,10 @@ class LogTab(QWidget):
             self.status.setText("Stopped")
         self.btn.setText("Start")
         self.btn.setEnabled(True)
+        self._source_kind, self._source_name = "none", ""
+        STORE.clear_source()
+        self.source_changed.emit(self.source_line())
+        self.source_label.setText(self.source_line())
         self._sync_controls()
 
     # ----- replay -----
@@ -628,14 +689,16 @@ class LogTab(QWidget):
         self.replay_path = path
         self._fill_marks(path)
         from .livedata import STORE
-        STORE.set_replay(rows)
+        STORE.set_replay(rows, Path(path).name)
         self.hitbar.set_rows(len(rows))
         self.hits_box.show()
         names = sorted({k for r in rows[:50] for k in r if k != "t"})
         self._set_names(names)
-        self.series = {}
+        self.series = {}     # (t, value-or-None) per channel: gaps stay gaps (ticket 41)
         for n in self.charts:
-            self.series[n] = [self._derived(r).get(n, r.get(n)) for r in rows]
+            self.series[n] = [(r.get("t"), self._derived(r).get(n, r.get(n))) for r in rows]
+        self._source_kind, self._source_name = "replay", Path(path).name
+        self._set_replay_active(True)
         self.replay_bar.show()
         for p in (self.autotune, self.boost, self.knock):
             p.run_log.setEnabled(True)
@@ -643,6 +706,8 @@ class LogTab(QWidget):
         self.slider.setValue(0)
         self._show_at(0)
         self._sync_controls()
+        self.source_changed.emit(self.source_line())
+        self.source_label.setText(self.source_line())
         self.status.setText(f"Replaying {Path(path).name}: {len(rows)} samples. Drag the slider or press Play.")
 
     def _show_at(self, i: int):
@@ -650,13 +715,21 @@ class LogTab(QWidget):
             return
         i = max(0, min(i, len(self.rows) - 1))
         for n, c in self.charts.items():
-            c.set_window([v for v in self.series[n][max(0, i - 299):i + 1] if v is not None])
+            c.set_window(self.series[n][max(0, i - 299):i + 1])     # None stays: a gap renders as a break
         r = self.rows[i]
         self._show_values(r)
         self.learned.feed(r)
         self.sample_seen.emit(r)
         t = r.get("t")
         self.cursor.setText(f"{i + 1}/{len(self.rows)}" + (f"  t={t:.2f}s" if t is not None else ""))
+        self.source_label.setText(self.source_line())
+
+    def close_replay(self):
+        """Stop a loaded replay without touching the source picker (ticket 38)."""
+        if not self.rows:
+            return
+        self._stop_replay()
+        self.status.setText("Replay closed.")
 
     def _play(self):
         if self.timer.isActive():
@@ -709,6 +782,11 @@ class LogTab(QWidget):
         if STORE.replay:
             STORE.set_replay([])
             self.sample_seen.emit({})     # one last empty sample: the tables drop their live cursor
+        if self._source_kind == "replay":
+            self._source_kind, self._source_name = "none", ""
+        self._set_replay_active(False)
+        self.source_changed.emit(self.source_line())
+        self.source_label.setText(self.source_line())
 
     # ----- round 15: rolling buffer, WOT trigger, profiles, point hits, wideband watch -----
     def _save_last_clicked(self):
@@ -891,7 +969,11 @@ class AnalyzeTab(QWidget):
         self.views = views
         split.addWidget(self.summary)
         split.addWidget(views)
-        lay.addWidget(split)
+        scroll = QScrollArea()           # ticket 36: the Analyze page scrolls inside itself instead
+        scroll.setWidgetResizable(True)  # of raising the whole window's minimum past a laptop
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(split)
+        lay.addWidget(scroll)
 
     def open_log(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open log", "", "Logs (*.csv *.mpl);;All files (*)")

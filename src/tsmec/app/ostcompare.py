@@ -86,55 +86,118 @@ class HitBar(QWidget):
 
 
 class OstrichCompareDialog(QDialog):
-    """On connect, when the Ostrich and the tune differ: per table, keep the tune's values (upload them)
-    or take the Ostrich's. `choices()` -> {table: "upload" | "take"}."""
+    """The Ostrich / One ROM and the open tune differ: per table, keep the tune's values (they are written
+    to the device) or take the device's into the tune. Every table starts UNRESOLVED; the commit button is
+    disabled until each one is decided, and it names the action. 'Not now' is the default and answers Escape.
+    `choices()` -> {table: "upload" | "take"}, empty until every table is resolved."""
 
-    def __init__(self, parent, cal, ost_values: dict, names: list[str]):
+    PENDING = "Choose..."
+    MAX_SHOWN = 4                       # cell changes spelled out in the row; the tooltip lists them all
+
+    def __init__(self, parent, cal, ost_values: dict, names: list[str], device: str = "Ostrich"):
         super().__init__(parent)
         from ..cal import names as nm
-        self.setWindowTitle("Ostrich differs from this tune")
-        self.resize(640, 420)
+        self.device = device or "Ostrich"
+        self.setWindowTitle(f"{self.device} differs from this tune")
+        self.resize(760, 460)
         lay = QVBoxLayout(self)
-        intro = QLabel(f"{len(names)} table(s) on the Ostrich differ from the open tune. For each one, keep the "
-                       "tune's values (they are sent to the Ostrich) or take the Ostrich's values into the tune "
-                       "(one undo step). Only do this if the Ostrich holds the same firmware version.")
-        intro.setWordWrap(True)
-        lay.addWidget(intro)
-        self.grid = QTableWidget(len(names), 4)
-        self.grid.setHorizontalHeaderLabels(["Table", "Name", "Cells", "Use"])
+        self.intro = QLabel(f"{len(names)} table(s) on the {self.device} differ from the open tune. Decide each one: "
+                            f"keep the tune's values (they are written to the {self.device}) or take the "
+                            f"{self.device}'s values into the tune (one undo step). Nothing is sent or changed until "
+                            "every table is decided and you confirm. Only do this if the device holds the same "
+                            "firmware version.")
+        self.intro.setWordWrap(True)
+        lay.addWidget(self.intro)
+        self.diffs: dict[str, list[tuple[int, float, float]]] = {}
+        self.grid = QTableWidget(len(names), 5)
+        self.grid.setHorizontalHeaderLabels(["Table", "Name", "Cells", f"Tune -> {self.device}", "Use"])
         self.grid.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.grid.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.grid.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.grid.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.boxes: dict[str, QComboBox] = {}
         for r, n in enumerate(names):
             t = cal.by_name[n]
-            diff = sum(1 for d, v in zip(t.data, ost_values[n]) if d.value != v)
-            for c, text in enumerate((n, nm.display_name(t), str(diff))):
+            diffs = [(i, d.value, v) for i, (d, v) in enumerate(zip(t.data, ost_values[n])) if d.value != v]
+            self.diffs[n] = diffs
+            fmt = lambda x: f"{x:g}"
+            shown = [f"[{i}] {fmt(a)} -> {fmt(b)}" for i, a, b in diffs[:self.MAX_SHOWN]]
+            if len(diffs) > self.MAX_SHOWN:
+                shown.append(f"+{len(diffs) - self.MAX_SHOWN} more")
+            tip = "\n".join(f"cell {i}: tune {fmt(a)}, {self.device} {fmt(b)}" for i, a, b in diffs)
+            for c, text in enumerate((n, nm.display_name(t), str(len(diffs)), "; ".join(shown))):
                 it = QTableWidgetItem(text)
                 it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                it.setToolTip(tip)
                 self.grid.setItem(r, c, it)
             box = QComboBox()
-            box.addItem("Keep tune (upload)", "upload")
-            box.addItem("Take Ostrich's", "take")
-            self.grid.setCellWidget(r, 3, box)
+            box.addItem(self.PENDING, None)
+            box.addItem(f"Keep tune (write to {self.device})", "upload")
+            box.addItem(f"Take {self.device}'s (into tune)", "take")
+            box.currentIndexChanged.connect(self._refresh)
+            self.grid.setCellWidget(r, 4, box)
             self.boxes[n] = box
         lay.addWidget(self.grid, 1)
         row = QHBoxLayout()
-        for text, key in (("All: keep tune", "upload"), ("All: take Ostrich's", "take")):
+        for text, key in ((f"All: keep tune (write to {self.device})", "upload"),
+                          (f"All: take {self.device}'s", "take")):
             b = QPushButton(text)
+            b.setAutoDefault(False)
             b.clicked.connect(lambda _=False, k=key: self.set_all(k))
             row.addWidget(b)
         row.addStretch(1)
         lay.addLayout(row)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        lay.addWidget(self.summary)
         bb = QDialogButtonBox()
-        bb.addButton("Apply", QDialogButtonBox.AcceptRole)
-        bb.addButton("Not now", QDialogButtonBox.RejectRole)
+        self.apply_btn = bb.addButton("Apply", QDialogButtonBox.AcceptRole)
+        self.not_now = bb.addButton("Not now", QDialogButtonBox.RejectRole)
+        self.apply_btn.setAutoDefault(False)
+        self.not_now.setAutoDefault(True)
+        self.not_now.setDefault(True)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        self._refresh()
+
+    def _count(self, key: str) -> tuple[int, int]:
+        ns = [n for n, b in self.boxes.items() if b.currentData() == key]
+        return len(ns), sum(len(self.diffs[n]) for n in ns)
+
+    def unresolved(self) -> list[str]:
+        return [n for n, b in self.boxes.items() if b.currentData() is None]
+
+    def totals(self) -> dict[str, tuple[int, int]]:
+        """{"upload": (tables, cells), "take": (tables, cells)} over the tables decided so far."""
+        return {"upload": self._count("upload"), "take": self._count("take")}
+
+    def _refresh(self, *_):
+        left = self.unresolved()
+        (ut, uc), (dt, dc) = self._count("upload"), self._count("take")
+        self.summary.setText(f"Writes to the {self.device}: {ut} table(s), {uc} cell(s).  Takes from the "
+                             f"{self.device}: {dt} table(s), {dc} cell(s).  Undecided: {len(left)}.")
+        parts = []
+        if ut:
+            parts.append(f"Write {ut} table{'s' * (ut != 1)} ({uc} cell{'s' * (uc != 1)}) to {self.device}")
+        if dt:
+            parts.append(f"{'take' if parts else 'Take'} {dt} table{'s' * (dt != 1)} ({dc} cell{'s' * (dc != 1)}) "
+                         "into the tune")
+        if left:
+            self.apply_btn.setText(f"Decide {len(left)} more table{'s' * (len(left) != 1)}")
+        else:
+            self.apply_btn.setText(" and ".join(parts))
+        self.apply_btn.setEnabled(not left)
+
+    def accept(self):
+        if self.unresolved():           # belt and braces: nothing resolved-by-default ever commits
+            return
+        super().accept()
 
     def set_all(self, key: str):
         for b in self.boxes.values():
             b.setCurrentIndex(b.findData(key))
 
     def choices(self) -> dict[str, str]:
+        if self.unresolved():
+            return {}
         return {n: b.currentData() for n, b in self.boxes.items()}

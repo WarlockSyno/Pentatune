@@ -182,6 +182,7 @@ def test_main_one_rom_live_push_and_commit_refresh_uncommitted(tw, monkeypatch, 
     monkeypatch.setattr(O, "OneRom", lambda: OneRom("onerom", run=runner))
     tw.onerom_connect()
     wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None and not tw._hw_info().has_banks)
+    tw.live_act.trigger()                     # ticket 37: arm live updates for this connection
 
     G._edit(tw, 1)
     wait_for((tw.hw.result, tw.hw.failed), lambda: tw.live is not None and tw.live.in_sync())

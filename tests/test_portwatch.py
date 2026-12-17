@@ -186,20 +186,23 @@ def test_hardware_check_starts_on_the_found_port():
     assert dlg.port.currentText() == "/dev/ttyUSB1"
 
 
-def test_live_update_choice_is_remembered():
+def test_live_update_offer_is_remembered_but_arms_nothing():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
     from tsmec.app import main
     w = main.MainWindow()
     try:
-        assert w.live_act.isChecked()                 # default on
-        w.live_act.trigger()                          # untick
+        assert not w.live_act.isChecked()             # nothing arms at start
+        assert w.live_pref_act.isChecked()            # the remembered offer (old default)
+        w.live_pref_act.trigger()                     # untick the offer
         assert w.settings.value(main.LIVE_KEY) in (False, "false")
+        assert not w.live_act.isChecked()
     finally:
         w.close()
     w2 = main.MainWindow()
     try:
-        assert not w2.live_act.isChecked()
+        assert not w2.live_pref_act.isChecked()
+        assert not w2.live_act.isChecked()            # a stored choice never arms
     finally:
         w2.close()
 

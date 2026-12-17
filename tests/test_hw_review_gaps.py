@@ -172,6 +172,7 @@ def test_a_failed_call_logs_a_fault_and_a_disconnect_and_releases_the_sleep_bloc
     from tsmec.app.keepawake import AWAKE
     w, sim, _shown = connected
     assert "ostrich" in AWAKE.reasons
+    w.live_act.trigger()                     # ticket 37: arm live updates for this connection
     sim.write = lambda data: (_ for _ in ()).throw(OSError("cable pulled"))
     HC._edit(w)
     w.tune._changed("MPSHFT")

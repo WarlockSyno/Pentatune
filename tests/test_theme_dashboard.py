@@ -69,7 +69,7 @@ def test_dashboard_default_layout(app):
     d = dashboard.Dashboard()
     assert [s["channel"] for s in d.layout_state()] == ["RPM", "BOOST", "AFRatio", "FINADV", "WGDC", "KNOCK"]
     assert all(isinstance(g, DialGauge) for g in d.gauges)
-    assert d.gauges[2].name == "AFR"
+    assert d.gauges[2].name == "AFRatio"   # the channel name everywhere (ticket 41; no AFR alias)
     assert (d.gauges[1].lo, d.gauges[1].hi) == (-15, 30)
     d.resize(300, 400)
     assert d.columns() == 3

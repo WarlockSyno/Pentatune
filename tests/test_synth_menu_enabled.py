@@ -40,7 +40,8 @@ def _all_menu_actions(menu):
 
 def _ost(w):
     """Every action of the Ostrich menu (not separators), by the attribute names main.py gives them."""
-    names = ("ost_connect_act", "ost_connect_other_act", "ost_one_connect_act", "live_act", "ost_send_act",
+    names = ("ost_connect_act", "ost_connect_other_act", "ost_one_connect_act", "live_act", "live_pref_act",
+             "ost_send_act",
              "ost_compare_act", "trace_act", "ost_banks_act", "panic_act", "resume_act", "ab_act", "ost_copy_act",
              "ost_write_act", "ost_read_act", "ost_commit_act", "disconnect_act")
     acts = {n: getattr(w, n) for n in names}
@@ -48,7 +49,8 @@ def _ost(w):
     return acts
 
 
-ALWAYS_ON = {"ost_connect_act", "ost_connect_other_act", "ost_one_connect_act", "live_act"}
+ALWAYS_ON = {"ost_connect_act", "ost_connect_other_act", "ost_one_connect_act", "live_pref_act"}
+ARM = {"live_act"}                    # needs a connected device with the tune bound to it
 BANKS = {"ost_banks_act", "panic_act", "resume_act", "ab_act", "ost_copy_act"}
 CONNECTED = {"ost_write_act", "ost_read_act", "disconnect_act"}
 NEEDS_TUNE = {"ost_send_act", "ost_compare_act", "trace_act"}
@@ -120,14 +122,14 @@ def test_banked_ostrich_enables_safety_actions_and_disabling_follows_disconnect(
     w._load(str(synth_lf))
     assert w._ostrich_open("")                      # the simulator: has banks and trace, no real port
     acts = _ost(w)
-    assert _enabled(w) == ALWAYS_ON | BANKS | CONNECTED | NEEDS_TUNE
+    assert _enabled(w) == ALWAYS_ON | BANKS | CONNECTED | NEEDS_TUNE | ARM
     assert w.panic_act.isEnabled() and w.resume_act.isEnabled() and w.ab_act.isEnabled()
     assert not w.ost_commit_act.isEnabled() and w.ost_commit_act.isVisible() and "One ROM" in w.ost_commit_act.toolTip()
     for n in BANKS | CONNECTED | NEEDS_TUNE:
         assert "Connect an Ostrich" not in acts[n].toolTip(), n
     mid = _open_and_close_menu(w, app)
     assert all(vis for vis, _en in mid.values())
-    assert {n for n, (_v, en) in mid.items() if en} == ALWAYS_ON | BANKS | CONNECTED | NEEDS_TUNE
+    assert {n for n, (_v, en) in mid.items() if en} == ALWAYS_ON | BANKS | CONNECTED | NEEDS_TUNE | ARM
     w.ostrich_disconnect()
     assert _enabled(w) == ALWAYS_ON
     assert not w.panic_act.isEnabled() and not w.resume_act.isEnabled() and not w.ab_act.isEnabled()
@@ -138,6 +140,7 @@ def test_connected_without_a_tune_disables_only_the_tune_dependent_items(window)
     w, _app = window
     assert w._ostrich_open("")
     assert _enabled(w) == ALWAYS_ON | BANKS | CONNECTED
+    assert "tune" in _ost(w)["live_act"].toolTip().lower()
     for n in NEEDS_TUNE:
         assert "tune" in _ost(w)[n].toolTip().lower(), n
     w.ostrich_disconnect()
@@ -151,7 +154,7 @@ def test_one_rom_has_no_bank_items_but_can_commit(window, synth_lf, monkeypatch)
     monkeypatch.setattr(onerom, "find_tool", lambda: "onerom")
     monkeypatch.setattr(onerom.OneRom, "_subprocess", staticmethod(FakeTool(ostrich.demo_image(w.tune.cal))))
     assert w.onerom_connect()
-    assert _enabled(w) == ALWAYS_ON | CONNECTED | {"ost_send_act", "ost_compare_act", "ost_commit_act"}
+    assert _enabled(w) == ALWAYS_ON | CONNECTED | ARM | {"ost_send_act", "ost_compare_act", "ost_commit_act"}
     for n in BANKS | {"trace_act"}:
         a = _ost(w)[n]
         assert a.isVisible() and not a.isEnabled() and a.toolTip(), n

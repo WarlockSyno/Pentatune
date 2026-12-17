@@ -76,3 +76,28 @@ class StartPage(QWidget):
         p = it.data(Qt.UserRole)
         if p:
             self.open_path.emit(p)
+
+
+class TuneCard(QWidget):
+    """In place of the start page once a tune is open but no table is: what the tune is, how it
+    looks safety-wise, and a way into the tables. A loaded tune is never shown beside the
+    recent-tunes list (so its 'No tunes opened yet' state can't go stale under it)."""
+    open_table = Signal(str)
+
+    def __init__(self, cal, findings: int = 0):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(40, 30, 40, 30)
+        self.name_label = QLabel(f"<span style='font-size:16pt'><b>{cal.path.name}</b></span>")
+        lay.addWidget(self.name_label)
+        lay.addWidget(QLabel(f"{len(cal.tables)} tables  ·  {cal.map_bar:g}-bar MAP  ·  "
+                             f"{cal.header.get('mpinjsize', '?')} lb/hr"))
+        lay.addWidget(QLabel(f"{findings} safety finding(s) — see the Safety checks list."
+                             if findings else "No safety findings."))
+        first = cal.tables[0].cname if cal.tables else ""
+        self.open_btn = QPushButton(f"Start tuning: open {first}...")
+        self.open_btn.setMinimumHeight(34)
+        self.open_btn.setToolTip("Open the first table; the table list on the left has them all")
+        self.open_btn.clicked.connect(lambda: self.open_table.emit(first))
+        lay.addWidget(self.open_btn)
+        lay.addStretch(1)

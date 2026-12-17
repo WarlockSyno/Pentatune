@@ -74,6 +74,8 @@ def test_hit_bar_double_click_clears_the_range(qapp):
     assert ranges[-1] is None and bar.range is None
 
 
+@pytest.mark.synth_twin("test_synth_ostcompare_reconcile.py::test_old_and_new_values_shown_per_row",
+                         "test_synth_ostcompare_reconcile.py::test_apply_needs_every_row_resolved_and_button_names_action")
 def test_ostrich_compare_counts_diffs_and_returns_per_table_choices(qapp, car_mpt):
     from tsmec.app.ostcompare import OstrichCompareDialog
     from tsmec.cal.parser import CalFile
@@ -87,10 +89,12 @@ def test_ostrich_compare_counts_diffs_and_returns_per_table_choices(qapp, car_mp
     for r, n in enumerate(names):
         want = sum(1 for d, v in zip(cal.by_name[n].data, ost[n]) if d.value != v)
         assert dlg.grid.item(r, 2).text() == str(want)
-    assert set(dlg.choices().values()) == {"upload"}          # default: keep the tune
+    assert dlg.choices() == {}                                # starts unresolved (ticket 39)
+    dlg.set_all("upload")
+    assert set(dlg.choices().values()) == {"upload"}
     dlg.set_all("take")
     assert dlg.choices() == {"MPSHFT": "take", "GOVNER": "take"}
-    dlg.boxes["GOVNER"].setCurrentIndex(0)                    # one table back to keep-tune
+    dlg.boxes["GOVNER"].setCurrentIndex(dlg.boxes["GOVNER"].findData("upload"))   # one table back to keep-tune
     assert dlg.choices() == {"MPSHFT": "take", "GOVNER": "upload"}
     assert dlg.grid.item(0, 0).text() == "MPSHFT"             # rows are the named tables, in order
     assert dlg.grid.rowCount() == 2

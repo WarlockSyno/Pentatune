@@ -134,6 +134,7 @@ class _LogTuner(QWidget):
     """Shared shape: collect live or from a replayed log, show a table, apply in one undo step."""
     applied = Signal()
     HEAD: list[str] = []
+    before_apply = None     # the main window keeps a restore point first; False stops the apply
 
     def __init__(self):
         super().__init__()
@@ -149,6 +150,7 @@ class _LogTuner(QWidget):
         self.run_log = QPushButton("Run replayed log")
         self.run_log.setEnabled(False)
         self.apply_btn = QPushButton("Apply to tune")
+        self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self.apply)
         reset = QPushButton("Reset")
         reset.clicked.connect(self.reset)
@@ -158,6 +160,9 @@ class _LogTuner(QWidget):
         self.status = QLabel("Open a calibration first.")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
+        self.needs = QLabel("")
+        self.needs.setWordWrap(True)
+        lay.addWidget(self.needs)
         self.table = _table(self.HEAD)
         lay.addWidget(self.table, 1)
         self._n = 0
@@ -165,16 +170,25 @@ class _LogTuner(QWidget):
     def make(self, cal):  # pragma: no cover - overridden
         raise NotImplementedError
 
+    def needs_text(self) -> str:
+        """The channels and conditions a sample must meet, shown before any data arrives."""
+        return ""
+
     def set_cal(self, cal):
         self.cal = cal
         self.reset()
 
     def reset(self):
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.setToolTip("")
+        self.needs.setText(self.needs_text())
         try:
             self.tool = self.make(self.cal) if self.cal else None
         except (KeyError, IndexError) as e:
             self.tool = None
-            self.status.setText(f"Not available for this calibration (no {e} table).")
+            why = f"Not available for this calibration (no {e} table)."
+            self.status.setText(why)
+            self.apply_btn.setToolTip(f"Disabled: {why}")
             return
         self.refresh()
 
@@ -188,6 +202,8 @@ class _LogTuner(QWidget):
     def apply(self):
         if not self.tool:
             return
+        if self.before_apply and not self.before_apply():
+            return      # no restore point, and the user chose not to go on without one
         n = self.tool.apply()
         self.refresh()
         if n:
@@ -211,6 +227,11 @@ class BoostPanel(_LogTuner):
     def make(self, cal):
         from ..cal.boost import WastegateTune
         return WastegateTune(cal, self.which.currentData())
+
+    def needs_text(self) -> str:
+        return (f"Needs the {self.which.currentData()} duty table and a log with MAP, BSTT, TPSV and RPM; "
+                "samples count only at full throttle above 3000 rpm — samples skip as not at full throttle, "
+                "below spool rpm, or throttle just opened before then.")
 
     def refresh(self):
         wg = self.tool
@@ -239,6 +260,10 @@ class KnockPanel(_LogTuner):
     def make(self, cal):
         from ..cal.knock import KnockAdvisor
         return KnockAdvisor(cal)
+
+    def needs_text(self) -> str:
+        return ("Needs the WOTMAP and HOTMAP spark tables and a log with knock retard (RT1-RT4), MAP and TPSV; "
+                "a point needs 2+ knock events before Apply has anything to pull.")
 
     def refresh(self):
         k = self.tool

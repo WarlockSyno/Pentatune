@@ -94,7 +94,9 @@ class _SwitchAsk:
     session: int            # the connection it was meant for
     reason: str = ""        # the watchdog's reason
 _BUSY_KINDS = ("Busy", "Dropped")
-LIVE_KEY = "ostrich/live"      # Ostrich > Live update on every edit, remembered between starts
+LIVE_KEY = "ostrich/live"      # remembered: offer to arm live updates at every connect. It is never the
+                               # armed state itself: nothing sends until the tuner arms the current
+                               # device (Ostrich > Arm live updates), and arming never survives a start
 
 
 class _PortPump(QObject):
@@ -152,6 +154,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.emu = EmulatorTab(lambda: self.settings.value("asm", ""), lambda: self.tune.cal)
         self.tabs.addTab(self.emu, "Emulator")
         self.setCentralWidget(self.tabs)
+        self.log.source_changed.connect(lambda s: self.statusBar().showMessage(s))   # ticket 38: the bar names the data source
 
         self.findings = QListWidget()
         self.findings.itemActivated.connect(self._jump_finding)
@@ -214,6 +217,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         for panel in (self.log.autotune, self.log.boost, self.log.knock):
             panel.applied.connect(self.tune.refresh_all)
         self.log.autotune.before_apply = lambda: self._restore_point("Before auto tune", confirm=True)
+        self.log.boost.before_apply = lambda: self._restore_point("Before boost auto tune", confirm=True)
+        self.log.knock.before_apply = lambda: self._restore_point("Before knock auto tune", confirm=True)
         self.log.watchdog.alarm.connect(lambda a: __import__("tsmec.app.eventlog", fromlist=["x"]).add(
             "alarm", a.message))
         self.log.sample_seen.connect(self.tune.set_live)
@@ -462,9 +467,13 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.ost_connect_act = act(m, "Connect", lambda: self.ostrich_connect())
         self.ost_connect_other_act = act(m, "Connect on another port...", lambda: self.ostrich_connect(pick=True))
         self.ost_one_connect_act = act(m, "Connect a One ROM (USB)", self.onerom_connect)
-        self.live_act = act(m, "Live update on every edit", lambda on: self.settings.setValue(LIVE_KEY, bool(on)))
+        self.live_act = act(m, "Arm live updates (send every edit while armed)", lambda on: self._set_live_armed(bool(on)))
         self.live_act.setCheckable(True)
-        self.live_act.setChecked(str(self.settings.value(LIVE_KEY, True)).lower() in ("true", "1"))   # as left last time
+        self.live_act.setChecked(False)   # arming is per device and connection: a stored preference never arms
+        self.live_pref_act = act(m, "Offer to arm live updates at every connect",
+                                 lambda on: self.settings.setValue(LIVE_KEY, bool(on)))
+        self.live_pref_act.setCheckable(True)
+        self.live_pref_act.setChecked(str(self.settings.value(LIVE_KEY, True)).lower() in ("true", "1"))  # as left last time
         self.ost_send_act = act(m, "Send changes now", lambda: self.ostrich_push(manual=True), "Ctrl+U")
         self.ost_compare_act = act(m, "Compare with the open tune", self.ostrich_compare)
         self.trace_act = act(m, "Show where the ECU is reading (trace)", self.ostrich_trace)
@@ -583,6 +592,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.ost_copy_act: None if has_banks else no_banks,
             self.ost_write_act: None if connected else no_dev,
             self.ost_read_act: None if connected else no_dev,
+            self.live_act: None if self.live is not None else ("Open a tune first" if connected else no_dev),
             self.ost_commit_act: None if is_onerom else ("Only a One ROM has flash to save to" if connected
                                                          else "Connect a One ROM first"),
             self.disconnect_act: None if connected else "Not connected",
@@ -887,6 +897,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         s = self.settings
         if s.value("ui/geometry"):
             self.restoreGeometry(s.value("ui/geometry"))
+            self._clamp_to_screen()      # a layout saved on a bigger screen must not sit off-screen
         if s.value("ui/state"):
             self.restoreState(s.value("ui/state"))
         else:   # first start: a clean window; the status-bar badge opens the checks
@@ -913,6 +924,21 @@ class MainWindow(DocumentMixin, QMainWindow):
         last = s.value("ui/last_table")
         if last:
             self.tune.go(last)
+
+    def _clamp_to_screen(self):
+        """Keep the window inside the current screen (ticket 36): restoreGeometry clamps to the
+        screen but never below the layout minimum, so a layout saved on a bigger display could
+        come back taller than this one, parking the status bar and safety checks below the fold."""
+        if self.isMaximized() or self.isFullScreen():
+            return
+        av = self.screen().availableGeometry()
+        g = self.geometry()
+        w = min(g.width(), av.width())
+        h = min(g.height(), av.height())
+        x = max(av.left(), min(g.x(), av.right() - w))
+        y = max(av.top(), min(g.y(), av.bottom() - h))
+        if (g.x(), g.y(), g.width(), g.height()) != (x, y, w, h):
+            self.setGeometry(x, y, w, h)
 
     def reset_window_layout(self):
         """Default size, docks hidden, and nothing saved until the next close."""
@@ -969,14 +995,16 @@ class MainWindow(DocumentMixin, QMainWindow):
     def _menu_copy_b(self):
         self.ostrich_copy_b()
 
-    def preflight(self, action: str, image: bytes | None = None) -> bool:
+    def preflight(self, action: str, image: bytes | None = None, image_name: str | None = None,
+                  destination: str | None = None) -> bool:
         """The pre-flight screen; True to go ahead."""
         kg = self.known_good()
         if kg:
             base, label = kg[0], f"the known-good tune ({kg[1].get('marked', '?')})"
         else:
             base, label = self.tune.saved, "the saved file"
-        return hwdialogs.PreflightDialog(self, action, self.tune.cal, base, label, image).exec() == QDialog.Accepted
+        return hwdialogs.PreflightDialog(self, action, self.tune.cal, base, label, image,
+                                         image_name=image_name, destination=destination).exec() == QDialog.Accepted
 
     def _compare_pair(self, a, b):
         dlg = CompareDialog(self, a, b)
@@ -1018,9 +1046,12 @@ class MainWindow(DocumentMixin, QMainWindow):
         elif self.panicked:
             self.ost_light.set("bad", "Ostrich", "PANIC: the car is on the safe bank. Click for the Ostrich menu")
         elif self.live and not self.live.in_sync():
-            self.ost_light.set("warn", "Ostrich", "Changes not sent to the Ostrich yet. Click for the Ostrich menu")
+            tip = "Changes not sent to the Ostrich yet. Click for the Ostrich menu"
+            self.ost_light.set("warn", "Ostrich", ("Live updates ARMED; " + tip) if self.live_act.isChecked() else tip)
         else:
-            self.ost_light.set("good", "Ostrich", "Ostrich connected and in sync. Click for the Ostrich menu")
+            tip = "Ostrich connected and in sync. Click for the Ostrich menu"
+            self.ost_light.set("good", "Ostrich", ("Live updates ARMED: every edit is sent to the device. " + tip)
+                               if self.live_act.isChecked() else tip)
         if (self._threaded and self._hw_busy and self._hw_busy_since is not None
                 and self._hw_connected() and time.monotonic() - self._hw_busy_since >= 2.0):
             age = int(time.monotonic() - self._hw_busy_since)
@@ -1636,6 +1667,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         return int(self.settings.value("ost_work", 0)), int(self.settings.value("ost_safe", 1))
 
     def _bind_ostrich(self, ask: bool = True):
+        self._disarm_live("the document changed or the device was read again")
         if self._threaded:
             return self._bind_async(ask)
         from ..cal.cursor import TraceMap
@@ -1655,6 +1687,7 @@ class MainWindow(DocumentMixin, QMainWindow):
     def _bind_async(self, ask: bool):
         """Threaded: read the ROM on the worker. The old image and tune are dropped at once, so an edit made
         meanwhile submits no push (it would diff the wrong tune); `_bound` sets the new baseline."""
+        self._disarm_live("the document changed or the device was read again")
         self._hw_gen += 1
         self.live = None
         self._bank_checked = False      # whatever _bank_bad holds is not a verdict about this tune's reference image
@@ -1693,6 +1726,13 @@ class MainWindow(DocumentMixin, QMainWindow):
             self.check_banks()
         self._ost_values()
         self._ost_status()
+        if not self.live_act.isChecked() and str(self.settings.value(LIVE_KEY, True)).lower() in ("true", "1"):
+            info = self._hw_info()
+            if info is not None:
+                from . import eventlog
+                eventlog.add("ostrich", f"Live updates are not armed: nothing is sent while you edit. Ostrich > "
+                             f"Arm live updates sends every edit to this {info.name} (bank {self._banks()[0]}) "
+                             "while armed")
 
     def check_banks(self) -> dict[int, str | None]:
         """Read the safe bank and bank B and remember whether the car could run them (PANIC and F9 switch
@@ -1835,7 +1875,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         names = sorted(editstate.differing(cal, ost))
         if names and choices is None:
             from .ostcompare import OstrichCompareDialog
-            dlg = OstrichCompareDialog(self, cal, ost, names)
+            info = self._hw_info()
+            dlg = OstrichCompareDialog(self, cal, ost, names, getattr(info, "name", None) or "Ostrich")
             if dlg.exec() != QDialog.Accepted:
                 return None
             choices = dlg.choices()
@@ -1859,7 +1900,11 @@ class MainWindow(DocumentMixin, QMainWindow):
             self._sync_hardware_ui()
             return
         state = "no tune open" if not self.live else ("in sync" if self.live.in_sync() else "changes not sent")
-        mode = "live" if self.live_act.isChecked() else "manual"
+        armed = self.live_act.isChecked() and self.live is not None
+        if armed:
+            mode = f"ARMED: every edit sends to {info.name} bank {self._banks()[0]} (RAM table, not its flash)"
+        else:
+            mode = "live updates not armed (Ostrich > Arm live updates to send every edit)"
         if self.on_b:
             state = f"A/B: car on bank B ({self._bank_b()}); edits go to bank {self._banks()[0]}"
         if self.panicked:
@@ -1867,7 +1912,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         if info.uncommitted:
             state += "; live only, not saved to its flash (key off, then One ROM: save)"
         self.ost_label.setText(f"{info.name} {info.version}: {state}, {mode}" + (f"  ·  {extra}" if extra else ""))
-        self.ost_label.setStyleSheet("color:#d64545;font-weight:bold" if self.panicked else "")
+        self.ost_label.setStyleSheet("color:#d64545;font-weight:bold" if self.panicked
+                                     else ("font-weight:bold" if armed else ""))
         self._sync_hardware_ui()
 
     def _no_banks(self, what: str, quiet: bool = False) -> bool:
@@ -2333,6 +2379,32 @@ class MainWindow(DocumentMixin, QMainWindow):
         if result.hits:
             self.tune.set_trace(self.trace_map.active(list(result.hits)))
 
+    def _set_live_armed(self, on: bool):
+        """Ostrich > Arm live updates: arm the current device and working bank for this session. Every
+        edit (and every undo) is pushed while armed; a reconnect, document switch or reload disarms."""
+        info = self._hw_info()
+        if on and (info is None or self.live is None):
+            self.live_act.setChecked(False)
+            self.statusBar().showMessage("Connect an emulator and open a tune before arming live updates", 8000)
+            return
+        self.live_act.setChecked(bool(on))
+        from . import eventlog
+        if on:
+            eventlog.add("write", f"Live updates ARMED: every edit sends to {info.name} bank {self._banks()[0]}")
+        else:
+            eventlog.add("ostrich", "Live updates disarmed: edits wait for Send changes now")
+        self._ost_status()
+        self.update_lights()
+
+    def _disarm_live(self, why: str):
+        """Drop the armed state (disconnect, reconnect, document switch or reload, a BIN write): the next
+        session must be armed again on purpose."""
+        if self.live_act.isChecked():
+            self.live_act.setChecked(False)
+            from . import eventlog
+            eventlog.add("ostrich", f"Live updates disarmed ({why})")
+        self._ost_status()
+
     def ostrich_push(self, manual: bool):
         if not self.live or (not manual and not self.live_act.isChecked()):
             if self.live:
@@ -2414,7 +2486,8 @@ class MainWindow(DocumentMixin, QMainWindow):
             QMessageBox.warning(self, "Ostrich", f"Expected a 32K BIN, got {len(img)} bytes.")
             return
         work = self._banks()[0]
-        if not self.preflight(f"Write to Ostrich bank {work}", img):
+        if not self.preflight(f"Write to Ostrich bank {work}", img, image_name=Path(path).name,
+                              destination=f"Ostrich bank {work}"):
             return
         gen = self._hw_gen
         if not self._threaded:
@@ -2483,6 +2556,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         AWAKE.release("ostrich")
         self._ost_port = ""
         self.live = None
+        self._disarm_live("disconnected")
         self.on_b = False
         if self.tune.ost_values is not None:
             self.tune.ost_values = None
@@ -2601,7 +2675,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             QMessageBox.information(self, "Build", "Set the firmware ASM (and the ASxxxx folder) in File > Settings first.")
             SettingsDialog(self).exec()
             return
-        if not self.preflight("Build BIN"):
+        if not self.preflight("Build BIN", destination="a new BIN (smec.bin)"):
             return
         if self.tune.dirty and not self.save():
             return        # cancelled review or failed write: never build from a tune that isn't on disk
@@ -2626,9 +2700,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         from ..build.pipeline import BuildError
         if isinstance(result, BuildError) and str(result).startswith("Safety check failed"):
             self.statusBar().showMessage("Build stopped by safety checks", 5000)
-            r = QMessageBox.warning(self, "Build stopped", f"{result}\n\nBuild anyway?",
-                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-            if r == QMessageBox.Yes:
+            if hwdialogs.build_stopped_box(self, str(result)) == QMessageBox.StandardButton.Yes:
                 self.build(force=True)
             return
         if isinstance(result, Exception):

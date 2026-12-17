@@ -1,18 +1,19 @@
 """Hardware readiness: the hardware check wizard and the pre-flight screen before writing a tune."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QListWidget, QListWidgetItem, QPushButton, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from .. import hwcheck
 from ..build import checksum
 from ..cal import names
-from ..cal.diff import diff
+from ..cal.diff import TableDiff, diff
 from ..cal.parser import CalFile
 from ..checks.rules import ERROR, run_all
 from ..hw import commands as HW
@@ -128,12 +129,56 @@ class HardwareCheckDialog(QDialog):
         return rep
 
 
+def _image_diff_rows(cal: CalFile, baseline: CalFile, image: bytes) -> list[TableDiff]:
+    """Diff rows of the outgoing image against the baseline: a throwaway copy of the open tune with
+    each table's values replaced by the ones decoded out of the image bytes (`editstate.image_values`,
+    the same decode the live sync uses), so the grid is what would actually be written."""
+    import copy
+
+    from ..cal import editstate
+    vals = editstate.image_values(cal, image)
+    clone = copy.deepcopy(cal)
+    for t in clone.tables:
+        for i, v in enumerate(vals.get(t.cname, [])):
+            if i < len(t.data) and t.data[i].value != v:
+                clone.set_raw(t, i, v)
+    return [d for d in diff(baseline, clone) if d.status != "only in this"]
+
+
+def build_stopped_box(parent, detail: str) -> QMessageBox:
+    """The 'Build stopped' box: the safe answer (No) is both the default and the Escape button, so
+    Enter and Escape both refuse the force-build. The override stays a deliberate mouse click on Yes."""
+    box = QMessageBox(QMessageBox.Icon.Warning, "Build stopped", f"{detail}\n\nBuild anyway?",
+                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+    box.setDefaultButton(QMessageBox.StandardButton.No)
+    box.setEscapeButton(QMessageBox.StandardButton.No)
+    return box
+
+
 class PreflightDialog(QDialog):
-    """One screen before writing a tune to the car: what changed since the known-good (or saved)
-    tune, the safety checks, and the image's checksum and reset vector. One button to go ahead."""
+    """One screen before writing a tune to the car: what the OUTGOING image (or, for Build BIN, the
+    open tune the BIN will be built from) changes since the known-good (or saved) tune, the safety
+    checks, the image's checksum and reset vector, and the destination. One button to go ahead.
+
+    Fail closed (tickets 33/34):
+    - With problems, Cancel is the default button, so Enter and Escape both cancel; the "... anyway"
+      override is never the default and stays disabled until the explicit checkbox is ticked.
+    - Problem classes: `checksum`, `reset vector` and `safety errors` are overridable that way;
+      `image size` (a structurally invalid image) is BLOCKING — the override never enables.
+    - When an image is given, the diff grid shows the image's own values against the baseline; the
+      open tune's unsaved edits are listed separately as local-only."""
+
+    BLOCKING = ("image size",)       # problem classes no amount of intent may override
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # QDialogButtonBox re-picks a default button while showing; re-apply ours afterwards so
+        # Enter lands on Cancel (problems) or the action itself (clean), never on "... anyway".
+        self.cancel.setDefault(not self.problems)
+        self.go.setDefault(not self.problems)
 
     def __init__(self, parent, action: str, cal: CalFile | None, baseline: CalFile | None, baseline_label: str,
-                 image: bytes | None = None):
+                 image: bytes | None = None, image_name: str | None = None, destination: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(f"Pre-flight: {action}")
         self.resize(980, 560)
@@ -144,6 +189,8 @@ class PreflightDialog(QDialog):
         checks.setWordWrap(True)
         lines = []
         if image is not None:
+            lines.append(f"Image: {image_name or 'the chosen image'} — {len(image):,} bytes, "
+                         f"SHA-256 {hashlib.sha256(image).hexdigest()[:16]}…")
             try:
                 ok = checksum.is_valid(image)
                 rv = checksum.reset_vector(image)
@@ -159,6 +206,8 @@ class PreflightDialog(QDialog):
                 self.problems.append("image size")
         else:
             lines.append("• Checksum and reset vector are checked by the build itself")
+        if destination:
+            lines.append(f"• Destination: {destination} — its current contents are not read back here")
         findings = run_all(cal) if cal else []
         errors = [f for f in findings if f.severity == ERROR]
         lines.append(("✘" if errors else "✔") + f" Safety checks: {len(errors)} error(s), "
@@ -168,12 +217,31 @@ class PreflightDialog(QDialog):
             self.problems.append("safety errors")
         checks.setText("<br>".join(l.replace("  ", "&nbsp;&nbsp;") for l in lines))
         lay.addWidget(checks)
-        rows = [d for d in diff(baseline, cal) if d.status != "only in this"] if cal and baseline else []
-        head = QLabel(f"<b>The open tune: {len(rows)} table(s) differ from {baseline_label}</b>" if baseline else
-                      "<b>No known-good or saved tune to compare with.</b> File > Mark as known good after a good run.")
+
+        # The diff section: what the outgoing image changes, not what the open tune edited.
+        rows: list[TableDiff] = []
+        if image is not None and cal and baseline and len(image) == 0x8000:
+            rows = _image_diff_rows(cal, baseline, image)
+        elif cal and baseline:
+            rows = [d for d in diff(baseline, cal) if d.status != "only in this"]
+        if image is not None:
+            if baseline:
+                subject = (image_name or "the image").capitalize()
+                head_text = (f"<b>{subject}: {len(rows)} table(s) differ from {baseline_label}</b>" if rows else
+                             f"<b>{subject}: no table differs from {baseline_label}</b>")
+            else:
+                head_text = ("<b>No known-good or saved tune to compare with.</b> "
+                             "File > Mark as known good after a good run.")
+        else:
+            head_text = (f"<b>The open tune (what the BIN will be built from): {len(rows)} table(s) differ "
+                         f"from {baseline_label}</b>" if baseline else
+                         "<b>No known-good or saved tune to compare with.</b> "
+                         "File > Mark as known good after a good run.")
+        head = QLabel(head_text)
         lay.addWidget(head)
         self.grid = QTableWidget(len(rows), 3)
-        self.grid.setHorizontalHeaderLabels(["Table", baseline_label.capitalize() if baseline else "Before", "Now"])
+        self.grid.setHorizontalHeaderLabels(["Table", baseline_label.capitalize() if baseline else "Before",
+                                             "In the image" if image is not None else "Now"])
         self.grid.setEditTriggers(QTableWidget.NoEditTriggers)
         self.grid.setColumnWidth(0, 230)
         self.grid.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -184,14 +252,47 @@ class PreflightDialog(QDialog):
                 self.grid.setItem(r, col, QTableWidgetItem(text))
         self.grid.resizeRowsToContents()
         lay.addWidget(self.grid, 1)
+        # Open-tune edits that are not in the outgoing image: separate section, clearly local-only.
+        if image is not None and cal and baseline:
+            in_image = {d.cname for d in rows}
+            local = [d for d in diff(baseline, cal) if d.status != "only in this" and d.cname not in in_image]
+            if local:
+                local_lbl = QLabel("<b style='color:" + c["muted"] + "'>Local edits not included in this "
+                                   "write:</b> " + "; ".join(f"{d.cname} '{d.a}' → '{d.b}'" for d in local)
+                                   + " — they live in the open tune only; save and rebuild to include them.")
+                local_lbl.setWordWrap(True)
+                lay.addWidget(local_lbl)
+
+        # Fail closed: the override never rides on Enter, and a blocking problem disables it entirely.
+        blocking = [p for p in self.problems if p in self.BLOCKING]
+        overridable = [p for p in self.problems if p not in self.BLOCKING]
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.cancel = bb.button(QDialogButtonBox.Cancel)
         self.go = bb.addButton(action, QDialogButtonBox.AcceptRole)
+        self.confirm: QCheckBox | None = None
         if self.problems:
             self.go.setText(f"{action} anyway")
             self.go.setStyleSheet(f"color:{c['bad']};font-weight:bold")
-            warn = QLabel(f"<b style='color:{c['bad']}'>Problems: {', '.join(self.problems)}.</b> "
-                          "Only go ahead if you know why.")
-            lay.addWidget(warn)
+            if overridable:
+                self.confirm = QCheckBox(f"I have read the problems above; {action.lower()} anyway.")
+                self.confirm.setChecked(False)
+                self.go.setEnabled(False)
+                self.confirm.toggled.connect(lambda on: self.go.setEnabled(bool(on) and not blocking))
+                lay.addWidget(self.confirm)
+            warn_text = f"<b style='color:{c['bad']}'>Problems: {', '.join(self.problems)}.</b> " \
+                        "Only go ahead if you know why."
+            if blocking:
+                warn_text += " A structurally invalid image is blocked and cannot be overridden."
+            lay.addWidget(QLabel(warn_text))
+        if blocking:
+            self.go.setEnabled(False)
+        self.go.setDefault(False)
+        if self.problems:
+            self.go.setAutoDefault(False)
+            self.cancel.setDefault(True)      # Enter and Escape both cancel
+        else:
+            self.go.setAutoDefault(True)      # unchanged clean behaviour: Enter goes ahead
+            self.go.setDefault(True)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)

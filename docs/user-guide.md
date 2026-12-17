@@ -136,13 +136,18 @@ You do not need to be plugged into a car to learn the Log tab:
    - **Custom gauges:** Right-click any gauge to change its channel, range, warning limits, or switch it to a digital readout. Use **View > Log in its own window (`Ctrl+Shift+L`)** to put gauges on a second screen.
    - **Pull Packs:** Recording with a tune open automatically saves a copy of that tune beside the log so you always know which tune made which pull.
    - **Channel presets:** **Channels...** opens the picker with a **Preset** list: **Default** (the standard 23-channel set) and **Idle**, a small set for idle-quality work (RPM, target idle speed `TgtIdl`, MAP, TPS, coolant, battery, injector pulsewidth, spark advance, AFR, O2 sensor, the ERS stored-fault-bit registers, and the O2 closed-loop countdown). The same presets work on the command line: `pentatune log ASM PORT OUT.csv --preset idle`. Channels the firmware doesn't tag are simply skipped, and custom selections are still saved as before.
-   - **ModelAFR (model, not measured):** With a tune open, the Log tab's Values list shows a `ModelAFR (model, not measured)` row next to AFRatio: the AFR the tune's own fuel tables deliver at the live MAP and throttle position, by the same MPTune fuel model the Fuel calculator reports per table point. It is a computed value from the tune, not a wideband reading - compare it against AFRatio to see where the tune and the engine disagree. It shows live only; it is not written into recordings (recordings keep the measured channels).
+   - **ModelAFR (model, not measured):** With a tune open, the Log tab's Values list shows a `ModelAFR (model, not measured)` row next to AFRatio: the AFR the tune's fuel tables deliver at the live MAP and throttle position, by the same MPTune fuel model the Fuel calculator reports per table point. It is a computed value from the tune, not a wideband reading - compare it against AFRatio to see where the tune and the engine disagree. It shows live only; it is not written into recordings (recordings keep the measured channels).
+
+### Replaying a log
+**Replay log...** opens a saved CSV or MP Scan log and feeds its samples to the gauges, charts and auto-tune panels as if they were live. While a replay is driving the gauges, the **Source** picker and **Start** are greyed out — starting a log would silently throw the replay away — so press **Close replay** on the replay bar to stop it and go back to live logging. A grey line under the Log tab's status always names what is feeding the gauges and how fresh it is: `Live adapter COM3 · last sample 0.3s ago`, `Replay of run.csv · t=12.34s`, `Simulated data · last sample 0.2s ago`, or `Stale · last sample 9s ago` when the link has gone quiet. The main window's status bar shows the same name. The six strip charts share one time scale — the first and last seconds of the visible window and its span are drawn along the bottom edge — and a stretch where a channel is missing from the log draws as a break in the line, not as a steep fake change. Gauges, charts and the Values list all use the channel's own name (`RPM`, `BOOST`, `AFRatio`, `FINADV`, `WGDC`, `KNOCK`), with the unit written beside it.
 
 ### Auto Tune (Fuel, Boost, Knock)
 In the **Log** tab's right-hand panel:
 - **Fuel:** Bins wideband AFR onto closed, part, and full throttle fuel tables (warm engine and steady throttle only, with wideband lag compensation, filter presets, and scatter rejection). Changes are capped per pass and apply as one undo step. You can also view corrections right on `MAPIDL`, `MAPTBL`, and `WOTTBL` using the **Show:** selector.
 - **Boost:** Bins boost target error onto your wastegate duty table (`DCWOT` or `T2DCWOT`) at full throttle above 3,000 rpm.
 - **Knock:** Flags MAP points with repeated knock retard events on `WOTMAP` or `HOTMAP`. Remember: pulling timing treats the symptom - always check fuel, boost, and ignition health too.
+- **What each panel needs:** before you run anything, each panel names the channels and conditions a sample must meet (Fuel: MAP, AFR, TPSV, COOL, RPM; Boost: MAP, BSTT, TPSV, RPM at full throttle; Knock: RT1-RT4, MAP, TPSV), so a log missing a channel is known before the run, not just as a skip count after it.
+- **Apply is honest:** while a panel's required table is missing (for example a tune without `DCWOT`), **Apply to tune** is disabled and the panel says why, instead of doing nothing when clicked. Every Apply - Fuel, Boost and Knock - first keeps a restore point (**File > History**), and each Apply is one undo step.
 - **Tuning mode (`Tools > Tuning mode`):** Temporarily turns off adaptive fuel/knock/wastegate learning while you tune, remembering your original bytes so one click turns it back off cleanly.
 
 ### Analyze tab
@@ -160,8 +165,8 @@ Open any Pentatune CSV or MP Scan `.mpl` log to inspect:
 
 ### Ostrich 2.0
 1. Connect with **Ostrich > Connect** (or click the **Ostrich** status light at the bottom right).
-2. If the Ostrich differs from your open tune, Pentatune shows a per-table comparison so you can choose whether to upload your tune or pull values from the Ostrich.
-3. With **Ostrich > Live update on every edit** ticked, edits send only the changed bytes (plus the checksum fix-up byte) and read every byte back to verify.
+2. If the Ostrich differs from your open tune, Pentatune shows a per-table comparison so you can choose whether to upload your tune or pull values from the Ostrich. Every table starts undecided and shows its old -> new cell values; the confirm button stays disabled until each is decided and then names the action and totals (for example "Write 2 tables (24 cells) to One ROM"). **Not now** is the default button and Escape, so pressing Enter on an untouched dialog sends nothing.
+3. Live updates are **armed** per connection: nothing sends until you tick **Ostrich > Arm live updates**. While armed, edits (and undos) send only the changed bytes (plus the checksum fix-up byte) and read every byte back to verify. The status bar says **ARMED**, in bold, and names the device and bank every edit goes to. Reconnecting, opening or reloading a tune, or disconnecting disarms again: tick it once more to keep sending. **Ostrich > Offer to arm live updates at every connect** (remembered between runs) only makes Pentatune point at the arm step on connect; it never arms by itself.
 4. **Address trace (`Ostrich > Show where the ECU is reading`):** Highlights the exact table and point the ECU is reading live.
 5. **Banks, A/B testing (`F9`), and PANIC (`F12`):**
    - Open **Ostrich > Banks...** to assign your **Working bank** (where edits go), **Safe bank** (a known-good tune), and **Bank B** (for A/B testing).
@@ -181,7 +186,7 @@ Open any Pentatune CSV or MP Scan `.mpl` log to inspect:
 
 1. Set your Firmware ASM in **File > Settings...**. You do **not** need to install ASxxxx - Pentatune includes a built-in 68HC11 assembler that builds T-SMEC BINs with the ROM checksum filled in automatically.
 2. Press **`Ctrl+B`** or click **Build BIN**.
-3. Review the **Pre-flight** summary (changed tables since known-good/saved and any safety check errors).
+3. Review the **Pre-flight** summary: what is going out (for a build, the changed tables since the known-good/saved tune; for a BIN write, the chosen file's own contents diffed the same way), any safety check errors, and for a BIN its checksum and reset vector. The pre-flight **fails closed**: with any problem, **Cancel** is the default button (Enter and Escape both cancel), going ahead needs the explicit "I have read the problems above" checkbox plus a click, and a wrong-size image cannot be written at all.
 4. Pentatune assembles the firmware + tune, checks the ROM checksum and reset vector, and writes `smec.bin` plus a `build.json` record into your build folder (by default a `build` folder next to your tune).
 5. Use **File > Verify BIN...** anytime to inspect the checksum, reset vector, and firmware signatures of any `.bin` file.
 
@@ -222,7 +227,7 @@ Yes. Pentatune edits only the exact number tokens you changed and preserves ever
 A `.bin` chip image does not contain table names or descriptions. Use **File > Open BIN with a tune as template...** and pick a matching `.mpt` or `.tpl` file for the same firmware version.
 
 **Why didn't my live Ostrich edit change how the engine runs?**
-Check if the table has a `🔑` icon. A few startup tables (`PRSHOT`, `TTEMPL`, `TTEMPH`, `MININC`) are read by the ECU only at key-on, so live edits take effect after cycling the key. Also check the **Ostrich** status light at the bottom right to confirm **Live update on every edit** is on and changes are **in sync**.
+Check if the table has a `🔑` icon. A few startup tables (`PRSHOT`, `TTEMPL`, `TTEMPH`, `MININC`) are read by the ECU only at key-on, so live edits take effect after cycling the key. Also check the **Ostrich** status light and the status bar: **ARMED** (bold) means live updates are on for this connection and changes are **in sync**; if it says **not armed**, tick **Ostrich > Arm live updates** (a reconnect or a freshly opened tune always disarms).
 
 **Where are my backups, logs, and crash reports stored?**
 - Tune history snapshots: `<your-tune>.history/` next to your `.mpt` file.
@@ -232,6 +237,9 @@ Check if the table has a `🔑` icon. A few startup tables (`PRSHOT`, `TTEMPL`, 
 
 **My window layout or panels got tangled up.**
 Choose **View > Reset window layout** to return to a clean default layout.
+
+**The window is bigger than my screen.**
+It shouldn't be: the whole window fits a 1366x768 laptop on every tab. Panels that need more room — the gauges and strip charts on the **Log** tab, and the **Analyze** and **Emulator** pages — scroll inside themselves instead of stretching the window, a layout saved on a bigger screen is clamped back onto the one you have, and **View > Reset window layout** really lands at its 1280x800 default.
 
 **How do I check if a newer version of Pentatune is out?**
 Choose **Help > Check for updates...**. This is the app's only outbound web request, and it happens only when you click it — never in the background and never at start-up. It sends one plain GET to `api.github.com` for the project's latest release, with two headers: a `User-Agent` naming Pentatune and your version (GitHub requires one), and an `Accept` naming the JSON format. Like any web request it reveals your IP address to GitHub; no tune data, no VIN, no serial data and no machine identifiers are ever sent. If a newer release is found it shows the version, a short excerpt of the release notes and an **Open release page** button; if it cannot reach GitHub, the answer is a plain "couldn't check" and nothing else happens. You can simply never use this item — everything works offline.

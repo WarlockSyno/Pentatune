@@ -106,7 +106,7 @@ def test_write_bin_goes_to_the_working_bank(monkeypatch, tmp_path):
         b = tmp_path / "t.bin"
         b.write_bytes((FIX / "car_3bar.bin").read_bytes())
         monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(b), ""))
-        monkeypatch.setattr(w, "preflight", lambda *a: True)
+        monkeypatch.setattr(w, "preflight", lambda *a, **k: True)
         w.ostrich_write_bin()
         assert bytes(sim.banks[0][0x8000:]) == b.read_bytes()
         assert bytes(sim.banks[1][0x8000:]) == b"\xFF" * 0x8000

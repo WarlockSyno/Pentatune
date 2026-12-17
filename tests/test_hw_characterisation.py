@@ -113,6 +113,7 @@ def test_picking_a_port_from_the_list_scans_with_the_logger_ports_skipped(sim_wi
 # ----- live updates -----
 def test_an_edit_goes_to_the_ostrich_and_undo_takes_it_back(connected):
     w, sim, shown = connected
+    w.live_act.trigger()                     # arm live updates for this connection
     before = bytes(sim.mem[0x8000:])
     t = _edit(w)
     w.tune._changed("MPSHFT")
@@ -137,6 +138,7 @@ def test_with_live_updates_off_an_edit_waits_for_a_manual_push(connected):
 
 def test_a_failed_push_reports_the_driver_text_and_disconnects(connected):
     w, sim, shown = connected
+    w.live_act.trigger()                     # arm live updates for this connection
     sim.write = lambda data: (_ for _ in ()).throw(OSError("cable pulled"))
     _edit(w)
     w.tune._changed("MPSHFT")
@@ -276,7 +278,7 @@ def test_write_bin_goes_to_the_working_bank_and_rebinds(connected, monkeypatch, 
     sim.rw = 1
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(b), ""))
     pre = []
-    monkeypatch.setattr(w, "preflight", lambda *a: pre.append(a[0]) or True)
+    monkeypatch.setattr(w, "preflight", lambda *a, **k: pre.append(a[0]) or True)
     w.ostrich_write_bin()
     assert pre == ["Write to Ostrich bank 0"]
     assert bytes(sim.banks[0][0x8000:]) == bytes(img) and bytes(sim.banks[1][0x8000:]) == b"\xFF" * 0x8000
@@ -293,7 +295,7 @@ def test_write_bin_refuses_a_wrong_size_and_a_declined_preflight(connected, monk
     w.ostrich_write_bin()
     assert "Expected a 32K BIN, got 100 bytes" in _boxes(shown, "warning")[0]
     b.write_bytes(bytes(sim.mem[0x8000:]))
-    monkeypatch.setattr(w, "preflight", lambda *a: False)
+    monkeypatch.setattr(w, "preflight", lambda *a, **k: False)
     before = sim.writes
     w.ostrich_write_bin()
     assert sim.writes == before
@@ -305,7 +307,7 @@ def test_a_failed_write_bin_disconnects_with_the_driver_text(connected, monkeypa
     b = tmp_path / "x.bin"
     b.write_bytes(bytes(sim.mem[0x8000:]))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(b), ""))
-    monkeypatch.setattr(w, "preflight", lambda *a: True)
+    monkeypatch.setattr(w, "preflight", lambda *a, **k: True)
     sim.write = lambda data: (_ for _ in ()).throw(OSError("link dead"))
     w.ostrich_write_bin()
     assert w.ostrich_dev is None and "link dead" in _boxes(shown, "critical")[0]

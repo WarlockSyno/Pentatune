@@ -13,7 +13,6 @@ from . import theme
 from .widgets import DialGauge
 
 KEY = "dashboard/layout"
-LABELS = {"AFRatio": "AFR"}   # short display names for channels
 # what LogTab showed before the dashboard was adjustable: (name, unit, lo, hi)
 DEFAULT_CHANNELS = (("RPM", "rpm", 0, 8000), ("BOOST", "psi", -15, 30), ("AFRatio", "AFR", 10, 18),
                     ("FINADV", "deg", -64, 64), ("WGDC", "%", 0, 100), ("KNOCK", "deg", 0, 10))
@@ -279,7 +278,7 @@ class Dashboard(QWidget):
         unit = self.channels.get(s.channel, ("",))[0]
         warn = s.warn if s.warn is not None else self.default_warn.get(s.channel)
         cls = NumberReadout if s.kind == "number" else DialGauge
-        g = cls(LABELS.get(s.channel, s.channel), unit, s.lo, s.hi, warn)
+        g = cls(s.channel, unit, s.lo, s.hi, warn)   # the channel name, everywhere (ticket 41)
         g.warn_lo = s.warn_lo if s.warn_lo is not None else self.default_warn_lo.get(s.channel)
         g.setContextMenuPolicy(Qt.CustomContextMenu)
         g.customContextMenuRequested.connect(lambda pos, i=i, g=g: self.menu(i).popup(g.mapToGlobal(pos)))

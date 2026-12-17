@@ -286,8 +286,9 @@ def test_where_badges_compare_on_connect_and_ab(window, car_mpt):
     w.compare_on_connect({"MPSHFT": "take"})    # take the Ostrich's value into the tune
     assert " ⇡" not in w.tune.items["MPSHFT"].text(0) and " ●" not in w.tune.items["MPSHFT"].text(0)
     assert any("Took 1 table" in e[2] for e in eventlog.LOG.events)
+    w.live_act.trigger()                        # ticket 37: arm live updates for this connection
     cal.set_raw(t, 0, t.data[0].value + 1)
-    w.tune._changed("MPSHFT")                   # live update sends it: in sync again
+    w.tune._changed("MPSHFT")                   # the armed live update sends it: in sync again
     assert " ⇡" not in w.tune.items["MPSHFT"].text(0)
     w.ostrich_copy_b(confirm=False)
     assert sim.banks[2] == sim.banks[0]

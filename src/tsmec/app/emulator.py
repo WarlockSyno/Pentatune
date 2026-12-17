@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QApplication, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
-                               QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QCompleter, QFrame, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
+                               QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from .widgets import GridView
 
@@ -32,7 +32,11 @@ class EmulatorTab(QWidget):
         row.addWidget(self.state, 1)
         lay.addLayout(row)
         tabs = QTabWidget()
-        lay.addWidget(tabs, 1)
+        scroll = QScrollArea()           # ticket 36: the Emulator page scrolls inside itself instead
+        scroll.setWidgetResizable(True)  # of raising the whole window's minimum past a laptop
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(tabs)
+        lay.addWidget(scroll, 1)
 
         spark = QWidget()
         sl = QVBoxLayout(spark)
