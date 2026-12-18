@@ -4,11 +4,11 @@ from __future__ import annotations
 import math
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHeaderView, QLabel,
-                               QMessageBox, QPushButton, QSlider, QSplitter, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QPointF, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QCursor, QColor, QFont, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame,
+                               QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QSplitter,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..cal import curves, meta, ramp, timing, units
 from . import theme
@@ -1514,6 +1514,56 @@ class SurfaceView(QWidget):
                    "Ctrl+click for more)")
 
 
+class HoverCard(QFrame):
+    """A frameless, click-through info card that follows the cursor over a view (ticket 51). It never
+    takes a mouse event or focus, so it cannot block the grid or the 3D surface under it."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        pal = self.palette()
+        self.setStyleSheet(f"background: {pal.color(QPalette.ToolTipBase).name()}; "
+                           f"color: {pal.color(QPalette.ToolTipText).name()}; border: 1px solid gray;")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 6)
+        self.title = QLabel()
+        f = self.title.font()
+        f.setBold(True)
+        self.title.setFont(f)
+        self.body = QLabel()
+        self.body.setWordWrap(True)
+        self.setMaximumWidth(420)        # the UI bar: a width cap; the full text stays in the tooltip
+        lay.addWidget(self.title)
+        lay.addWidget(self.body)
+        self.hide()
+
+    def popup(self, title: str, lines: list[str], anchor: QPoint):
+        """Show the card near the global cursor position `anchor`, flipping to stay on screen."""
+        self.title.setText(title)
+        self.title.setVisible(bool(title))
+        text = "\n".join(lines)
+        self.body.setText(text)
+        self.body.setVisible(bool(lines))
+        self.setToolTip((title + "\n" if title else "") + text)      # the full text on hover
+        self.adjustSize()
+        self._place(anchor)
+        self.show()
+        self.raise_()
+
+    def _place(self, anchor: QPoint):
+        scr = self.screen() or QApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 800)
+        off = 18
+        x, y = anchor.x() + off, anchor.y() + off
+        if x + self.width() > avail.right():
+            x = anchor.x() - self.width() - off          # flip at the right edge
+        if y + self.height() > avail.bottom():
+            y = anchor.y() - self.height() - off         # flip at the bottom edge
+        self.move(max(avail.left(), min(x, avail.right() - self.width())),
+                  max(avail.top(), min(y, avail.bottom() - self.height())))
+
+
 class GridView(QWidget):
     """A grid shown as a 2D heat map or a 3D surface, with a toggle."""
 
@@ -1543,6 +1593,49 @@ class GridView(QWidget):
         self.surface.clicked.connect(self._surface_clicked)
         self.heat.itemSelectionChanged.connect(self._sync_surface)
         self.set_mode(GridView.mode)
+        # the hover card (ticket 51): shows what makes up the hovered cell, refreshes only on cell
+        # change, and never takes a click or focus
+        self.card = HoverCard(self)
+        self.hover_provider = None        # (row, col) -> (title, lines) | None, in heat-map order
+        self._hover_cell: tuple[int, int] | None = None
+        for w in (self.heat.viewport(), self.surface):
+            w.setMouseTracking(True)
+            w.installEventFilter(self)
+
+    def eventFilter(self, obj, ev) -> bool:
+        t = ev.type()
+        if t == QEvent.MouseMove and self.hover_provider is not None:
+            cell = self._cell_at(obj, ev.position())
+            if cell != self._hover_cell:      # refresh only when the cell under the cursor changes
+                self._hover_cell = cell
+                self._show_card()
+        elif t == QEvent.Leave and self._hover_cell is not None:
+            self._hover_cell = None
+            self.card.hide()
+        return False
+
+    def _cell_at(self, obj, pos) -> tuple[int, int] | None:
+        """The grid cell (heat-map order) under the cursor, or None over headers and blank space."""
+        if obj is self.heat.viewport():
+            idx = self.heat.indexAt(pos.toPoint())
+            return (idx.row(), idx.column()) if idx.isValid() else None
+        hit = self.surface.point_at(pos)      # the surface is drawn bottom row first
+        if hit is None:
+            return None
+        r, c = hit
+        hr = self.heat.rowCount() - 1 - r
+        return (hr, c) if 0 <= hr < self.heat.rowCount() and 0 <= c < self.heat.columnCount() else None
+
+    def _show_card(self):
+        if self._hover_cell is None:
+            self.card.hide()
+            return
+        got = self.hover_provider(*self._hover_cell) if self.hover_provider else None
+        if got is None:       # a gap: a clear no-data line instead of stale content
+            self.card.popup("No data for this cell.", [], QCursor.pos())
+        else:
+            title, lines = got
+            self.card.popup(title, list(lines), QCursor.pos())
 
     def _surface_clicked(self, r: int, c: int, add: bool):
         from PySide6.QtWidgets import QTableWidgetSelectionRange
@@ -1570,6 +1663,8 @@ class GridView(QWidget):
     def set_grid(self, rows: list[str], cols: list[str], z: list[list[float | None]],
                  tips: dict[tuple[int, int], str] | None = None):
         """rows[0] is drawn at the top of the 2D map; z[r][c]."""
+        self._hover_cell = None
+        self.card.hide()
         vals = {(r, c): v for r, row in enumerate(z) for c, v in enumerate(row) if v is not None}
         flat = list(vals.values()) or [0.0]
         self.heat.fill(rows, cols, vals, min(flat), max(flat), self.fmt, tips)
@@ -1577,5 +1672,7 @@ class GridView(QWidget):
         self.surface.set_data(rows[::-1], cols, z[::-1], self.zlabel)
 
     def clear(self):
+        self._hover_cell = None
+        self.card.hide()
         self.heat.clear()
         self.surface.set_data([], [], [])

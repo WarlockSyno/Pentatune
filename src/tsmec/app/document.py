@@ -2,18 +2,192 @@
 The methods live on a mixin MainWindow inherits, so every one of them stays reachable exactly as before."""
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
-from ..cal import binimage, meta
+from ..cal import binimage, history, meta, names
 from ..cal.diff import diff
+from ..cal.model import Kind
 from ..cal.parser import CalFile
 from . import crash, commands, startpage
 from .settings import str_list
 from .tunetab import CompareDialog
+
+PROMPT_MAX_WIDTH = 900      # ~2/3 of a 1366 px laptop screen; a long file name never widens the prompt
+PROMPT_MAX_HEIGHT = 720     # an expanded 40-table diff scrolls, it does not grow the prompt
+PROMPT_ROWS = 4             # change rows shown before the "+ N more" expander
+PROMPT_ROW_WIDTH = 560      # elide width for a change row (the full text rides in the tooltip)
+PROMPT_NAME_WIDTH = 520     # elide width for the file name (middle elide keeps the .mpt tail visible)
+
+
+def _elide(text: str, label: QLabel, width: int, mode=Qt.ElideRight) -> str:
+    """Cut variable text to one line of `width` px, keep the full text in the tooltip. Every
+    variable-text field in these dialogs degrades by eliding, never by growing the dialog."""
+    shown = label.fontMetrics().elidedText(text, mode, width)
+    label.setText(shown)
+    label.setToolTip(text)
+    return shown
+
+
+def _cell_text(t, raw: int) -> str:
+    """One cell as the grid shows it: the engineering value on the table's axis at the grid's
+    decimals, a choice's name, or raw hex when the table has no scale to show it through."""
+    try:
+        if t.kind == Kind.CHOICE:
+            for option, value in t.choice_options():
+                if value == raw:
+                    return option
+        ax = t.yaxis or t.xaxis
+        if ax is not None and t.kind in (Kind.SCALAR, Kind.WORD, Kind.ARRAY, Kind.CURVE, Kind.WCURVE):
+            rmax = 0xFFFF if t.kind == Kind.WORD else 0xFF
+            step = abs(ax.to_eng(ax.lo + (ax.hi - ax.lo) / rmax) - ax.to_eng(ax.lo)) if rmax else 0.0
+            dec = max(0, min(4, math.ceil(-math.log10(step) - 1e-9))) if step > 0 else 2
+            return f"{ax.to_eng(raw, rmax):.{dec}f}"
+    except Exception:
+        pass
+    return f"0x{raw & 0xFFFF:X}"
+
+
+class UnsavedChangesDialog(QDialog):
+    """The rich unsaved-changes prompt (#55): names the tune, lists what changed since the last
+    save (table, display name, cell count, one was → now value per table), says a snapshot of the
+    tune as it is now will be kept in History on save, and owns the honest failure path. Every
+    _maybe_save() caller (close, open another tune, open a BIN) shows this same prompt."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.chosen = "cancel"
+        self.setWindowTitle("Unsaved changes")
+        self.setMaximumWidth(PROMPT_MAX_WIDTH)
+        self.setMaximumHeight(PROMPT_MAX_HEIGHT)
+        tune = parent.tune
+        cal = tune.cal
+        name = cal.path.name if cal and cal.path and cal.path.name else ""
+        self.untitled = not name
+        lay = QVBoxLayout(self)
+
+        to = QLabel("Save changes to")
+        self.name_label = QLabel()
+        tail = QLabel("before closing?")
+        if name:
+            self._name = name
+            _elide(name, self.name_label, PROMPT_NAME_WIDTH, Qt.ElideMiddle)
+        else:
+            self._name = "this tune"
+            self.name_label.setText("this tune")
+        self.name_label.setMaximumWidth(PROMPT_NAME_WIDTH)
+        self.title_labels = [to, self.name_label, tail]
+        head = QHBoxLayout()
+        for lab in self.title_labels:
+            head.addWidget(lab)
+        tail.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        to.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        lay.addLayout(head)
+
+        base = self._diff_base(cal, tune)
+        changes = history.table_changes(cal, base) if cal is not None and base is not None else []
+        self.rows: list[QLabel] = []
+        rows_box = QVBoxLayout()
+        rows_box.setSpacing(2)
+        for cname, n, was, now in changes:
+            t = cal.by_name[cname]
+            text = (f"{cname} - {names.display_name(t)}: {n} cell{'s' if n != 1 else ''}, "
+                    f"{_cell_text(t, was)[:24]} → {_cell_text(t, now)[:24]}")
+            lab = QLabel()
+            _elide(text, lab, PROMPT_ROW_WIDTH)
+            lab.setMaximumWidth(PROMPT_ROW_WIDTH)
+            self.rows.append(lab)
+            rows_box.addWidget(lab)
+        for lab in self.rows[PROMPT_ROWS:]:
+            lab.hide()
+        hidden = max(0, len(self.rows) - PROMPT_ROWS)
+        self.expander = QPushButton(f"+ {hidden} more…")
+        self.expander.setFlat(True)
+        self.expander.setVisible(hidden > 0)
+        self.expander.setToolTip("Show every changed table")
+        self.expander.clicked.connect(self._expand)
+        rows_box.addWidget(self.expander)
+        rows_box.addStretch(1)
+        inner = QWidget()
+        inner.setLayout(rows_box)
+        self.rows_area = QScrollArea()
+        self.rows_area.setWidgetResizable(True)
+        self.rows_area.setFrameShape(QFrame.NoFrame)
+        self.rows_area.setWidget(inner)
+        if self.rows:
+            self.rows_area.setMaximumHeight(30 * min(len(self.rows), PROMPT_ROWS))
+        else:
+            self.rows_area.hide()
+        lay.addWidget(self.rows_area)
+
+        self.other_label = QLabel()
+        if base is None:
+            text = "Changed since it was opened (nothing saved to compare with yet)."
+        else:
+            text = "Other settings changed (no table values - header, notes or flags)."
+        self.other_label.setVisible(not changes)
+        _elide(text, self.other_label, PROMPT_ROW_WIDTH)
+        lay.addWidget(self.other_label)
+
+        self.snapshot_line = QLabel("A snapshot of the tune as it is now will be kept in History when "
+                                    "you save - Discard still lets you recover this state from File > History.")
+        self.snapshot_line.setWordWrap(True)
+        lay.addWidget(self.snapshot_line)
+
+        self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
+        self.error_label.hide()
+        lay.addWidget(self.error_label)
+
+        btns = QHBoxLayout()
+        self.save_btn = QPushButton("Save as..." if self.untitled else "Save")
+        self.save_btn.setDefault(True)
+        self.save_as_btn = QPushButton("Save as...")
+        self.save_as_btn.hide()
+        self.discard_btn = QPushButton("Discard")
+        self.cancel_btn = QPushButton("Cancel")
+        self.save_btn.clicked.connect(lambda: self._pick("save"))
+        self.save_as_btn.clicked.connect(lambda: self._pick("save_as"))
+        self.discard_btn.clicked.connect(lambda: self._pick("discard"))
+        self.cancel_btn.clicked.connect(lambda: self._pick("cancel"))
+        btns.addStretch(1)
+        for b in (self.save_btn, self.save_as_btn, self.discard_btn, self.cancel_btn):
+            btns.addWidget(b)
+        lay.addLayout(btns)
+
+    @staticmethod
+    def _diff_base(cal, tune):
+        """What the change list diffs against: the newest snapshot in History (the last save), or,
+        when there is none yet, the file as it was loaded. None for a tune never saved anywhere."""
+        try:
+            snaps = history.snapshots(cal.path)
+        except (OSError, ValueError):   # no path at all (a tune never saved anywhere)
+            snaps = []
+        return snaps[0] if snaps else tune.saved
+
+    def _pick(self, choice: str):
+        self.chosen = choice
+        self.done(QDialog.Accepted if choice != "cancel" else QDialog.Rejected)
+
+    def _expand(self):
+        for lab in self.rows:
+            lab.show()
+        self.expander.hide()
+        # the "+ N more" expander absorbs overflow: an internal scroll, never an unbounded prompt
+        self.rows_area.setMaximumHeight(PROMPT_MAX_HEIGHT - 400)
+
+    def mark_save_failed(self, msg: str):
+        """A failed save keeps this prompt open: an error line plus a Save as... affordance,
+        instead of silently not closing."""
+        self.error_label.setText(msg)
+        self.error_label.setVisible(True)
+        self.save_as_btn.setVisible(True)
 
 
 class DocumentMixin:
@@ -245,15 +419,27 @@ class DocumentMixin:
             self._title()
 
     def _maybe_save(self) -> bool:
+        """The same rich prompt for every caller (close, open another tune, open a BIN): it names
+        the tune, lists what changed since the last save, and mentions the History snapshot. True
+        when it is safe to carry on (saved, or the user chose Discard); False on Cancel or a failed
+        save, which keeps the prompt open with an error line and keeps the edits."""
         if not self.tune.dirty:
             return True
-        r = QMessageBox.question(self, "Unsaved changes", "Save changes to the calibration?",
-                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
-        if r == QMessageBox.Cancel:
-            return False
-        if r == QMessageBox.Save:
-            return self.save()
-        return True
+        dlg = UnsavedChangesDialog(self)
+        while True:
+            dlg.exec()
+            if dlg.chosen == "save":
+                if self.save():
+                    return True
+                dlg.mark_save_failed("The save didn't finish - your edits are still open. "
+                                     "Use Save as... to pick another name or place.")
+                continue
+            if dlg.chosen == "save_as":
+                self.save_as()
+                if not self.tune.dirty:
+                    return True
+                continue            # the file dialog was cancelled: back to the prompt
+            return dlg.chosen == "discard"
 
     def compare(self):
         if not self.tune.cal:

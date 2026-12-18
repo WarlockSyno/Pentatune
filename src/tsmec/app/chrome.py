@@ -54,7 +54,7 @@ class Badge(QLabel):
 
     def show_as(self, on: bool):
         c = theme.colors()
-        self.setStyleSheet(f"background:{c['warn']};color:#111;font-weight:bold;padding:1px 6px;border-radius:3px")
+        self.setStyleSheet(f"background:{c['warn']};color:#111;font-weight:bold;padding:4px 12px;border-radius:3px")
         self.setVisible(on)
 
 

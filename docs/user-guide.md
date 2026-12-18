@@ -62,6 +62,7 @@ You can skip any step and change these settings anytime from **File > Setup assi
 - **Live gauges (View > Show live gauges):** A live gauge strip, and **Go > Follow the ECU** opens the fuel or spark table the ECU is currently using with the live cursor on it.
 - **Changed tables:** Tick **Show only changed tables** (`Ctrl+Shift+D`) in the table list.
 - **Safety Checks** sit in the status-bar badge, and **Undo History** is under **View > Show undo history**.
+- **Event log:** A timestamped list of connects, writes, builds, faults and alarms, also saved to `events-<date>.txt` in the Pentatune logs folder. It stays hidden until you open it: tick the **Event log** button on the Log tab (next to Start) or **View > Event log** — the same toggle — and closing the panel with its **X** unticks both. Events are recorded whether the panel is open or not.
 
 ### Simple mode vs Advanced mode
 Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hides tables that the firmware never actually reads and hides the Emulator tab (searching by exact table name still finds any table).
@@ -88,10 +89,11 @@ Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hid
 ## 5. Editing your tune safely
 
 ### Finding tables fast
-- Press **`Ctrl+F`** to filter the table tree by short name (`WOTMAP`), plain-English name ("Full throttle spark"), or description.
+- Press **`Ctrl+F`** to filter the table tree by short name (`WOTMAP`), plain-English name ("Full throttle spark"), or description. The search also finds the tables in the hidden calculated-tables group (below).
 - Press **`Ctrl+K`** to open the **Command Palette** and jump to any table, computed view, feature page, or menu command.
 - Press **`F1`** (or **Help > Table help pane**) to open a side pane that follows whichever table you select, showing its full firmware-traced description, units/resolution, related tables, and the firmware ASM lines behind it.
 - Press **`Ctrl+P`** to pin a table in a side tab next to the main editor for easy comparison.
+- The MPTune-era **"99 - Calculated Tables" group is hidden by default** (the Computed views branch at the top of the tree already shows the same numbers assembled). Right-click anywhere in the table tree and tick **Show the tune's calculated-tables group** to bring it back — Pentatune remembers that choice. Searching still finds those tables either way.
 
 ### Editing curves and grids
 - **Drag points** up or down directly on a curve plot, or type values into the grid.
@@ -103,13 +105,16 @@ Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hid
   - `0 to 8%` or `0 to 1.5` to ramp a change smoothly from the first selected cell to the last
 - **Table tools (or right-click the grid):** Nudge (`+` / `-`), Smooth (`Ctrl+Shift+S`), Interpolate (`Ctrl+I`), Ramp (`Ctrl+R`), Lock/Unlock (`Ctrl+L`), Copy/Copy with axis, Paste Special (`Ctrl+Shift+V`), and Revert to saved.
 - **Computed views:** Under **Computed views** in the tree, view total full-throttle and part-throttle timing in 2D or rotatable 3D. Select cells, type cell maths (such as `-2`), and click **Preview...** to see how Pentatune works the change back into the source curves before anything is modified.
+- **Hover card on computed views:** Move the mouse over a computed view (2D grid or 3D surface) and a small card follows the cursor, showing the cell's axis coordinates, the final computed value, and each source table's contribution at that cell — including a note when a `clamp()` in the expression limited the result. It never gets in the way: it takes no clicks and disappears when you leave the view.
+- **Editing your views:** Right-click the **Computed views** branch for **Edit my views...** (or **Create my views...** if you haven't made any yet) and **Refresh views**; right-click a computed view row for **Edit this view...**, **Duplicate view...** and **Delete view** (`F2` on a row also opens the editor). The computed-view page itself keeps an **edit my views** link too. Your views are saved next to your tune as `<tune>.views.yaml` — they travel with the tune — and the built-in views are always shown as well.
 - **Rounding feedback:** Because the ECU stores values in finite steps, if you type a number the ECU cannot hold exactly, Pentatune snaps it to the nearest valid step and tells you ("Stored as ...").
 
 ### Built-in safety nets
 - **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Every edit, including curve slope recalculations and auto-tune passes, is a single undo step. Open **View > Show undo history** to jump back to any earlier step.
 - **Safety checks:** Automatically flags issues such as overboost cut below boost target, inverted fan hysteresis, bad curve slopes, or disabled overboost protection. Click a finding to jump to its table; click **Fix** on findings marked `🔧` to apply a standard fix.
 - **Review before saving:** Clicking **Save (`Ctrl+S`)** shows every changed table side-by-side with a per-table **Revert** button and an optional dated revision note.
-- **Automatic History snapshots:** Every save, BIN build, Ostrich BIN write, and auto-tune pass automatically keeps a snapshot in `<tune>.history/`. Open **File > History (snapshots)...** to compare or restore individual tables.
+- **Automatic History snapshots:** Every save, BIN build, Ostrich BIN write, and auto-tune pass automatically keeps a snapshot in `<tune>.history/`. Open **File > History (snapshots)...** to compare or restore individual tables. Every snapshot row carries a description: the note typed for it when there is one, otherwise a summary of what it changed against the snapshot before it (`save - 3 tables changed: CLDMAP +2 cells, REVLM2 1 cell, +1 more`). The tick-list beside the rows is labelled separately - it always compares a snapshot with the tune you have open.
+- **A prompt that says what changed:** Closing or opening another tune with unsaved edits shows what changed since the last save (per table: name, cell count and one was → now value; more than four tables collapse behind a "+ N more" expander), names the file, and says a snapshot of the tune as it is now will be kept in History when you save - so Discard stays recoverable from **File > History**.
 - **Known Good:** After a clean run on the car, use **File > Mark as known good...**. Pre-flight screens will compare future edits against it, and **File > Revert to known good** puts every changed table back in one click.
 
 ### Changing the MAP sensor

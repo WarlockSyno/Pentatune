@@ -5,7 +5,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFontMetrics, QIcon, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFontMetrics, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QSplitter, QStyle, QTabWidget, QTableWidget, QTableWidgetItem,
@@ -20,6 +20,18 @@ from .settings import _settings, str_list
 from .widgets import TableEditor
 
 # ---------------------------------------------------------------- Tune
+
+# The MPTune-era calculated-tables group (ticket 54): matched on the group's SOURCE PATH component,
+# exactly as the file writes it (";mpgroupstart Calculated_Tables\", often "99_-_Calculated_Tables\"
+# on the tables), never on the English display string.
+CALCULATED_TABLES_PATH = "Calculated_Tables"
+
+
+def is_calculated_group_path(component: str) -> bool:
+    """True when a group path component is (or ends with) the calculated-tables group."""
+    norm = component.replace(" ", "_").lower()
+    return norm == CALCULATED_TABLES_PATH.lower() or norm.endswith("_" + CALCULATED_TABLES_PATH.lower())
+
 
 class TuneTab(QWidget):
     findings_changed = Signal(list)
@@ -41,7 +53,8 @@ class TuneTab(QWidget):
         self.left_panel = left
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        self.search = QLineEdit(placeholderText="Search tables (short name, name or description)  Ctrl+F")
+        self.search = QLineEdit(placeholderText="Search tables (short name, name or description; finds the "
+                                                "hidden calculated tables too)  Ctrl+F")
         self.search.textChanged.connect(self._filter)
         self.changed_only = QCheckBox("Changed only")
         self.changed_only.setToolTip("Show only tables that differ from the saved file")
@@ -65,6 +78,9 @@ class TuneTab(QWidget):
         self.tree.currentItemChanged.connect(self._select)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
+        f2 = QShortcut(QKeySequence(Qt.Key_F2), self.tree)   # F2 on a view row: edit that view (#53)
+        f2.setContext(Qt.WidgetWithChildrenShortcut)
+        f2.activated.connect(self._edit_current_view)
         ll.addLayout(srow)
         ll.addWidget(self.tree)
         self.saved: CalFile | None = None    # the file as last saved, for "what changed"
@@ -76,6 +92,7 @@ class TuneTab(QWidget):
         self.follow = "off"                  # follow mode: "fuel" / "spark" opens the table the ECU is using
         self.ost_values: dict | None = None  # what the connected Ostrich holds, per table (None: not connected)
         self.bin_values: dict | None = None  # the last BIN built or written, per table
+        self._calc_names: set[str] = set()   # tables under the calculated-tables group (#54)
         pm = QPixmap(10, 10)
         pm.fill(QColor("#f2994a"))
         self._dot = QIcon(pm)
@@ -136,6 +153,8 @@ class TuneTab(QWidget):
             if names.description(t).basis == "name" or names.unused(t):
                 it.setForeground(1, QBrush(QColor("#999")))
             self.items[t.cname] = it
+        self._calc_names = {t.cname for t in self.cal.tables
+                            if any(is_calculated_group_path(c) for c in t.path)}
         self.tree.sortItems(0, Qt.AscendingOrder)
         self._add_views()
         self._add_features()
@@ -170,6 +189,7 @@ class TuneTab(QWidget):
         root.setToolTip(0, "Grids worked out from several tables. Read only; edit the source tables.")
         self.tree.insertTopLevelItem(0, root)
         root.setFirstColumnSpanned(True)
+        root.setData(0, Qt.UserRole, "views:parent")
         self._view_root = root   # PySide doesn't take ownership here; without this, gc deletes the branch
         groups = {}
         for v in self.views:
@@ -180,12 +200,10 @@ class TuneTab(QWidget):
             it = QTreeWidgetItem(parent, [v.name, "Computed view"])
             it.setData(0, Qt.UserRole, "view:" + v.id)
             it.setToolTip(0, v.expression)
-        edit = QTreeWidgetItem(root, ["Edit my views (views.yaml)..."])
-        edit.setData(0, Qt.UserRole, "views:edit")
-        if err:
-            edit.setText(1, "error")
-            edit.setToolTip(0, err)
-            edit.setForeground(0, QBrush(QColor("#d64545")))
+        if err:      # views.yaml can't be read: keep the built-ins, show the problem on the branch
+            root.setText(1, "views.yaml error")
+            root.setToolTip(0, root.toolTip(0) + "\n" + err)
+            root.setForeground(0, QBrush(QColor("#d64545")))
 
     def _add_features(self):
         """A "Firmware features" branch: one page per feature (launch, anti-lag, ...)."""
@@ -358,19 +376,127 @@ class TuneTab(QWidget):
             self.pinned.widget(i).setWidget(ed)
 
     def _tree_menu(self, pos):
-        it = self.tree.itemAt(pos)
-        key = it and it.data(0, Qt.UserRole)
-        if not key or key not in self.items:
-            return
+        m = self._tree_menu_for(self.tree.itemAt(pos))
+        if m:
+            m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _tree_menu_for(self, it):
+        """The context menu for a tree item, built but not executed (None when nothing applies)."""
         from PySide6.QtWidgets import QMenu
+        key = it and it.data(0, Qt.UserRole)
         m = QMenu(self)
-        fav = key in self.favourites()
-        m.addAction("Remove from favourites" if fav else "Add to favourites", lambda: self.toggle_favourite(key))
-        m.addAction("Open beside (pin)", lambda: self.pin(key))
-        m.addAction("Edit note..." if self.notes.get(key) else "Add note...", lambda: self.edit_note(key))
-        if key in self.changed_tables() and self.saved and key in self.saved.by_name:
-            m.addAction("Revert to saved", lambda: self._revert(key))
-        m.exec(self.tree.viewport().mapToGlobal(pos))
+        m.setToolTipsVisible(True)
+        if key == "views:parent":
+            from ..cal import views as V
+            has = V.views_file(self.cal).exists()
+            m.addAction("Edit my views..." if has else "Create my views...", self.edit_views_file)
+            m.addAction("Refresh views", lambda: self.set_cal(self.cal, self.dirty))
+        elif isinstance(key, str) and key.startswith("view:"):
+            v = next((v for v in self.views if v.id == key[5:]), None)
+            if v:
+                if v.source != "built-in":
+                    m.addAction("Edit this view...", self.edit_views_file)
+                m.addAction("Duplicate view...", lambda: self.duplicate_view(v))
+                if v.source != "built-in":
+                    m.addAction("Delete view", lambda: self.delete_view(v))
+        elif key in self.items:
+            fav = key in self.favourites()
+            m.addAction("Remove from favourites" if fav else "Add to favourites", lambda: self.toggle_favourite(key))
+            m.addAction("Open beside (pin)", lambda: self.pin(key))
+            m.addAction("Edit note..." if self.notes.get(key) else "Add note...", lambda: self.edit_note(key))
+            if key in self.changed_tables() and self.saved and key in self.saved.by_name:
+                m.addAction("Revert to saved", lambda: self._revert(key))
+        if self._calc_names:
+            a = m.addAction("Show the tune's calculated-tables group")
+            a.setCheckable(True)
+            a.setChecked(self.show_calculated)
+            a.setToolTip("The MPTune-era calculated tables stay out of the tree by default: the Computed "
+                         "views branch already shows the same numbers assembled. Searching the tables "
+                         "still finds them while the group is hidden.")
+            a.toggled.connect(self.set_show_calculated)
+        return m if not m.isEmpty() else None
+
+    # ----- the calculated-tables group (ticket 54) -----
+    @property
+    def show_calculated(self) -> bool:
+        """Whether the tune's calculated-tables group is shown in the tree (remembered app-wide)."""
+        return str(_settings().value("show_calculated_group", "false")).lower() in ("true", "1")
+
+    def set_show_calculated(self, on: bool):
+        _settings().setValue("show_calculated_group", bool(on))
+        self._filter(self.search.text())
+
+    # ----- the views.yaml editor (ticket 53) -----
+    def edit_views_file(self):
+        """Open the views.yaml editor (context menu, F2 on a view row, or the link on a view page)."""
+        from .views import ViewsFileDialog
+        if ViewsFileDialog(self, self.cal).exec() == QDialog.Accepted:
+            self.set_cal(self.cal, self.dirty)      # reload the views and rebuild the tree
+
+    def _edit_current_view(self):
+        key = self.current()
+        if key and key.startswith("view:"):
+            self.edit_views_file()
+
+    @staticmethod
+    def _read_view_entries(path) -> list:
+        import yaml
+        if not path.exists():
+            return []
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = None
+        return data if isinstance(data, list) else []
+
+    def duplicate_view(self, v):
+        """A copy of `v`, written safely into views.yaml next to the tune (creating it if needed)."""
+        import re
+        import yaml
+        from PySide6.QtWidgets import QInputDialog
+        from ..cal import views as V
+        from ..fsutil import atomic_write
+        name, ok = QInputDialog.getText(self, "Duplicate view", "Name for the copy:", text=f"{v.name} copy")
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        path = V.views_file(self.cal)
+        entries = self._read_view_entries(path)
+        base = re.sub(r"[^A-Za-z0-9_]+", "_", name).strip("_").lower() or "view"
+        taken = {str(e.get("id", "")).lower() for e in entries if isinstance(e, dict)} \
+            | {x.id.lower() for x in self.views}
+        vid, k = base, 2
+        while vid.lower() in taken:
+            vid, k = f"{base}{k}", k + 1
+        entry = {"id": vid, "name": name, "group": v.group, "expression": v.expression, "unit": v.unit,
+                 "x": {"label": v.x.label, "min": v.x.lo, "max": v.x.hi, "interval": v.x.step, "unit": v.x.unit},
+                 "y": {"label": v.y.label, "min": v.y.lo, "max": v.y.hi, "interval": v.y.step, "unit": v.y.unit}}
+        if v.note:
+            entry["note"] = v.note
+        entries.append(entry)
+        text = yaml.safe_dump(entries, sort_keys=False, allow_unicode=True)
+        V.parse_views(text, path.name)      # safe rewrite: refuse to save what we can't read back
+        atomic_write(path, text)
+        self.set_cal(self.cal, self.dirty)
+
+    def delete_view(self, v):
+        """Remove `v` from views.yaml next to the tune (safe rewrite, tree refreshed)."""
+        import yaml
+        from ..cal import views as V
+        from ..fsutil import atomic_write
+        path = V.views_file(self.cal)
+        if not path.exists():
+            return
+        ask = QMessageBox.question(self, "Delete view",
+                                   f'Delete the view "{v.name}" from {path.name}? This rewrites the file.')
+        if ask != QMessageBox.Yes:
+            return
+        entries = [e for e in self._read_view_entries(path)
+                   if not (isinstance(e, dict) and str(e.get("id", "")) == v.id)]
+        text = yaml.safe_dump(entries, sort_keys=False, allow_unicode=True)
+        V.parse_views(text, path.name)
+        atomic_write(path, text)
+        self.set_cal(self.cal, self.dirty)
 
     def _revert(self, name: str):
         from ..cal import transfer
@@ -437,13 +563,8 @@ class TuneTab(QWidget):
 
     def _select(self, cur, _prev):
         name = cur and cur.data(0, Qt.UserRole)
-        if name and name != "views:edit":
+        if name and not str(name).startswith("views:"):
             self._remember(name)
-        if name == "views:edit":
-            from .views import ViewsFileDialog
-            if ViewsFileDialog(self, self.cal).exec() == QDialog.Accepted:
-                self.set_cal(self.cal, self.dirty)
-            return
         if name and name.startswith("view:"):
             self._open_view(name[5:])
         elif name and name.startswith("feature:"):
@@ -483,6 +604,7 @@ class TuneTab(QWidget):
             ed = ViewEditor(self.cal, v, self.view_eval)
             ed.jump.connect(self.show_table)
             ed.applied.connect(self.refresh_all)
+            ed.edit_requested.connect(self.edit_views_file)
             self.editor.setWidget(ed)
             self.ed = None
 
@@ -574,6 +696,8 @@ class TuneTab(QWidget):
                 hit = n in changed
             if hit and self.simple and names.unused(t) and text != n.lower():
                 hit = False
+            if hit and not self.show_calculated and n in self._calc_names and not text:
+                hit = False      # hidden calculated-tables group (#54); typing a search still finds these
             it.setHidden(not hit)
             p = it.parent()
             while p and hit:

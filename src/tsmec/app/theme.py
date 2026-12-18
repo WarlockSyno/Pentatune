@@ -25,6 +25,11 @@ MENU_BUTTON_QSS = (
     " right: 7px; width: 9px; }"
 )
 
+# Ticket 46: plain QPushButtons had no padding rule, so on Windows their text drew nearly flush
+# against the edges (the feature-page table buttons were the worst). The QToolButton rule above
+# stays as it is: its odd shape reserves room for the menu arrow, not for comfort.
+BUTTON_QSS = "QPushButton { padding: 4px 12px; }"
+
 
 def menu_button(button) -> None:
     """Give an InstantPopup QToolButton a visible gap between its text and the menu arrow."""
@@ -87,6 +92,7 @@ def apply(app, mode: str = "system") -> str:
     resolved = resolve(mode)
     app.setStyle("Fusion")
     app.setPalette(_palette(resolved))
+    app.setStyleSheet(BUTTON_QSS)
     _current = resolved
     return resolved
 

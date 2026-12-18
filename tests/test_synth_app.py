@@ -126,7 +126,10 @@ def test_first_load_replaces_the_start_page_with_a_tune_card(window, synth_lf):
     assert any(synth_lf.name in t for t in texts)
     assert any("safety finding" in t for t in texts)
     first = synth.default_tables()[0].cname
-    assert first in card.open_btn.text()
+    btn_text = card.open_btn.text()
+    assert first not in btn_text           # ticket 44: no raw internal table name on a primary button
+    assert "..." not in btn_text and "\u2026" not in btn_text   # and never elided into looking broken
+    assert first in card.open_btn.toolTip()   # the table name lives on the tooltip instead
     card.open_btn.click()
     app.processEvents()
     assert w.tune.editor.widget() is not card and w.tune.current() == first

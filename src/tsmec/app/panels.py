@@ -25,6 +25,11 @@ def _settings() -> QSettings:
     return open_settings()
 
 
+def _elide(text: str, w: QWidget, width: int, mode=Qt.ElideRight) -> str:
+    """One line of text cut to `width` px, for dialogs that cap variable text instead of growing."""
+    return w.fontMetrics().elidedText(text, mode, width)
+
+
 def _fill(table: QTableWidget, rows: list[tuple], dim: list[bool] | None = None, hot: list[int] | None = None):
     table.setRowCount(len(rows))
     for i, r in enumerate(rows):
@@ -421,7 +426,17 @@ class HistoryDialog(QDialog):
         for b in (snap, cmp_, rest):
             row.addWidget(b)
         lay.addLayout(row)
-        lay.addWidget(QLabel("Tables that differ from the open tune (tick the ones to restore):"))
+        # what THIS snapshot changed (vs the one before it) - above the diff list, never merged
+        # into the timestamp row when it is a typed note
+        self.detail_caption = QLabel()
+        self.detail = QLabel()
+        self.detail.setTextFormat(Qt.PlainText)
+        self.detail.setMaximumWidth(560)
+        lay.addWidget(self.detail_caption)
+        lay.addWidget(self.detail)
+        self.tables_head = QLabel("Tables that differ from the open tune (not the snapshot above; "
+                                  "tick the ones to restore):")
+        lay.addWidget(self.tables_head)
         self.tables = QListWidget()
         lay.addWidget(self.tables, 1)
         prow = QHBoxLayout()
@@ -437,10 +452,21 @@ class HistoryDialog(QDialog):
 
     def _fill(self):
         self.list.clear()
-        for s in history.snapshots(self.cal.path):
-            it = QListWidgetItem(s.label)
+        snaps = history.snapshots(self.cal.path)
+        for i, s in enumerate(snaps):
+            # every row carries a description: the stored note when there is one, otherwise a
+            # change summary synthesized at display time vs the snapshot before it
+            desc = history.change_description(snaps[i + 1] if i + 1 < len(snaps) else None, s)
+            # the summary rides on the row when there is no note - and a first snapshot says so
+            # honestly even when it also has one ("before save")
+            carry = desc and (not s.note or desc.startswith("first snapshot"))
+            text = f"{s.label}   {desc}" if carry else s.label
+            it = QListWidgetItem(text)
+            it.setToolTip(text)
             it.setData(Qt.UserRole, s)
+            it.setData(Qt.UserRole + 1, desc)
             self.list.addItem(it)
+        self.list.setTextElideMode(Qt.ElideRight)
         if self.list.count():
             self.list.setCurrentRow(0)
         if not self.list.count():
@@ -455,7 +481,17 @@ class HistoryDialog(QDialog):
         self.tables.clear()
         s = self._chosen()
         if not s:
+            self.detail_caption.clear()
+            self.detail.clear()
             return
+        if s.note:
+            self.detail_caption.setText("Note (shown in History):")
+            note = s.note
+        else:
+            self.detail_caption.setText("Changed in this snapshot (vs the previous snapshot):")
+            note = self.list.currentItem().data(Qt.UserRole + 1) or ""
+        self.detail.setText(_elide(note, self.detail, 540))
+        self.detail.setToolTip(note)
         try:
             diff = history.table_diff(self.cal, s)
         except Exception as e:    # unreadable snapshot
@@ -487,7 +523,7 @@ class HistoryDialog(QDialog):
 
     def _snap(self):
         from PySide6.QtWidgets import QInputDialog
-        note, ok = QInputDialog.getText(self, "Snapshot", "Note (optional):")
+        note, ok = QInputDialog.getText(self, "Snapshot", "Note (shown in History, optional):")
         if ok:
             if history.save(self.cal, note) is None:
                 QMessageBox.information(self, "Snapshot", "Nothing changed since the last snapshot.")

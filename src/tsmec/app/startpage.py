@@ -95,9 +95,15 @@ class TuneCard(QWidget):
         lay.addWidget(QLabel(f"{findings} safety finding(s) — see the Safety checks list."
                              if findings else "No safety findings."))
         first = cal.tables[0].cname if cal.tables else ""
-        self.open_btn = QPushButton(f"Start tuning: open {first}...")
+        # ticket 44: a raw internal table name (ENDIT1) never goes on a primary button, and the
+        # button is never elided; the table name it will open lives on the tooltip.
+        self.open_btn = QPushButton("Open first table")
         self.open_btn.setMinimumHeight(34)
-        self.open_btn.setToolTip("Open the first table; the table list on the left has them all")
-        self.open_btn.clicked.connect(lambda: self.open_table.emit(first))
+        self.open_btn.setToolTip(f"Opens {first} - the tree on the left lists all "
+                                 f"{len(cal.tables)} tables" if first else "This tune has no tables")
+        if first:
+            self.open_btn.clicked.connect(lambda: self.open_table.emit(first))
+        else:
+            self.open_btn.setEnabled(False)
         lay.addWidget(self.open_btn)
         lay.addStretch(1)

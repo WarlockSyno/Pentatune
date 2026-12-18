@@ -15,7 +15,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget,
                                QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QTabWidget,
-                               QVBoxLayout, QWidget)
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
 from .. import updatecheck
@@ -194,6 +194,23 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.event_dock.setWidget(self.events)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.event_dock)
         self.tabifyDockWidget(self.dock, self.event_dock)
+        self.event_dock.hide()      # ticket 45: hidden until toggled; a fresh profile never shows it
+        # One checkable action drives both the View menu entry and the Log tab button so they can
+        # never disagree; closing the dock with its own X reports back through visibilityChanged.
+        # Logging itself is untouched: events are written whether the panel is visible or not.
+        self.event_log_act = QAction("Event log", self)
+        self.event_log_act.setCheckable(True)
+        self.event_log_act.setToolTip("Show or hide the event log panel (events are always written)")
+        self.event_log_act.toggled.connect(self.event_dock.setVisible)
+        self.event_dock.visibilityChanged.connect(self.event_log_act.setChecked)
+        event_btn = QToolButton()
+        event_btn.setText("Event log")
+        event_btn.setDefaultAction(self.event_log_act)
+        event_btn.setToolTip("Show or hide the event log panel (events are always written)")
+        _lay = self.log.layout()
+        _row = next(_lay.itemAt(i).layout() for i in range(_lay.count())
+                    if _lay.itemAt(i).layout() and _lay.itemAt(i).layout().indexOf(self.log.btn) >= 0)
+        _row.insertWidget(_row.indexOf(self.log.btn) + 1, event_btn)
         self.help = HelpPane(lambda: self.settings.value("asm", ""))
         self.help.jump.connect(self.tune.show_table)
         self.help_dock = QDockWidget("Help", self)
@@ -433,7 +450,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         m.addSeparator()
         act(m, "Show safety checks", lambda: (self.dock.show(), self.dock.raise_()))
         act(m, "Show undo history", lambda: (self.undo_dock.show(), self.undo_dock.raise_()))
-        act(m, "Show event log", lambda: (self.event_dock.show(), self.event_dock.raise_()))
+        m.addAction(self.event_log_act)     # ticket 45: a checkable toggle, not show-only
         self.help_pane_act = act(m, "Show help pane (follows the selected table)",
                                  lambda: (self.help_dock.show(), self.help_dock.raise_()), "F1")
         act(m, "Show live gauges", lambda: (self.live_dock.show(), self.live_dock.raise_()))
@@ -520,7 +537,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             return
         pb.setToolButtonStyle(Qt.ToolButtonTextOnly)
         pb.setText("PANIC (F12)")
-        pb.setStyleSheet(f"background:{theme.colors()['bad']};color:white;font-weight:bold;padding:2px 10px;"
+        pb.setStyleSheet(f"background:{theme.colors()['bad']};color:white;font-weight:bold;padding:4px 12px;"
                          "border-radius:3px")
         pb.setToolTip("Switch the car to the Ostrich's safe bank now (F12)")
 
@@ -530,7 +547,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             return
         rb.setToolButtonStyle(Qt.ToolButtonTextOnly)
         rb.setText("Back to working bank")
-        rb.setStyleSheet(f"background:{theme.colors()['warn']};color:#111;font-weight:bold;padding:2px 10px;"
+        rb.setStyleSheet(f"background:{theme.colors()['warn']};color:#111;font-weight:bold;padding:4px 12px;"
                          "border-radius:3px")
 
     def _sync_tune_ui(self):
@@ -901,8 +918,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         if s.value("ui/state"):
             self.restoreState(s.value("ui/state"))
         else:   # first start: a clean window; the status-bar badge opens the checks
-            for d in (self.dock, self.undo_dock, self.live_dock):
-                d.hide()
+            for d in (self.dock, self.undo_dock, self.live_dock, self.event_dock):
+                d.hide()      # an absent saved state means hidden: the event log stays shut
         self.value_act.setChecked(s.value("ui/value_col", False) in (True, "true"))
         self.show_values(self.value_act.isChecked())
         if s.value("ui/tune_split"):
@@ -943,7 +960,7 @@ class MainWindow(DocumentMixin, QMainWindow):
     def reset_window_layout(self):
         """Default size, docks hidden, and nothing saved until the next close."""
         reset_layout()
-        for d in (self.dock, self.undo_dock, self.live_dock):
+        for d in (self.dock, self.undo_dock, self.live_dock, self.event_dock):
             d.setFloating(False)
             d.hide()
         self.showNormal()

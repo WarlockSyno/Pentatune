@@ -343,6 +343,26 @@ def test_save_reports_a_write_failure_instead_of_raising(window, tmp_path, monke
     assert any("read-only folder" in str(m[1]) for m in _no_modal_boxes)
 
 
+def _script_prompt(monkeypatch, actions, captures):
+    """Drive the rich unsaved-changes prompt (#55) without showing it: `actions` is the list of
+    button clicks the stubbed exec() performs; every instance lands in `captures`."""
+    from tsmec.app import document
+    acts = iter(actions)
+
+    class Scripted(document.UnsavedChangesDialog):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            captures.append(self)
+
+        def exec(self):
+            btn = {"save": self.save_btn, "save_as": self.save_as_btn, "discard": self.discard_btn,
+                   "cancel": self.cancel_btn}[next(acts)]
+            btn.click()
+            return self.result()
+
+    monkeypatch.setattr(document, "UnsavedChangesDialog", Scripted)
+
+
 def test_maybe_save_and_close_keep_the_edits_when_the_save_fails(window, tmp_path, monkeypatch):
     from PySide6.QtGui import QCloseEvent
     from PySide6.QtWidgets import QMessageBox
@@ -350,21 +370,26 @@ def test_maybe_save_and_close_keep_the_edits_when_the_save_fails(window, tmp_pat
     p = make_tune(tmp_path)
     w._load(str(p))
     _dirty(w)
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Save))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
     w.save = lambda: False
+    captures: list = []
+    _script_prompt(monkeypatch, ["save", "cancel", "cancel"], captures)  # the last one: closeEvent asks again
     assert w._maybe_save() is False
+    assert captures and captures[0].error_label.isVisibleTo(captures[0])
+    assert captures[0].save_as_btn.isVisibleTo(captures[0])   # the honest failure affordance
     ev = QCloseEvent()
     w.closeEvent(ev)
     assert not ev.isAccepted() and w.tune.dirty
 
 
 def test_maybe_save_discard_and_clean_still_proceed(window, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
     w, _ = window
     w._load(str(make_tune(tmp_path)))
-    assert w._maybe_save() is True
+    captures: list = []
+    assert w._maybe_save() is True          # clean: no prompt at all
+    assert captures == []
     _dirty(w)
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Discard))
+    _script_prompt(monkeypatch, ["discard"], captures)
     assert w._maybe_save() is True
 
 

@@ -28,18 +28,33 @@ TEMPLATE = """# Your own computed views for this tune. Each view is a grid worke
 """
 
 
+def format_hover(cell, contributions) -> tuple[str, list[str]]:
+    """The hover card's text (ticket 51), pure: cell = (axis coordinates, final value) and
+    contributions = (source table reference, the value it supplies, note or None) per contributing
+    table. Returns (title, lines)."""
+    coords, value = cell
+    lines = [value]
+    for name, val, note in contributions:
+        lines.append(f"{name} = {val}" + (f" — {note}" if note else ""))
+    return coords, lines
+
+
 class ViewEditor(QWidget):
     """Shows one computed view. Hover a cell for the table values that made it. Select cells and
     type cell maths to change the view: the change goes back into its curves after a preview."""
     jump = Signal(str)
     applied = Signal()      # curves changed from the view (one undo step)
+    edit_requested = Signal()   # the header's "edit my views" link (ticket 53)
 
     def __init__(self, cal, view: V.View, ev: V.Evaluator):
         super().__init__()
         self.cal, self.view, self.ev = cal, view, ev
         self.dialog: ViewEditDialog | None = None
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"<b>{view.name}</b> &nbsp; computed view ({view.source})"))
+        head = QLabel(f"<b>{view.name}</b> &nbsp; computed view ({view.source}) &nbsp;·&nbsp; "
+                      '<a href="editviews">edit my views</a>')
+        head.linkActivated.connect(self._link)
+        lay.addWidget(head)
         f = QLabel(view.expression)
         f.setFont(QFont("monospace"))
         f.setWordWrap(True)
@@ -74,6 +89,7 @@ class ViewEditor(QWidget):
             row.addWidget(self.msg, 1)
             lay.insertLayout(lay.count() - 1, row)
         xs, ys = view.x.values, view.y.values[::-1]
+        self._xs, self._ys = xs, ys
         z, tips = [], {}
         for r, y in enumerate(ys):
             row = []
@@ -85,6 +101,25 @@ class ViewEditor(QWidget):
             z.append(row)
         self.grid.set_grid([f"{y:g} {view.y.unit}" for y in ys], [f"{x:g}" for x in xs], z, tips)
         self.z = z
+        self.grid.hover_provider = self._hover_card
+
+    def _link(self, href):
+        """The header link opens the views editor; the source-table links jump in the tree."""
+        if href == "editviews":
+            self.edit_requested.emit()
+        else:
+            self.jump.emit(href)
+
+    def _hover_card(self, r, c):
+        """(title, lines) for the hover card at cell (r, c); None over a gap (ticket 51)."""
+        if not (0 <= r < len(self.z) and 0 <= c < len(self.z[0])) or self.z[r][c] is None:
+            return None
+        x, y = self._xs[c], self._ys[r]
+        v, parts, notes = self.ev.cell_notes(self.view, x, y)
+        coords = f"{self.view.x.label} {x:g} {self.view.x.unit} · {self.view.y.label} {y:g} {self.view.y.unit}"
+        title, lines = format_hover((coords, f"{v:.2f} {self.view.unit}".strip()),
+                                    [(k, f"{p:.2f}", None) for k, p in sorted(parts.items())])
+        return title, lines + notes
 
     def _preview_clicked(self):
         self.preview()    # a bound slot: clicked(bool) would otherwise arrive as `cells`
@@ -228,7 +263,12 @@ class ViewsFileDialog(QDialog):
         self.setWindowTitle(f"Computed views: {self.path.name}")
         self.resize(760, 560)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"Saved as {self.path}. Built-in views are always shown as well."))
+        self.notice = QLabel(f"Saved next to your tune as <b>{self.path.name}</b> — your views travel with "
+                             "the tune (copies and backups of the tune folder carry them). Built-in views "
+                             "are always shown too.")
+        self.notice.setWordWrap(True)
+        self.notice.setToolTip(str(self.path))      # the full path on hover
+        lay.addWidget(self.notice)
         self.text = QPlainTextEdit()
         self.text.setFont(QFont("monospace"))
         self.text.setPlainText(self.path.read_text(encoding="utf-8") if self.path.exists() else TEMPLATE)

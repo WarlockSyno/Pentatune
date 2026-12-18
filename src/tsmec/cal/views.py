@@ -279,6 +279,7 @@ class Evaluator:
     def __init__(self, cal: CalFile):
         self.cal = cal
         self._curves: dict[str, list] = {}
+        self._flags: list[str] | None = None      # why-notes collected during one cell_notes() call
 
     def invalidate(self):
         self._curves.clear()
@@ -342,13 +343,28 @@ class Evaluator:
                 return max(vals)
             if name == "abs":
                 return abs(vals[0])
-            return max(vals[1], min(vals[2], vals[0]))   # clamp
+            out = max(vals[1], min(vals[2], vals[0]))   # clamp
+            if self._flags is not None and out != vals[0]:
+                self._flags.append(f"a clamp() in the expression held the value at {out:g}")
+            return out
         raise ViewError(f"bad node {k}")
 
     def cell(self, view: View, x: float, y: float, breakdown: bool = False):
         parts = {} if breakdown else None
         v = self._ev(view.tree, x, y, parts)
         return (v, parts) if breakdown else v
+
+    def cell_notes(self, view: View, x: float, y: float) -> tuple[float, dict[str, float], list[str]]:
+        """cell(breakdown=True) plus why-notes for the hover card: a clamp() that actually limited
+        the result at this cell (ticket 51)."""
+        parts: dict[str, float] = {}
+        flags: list[str] = []
+        self._flags = flags
+        try:
+            v = self._ev(view.tree, x, y, parts)
+        finally:
+            self._flags = None
+        return v, parts, flags
 
     def grid(self, view: View) -> list[list[float]]:
         """grid[row][col]: rows are y values high to low (as drawn), columns x values."""

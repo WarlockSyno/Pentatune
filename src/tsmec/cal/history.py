@@ -154,18 +154,58 @@ def restore(cal: CalFile, snap: Snapshot | str | Path) -> int:
     return len(changed)
 
 
-def table_diff(cal: CalFile, snap: Snapshot | str | Path) -> list[tuple[str, int]]:
-    """(table, cells that differ) between the open tune and a snapshot, in tune order."""
-    src = CalFile.load(snap.path if isinstance(snap, Snapshot) else snap)
+def _as_cal(src: CalFile | Snapshot | str | Path) -> CalFile:
+    """A CalFile for a snapshot, path or CalFile, so the diff helpers take any of them."""
+    return src if isinstance(src, CalFile) else CalFile.load(src.path if isinstance(src, Snapshot) else src)
+
+
+def table_changes(new: CalFile, old: CalFile | Snapshot | str | Path) -> list[tuple[str, int, int, int]]:
+    """(table, cells that differ, was, now) between `new` and `old` (a snapshot, path or loaded
+    file), in `new`'s tune order. `was`/`now` are the first differing cell's raw values, so a
+    caller can show one representative value per table without re-reading anything."""
+    src = _as_cal(old)
     out = []
-    for t in cal.tables:
+    for t in new.tables:
         o = src.by_name.get(t.cname)
         if o is None or len(o.data) != len(t.data):
             continue
-        n = sum(1 for a, b in zip(t.data, o.data) if a.value != b.value)
-        if n:
-            out.append((t.cname, n))
+        differing = [(i, b.value, a.value) for i, (a, b) in enumerate(zip(t.data, o.data))
+                     if a.value != b.value]
+        if differing:
+            i, was, now = differing[0]
+            out.append((t.cname, len(differing), was, now))
     return out
+
+
+def table_diff(cal: CalFile, snap: Snapshot | str | Path) -> list[tuple[str, int]]:
+    """(table, cells that differ) between the open tune and a snapshot, in tune order."""
+    return [(name, n) for name, n, _was, _now in table_changes(cal, snap)]
+
+
+def summarize(changes: list[tuple[str, int, int, int]], cap: int = 3) -> str:
+    """A one-line change list: "3 tables changed: CLDMAP +2 cells, REVLM2 1 cell, FANLO 1 cell, +1
+    more". The first `cap` table names, then the count of the rest."""
+    if not changes:
+        return "no tables changed"
+    items = [f"{name} +{n} cells" if n > 1 else f"{name} 1 cell" for name, n, _w, _n in changes[:cap]]
+    more = len(changes) - cap
+    return f"{len(changes)} tables changed: {', '.join(items)}" + (f", +{more} more" if more > 0 else "")
+
+
+def change_description(prev: Snapshot | None, snap: Snapshot) -> str:
+    """What a snapshot changed, vs the snapshot before it - the honest description of that row
+    ("vs the open tune" is the right-hand diff's job, not this one). Snapshots taken by a plain
+    save have an empty note, so the History browser shows this instead. Empty when the previous
+    snapshot cannot be read (it is still listed, just without a summary)."""
+    if prev is None:
+        return "first snapshot - nothing before it to compare"
+    try:
+        changes = table_changes(CalFile.load(snap.path), prev.path)
+    except Exception:
+        return ""
+    if not changes:
+        return "save - no table changes (header or settings only)"
+    return "save - " + summarize(changes)
 
 
 def restore_tables(cal: CalFile, snap: Snapshot | str | Path, names) -> int:

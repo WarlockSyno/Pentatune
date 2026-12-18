@@ -25,7 +25,10 @@ def test_theme_apply_modes(app):
     R = QPalette.ColorRole
     assert theme.apply(app, "dark") == "dark"
     pal = app.palette()
-    assert app.style().name().lower() == "fusion"
+    assert app.style().name().lower() == "fusion" or \
+        app.style().metaObject().className() == "QStyleSheetStyle"
+    # (ticket 46: the theme now carries an app-wide QPushButton stylesheet, so Qt wraps Fusion
+    # in QStyleSheetStyle, whose name() is empty; the palette assertions below still hold)
     assert pal.color(R.Window).lightness() < 80
     assert _contrast(pal.color(R.Text), pal.color(R.Base)) > 7
     assert pal.color(R.Highlight) == QColor(theme.colors()["accent"])
@@ -146,3 +149,29 @@ def test_instant_popup_buttons_reserve_room_for_the_menu_arrow(app):
         assert b.popupMode() == QToolButton.InstantPopup
         assert b.styleSheet() == theme.MENU_BUTTON_QSS
         assert b.sizeHint().width() >= plain.sizeHint().width() + 14   # room for a gap before the arrow
+
+
+def test_plain_push_buttons_have_a_padding_rule_and_breathing_room(app):
+    """Ticket 46: the theme styled QToolButton but had no QPushButton rule, so on Windows plain
+    button text drew nearly flush against the edges. The stylesheet must carry a QPushButton
+    padding rule, and sample buttons must leave >= 8 px between the button edge and the text rect."""
+    from PySide6.QtWidgets import QPushButton, QStyle, QStyleOptionButton
+
+    assert "QPushButton" in theme.BUTTON_QSS and "padding" in theme.BUTTON_QSS
+    theme.apply(app, "light")
+    assert theme.BUTTON_QSS in app.styleSheet()
+    feature_link = QPushButton("REVLMT MapLimpinAndThrAbove25PercentLower1850 - 1856.00 rpm")
+    feature_link.setStyleSheet("text-align:left")   # how the feature-page table buttons are built
+    samples = [QPushButton("Start"),                # the Log tab controls
+               QPushButton("Open first table"),     # the tune card (ticket 44 wording)
+               feature_link,
+               QPushButton("Cancel")]               # a dialog-style button
+    for b in samples:
+        b.ensurePolished()
+        b.adjustSize()
+        opt = QStyleOptionButton()
+        opt.initFrom(b)
+        opt.text = b.text()
+        cr = b.style().subElementRect(QStyle.SE_PushButtonContents, opt, b)
+        assert cr.left() - b.rect().left() >= 8, f"no left breathing room: {b.text()}"
+        assert b.rect().right() - cr.right() >= 8, f"no right breathing room: {b.text()}"
