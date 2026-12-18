@@ -31,13 +31,18 @@ def python_versions(wf: dict) -> list[str]:
     return out
 
 
-def test_requires_python_floor_is_the_oldest_python_ci_tests():
-    """Do not promise a Python the suite is not run on (and 3.10 does not pass: no tomllib, #18 P15)."""
+def test_requires_python_floor_is_within_the_runners_python():
+    """Do not promise a Python the suite is not run on (and 3.10 does not pass: no tomllib, #18 P15).
+
+    CI moved to self-hosted runners (#58): both carry their own Python 3.14 (setup-python cannot
+    provision on Debian 12), so the guard is now "the floor does not exceed what CI actually runs"."""
     floor = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["requires-python"]
     m = re.fullmatch(r">=\s*(\d+\.\d+)", floor)
     assert m, floor
-    tested = [_minor(v) for v in python_versions(workflow("ci.yml"))]
-    assert tested and min(tested) == _minor(m.group(1))
+    assert _minor(m.group(1)) <= (3, 14), floor
+    venv_steps = [s for _j, s in all_steps(workflow("ci.yml"))
+                  if "venv (self-hosted Pythons" in str(s.get("name", ""))]
+    assert venv_steps, "ci.yml must build in a venv (self-hosted Pythons are PEP-668 managed)"
 
 # ---------- P6: bounded dependencies, pinned release builds, Dependabot, Inno Setup ----------
 def pyproject() -> dict:
@@ -139,7 +144,7 @@ def test_actions_are_current_majors(name):
         if m:
             seen.add(m.group(1))
             assert int(m.group(2)) >= ACTION_MIN_MAJOR[m.group(1)], step["uses"]
-    assert {"checkout", "setup-python"} <= seen
+    assert {"checkout"} <= seen           # setup-python is gone: runners carry their own Python (#58)
 
 
 def test_ci_is_read_only_and_cancels_superseded_runs():
@@ -165,12 +170,18 @@ def test_ci_upload_is_main_only_one_day_and_does_not_gate_the_run():
 
 @pytest.mark.parametrize("name,jobs", [("ci.yml", ["test-and-package"]),
                                        ("release.yml", ["check", "windows", "appimage", "flatpak"])])
-def test_jobs_that_install_packages_cache_pip(name, jobs):
+def test_jobs_that_install_packages_build_in_a_venv(name, jobs):
+    """#58: the self-hosted runners' Pythons are PEP-668 externally managed, so every installing job
+    creates its venv first and puts it on GITHUB_PATH for the later steps."""
     wf = workflow(name)
     for job in jobs:
-        sp = [s for s in wf["jobs"][job]["steps"] if str(s.get("uses", "")).startswith("actions/setup-python@")]
-        assert len(sp) == 1 and sp[0]["with"]["cache"] == "pip", job
-        assert sp[0]["with"]["cache-dependency-path"], job
+        venv = [s for s in wf["jobs"][job]["steps"] if "venv (self-hosted Pythons" in str(s.get("name", ""))]
+        assert len(venv) == 1, job
+        run = str(venv[0].get("run", ""))
+        assert "python -m venv .venv" in run and "GITHUB_PATH" in run, job
+        installs = [s for s in wf["jobs"][job]["steps"] if str(s.get("run", "")).startswith("pip install")]
+        assert installs, job
+        assert wf["jobs"][job]["steps"].index(venv[0]) < wf["jobs"][job]["steps"].index(installs[0]), job
 
 
 def test_flatpak_job_caches_the_user_flatpak_directory_before_installing_runtimes():
