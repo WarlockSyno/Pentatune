@@ -7,6 +7,8 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-18
+
 ### Added
 - Parallel test runs (ticket 56): `pytest-xdist` is a dev dependency and `pytest -q -n auto` is the supported way to run the suite — it spreads across every core, and each worker gets its own temp tree and settings paths so nothing is shared. The CI skip-budget guard keeps working under xdist (counted once on the controller, never per worker; measured: the no-fixture skip count went 210 → 211 with the `quit-busy` slow mark, and the budget moved with it). The `slow` marker now also covers the other deliberately-slow tests (hardware-thread joins that wait out real timeouts, emulator near-real-time runs, watchdog grace periods), so `pytest -q -n auto -m "not slow"` is a fast everyday run (measured: about a minute on the 16-core dev box, vs about 5 for the full suite) while `--full` (and CI through `check_all.py`, whose pytest gate now passes `-n auto`) still runs everything.
 - The Emulator tab's intro no longer claims the emulator is routine-level only with "no interrupts, timers or sensors yet" (ticket 30): since the full-board hardware model that statement was stale — the Outputs screen runs the whole model. The routine-level runner now lives under the tab's **Advanced** sub-tab, with the Spark check unchanged beside it, and the compute gating names what it needs (an open tune, the firmware ASM, and the tune's MAP-vs-count axis for the psi grid).
