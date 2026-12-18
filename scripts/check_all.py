@@ -116,11 +116,17 @@ def pytest_command(py: str) -> list[str]:
     it is in the dev extras. Without it (a bare pytest install), fall back to the serial run so the
     gate still works; the tests themselves are worker-agnostic either way.
 
-    xdist is POSIX-only here: on Windows the CI run hung for hours inside worker
-    spawn (seen on the 2026-12-18 run of 0e4aeae), so Windows CI keeps the serial
-    run - same tests, same coverage, just slower."""
-    if importlib.util.find_spec("xdist") is not None and os.name == "posix":
-        return [py, "-m", "pytest", "-q", "-n", "auto"]
+    xdist hung the ephemeral hosted Windows runner for hours inside worker spawn
+    (seen on the 2026-12-18 run of 0e4aeae), so unknown Windows machines stay
+    serial - same tests, same coverage, just slower. A trusted self-hosted runner
+    can opt in: set TSMEC_CI_XDIST to the worker count (e.g. TSMEC_CI_XDIST=3 on
+    the 4-core PVE VM; probed 2026-12-18, `-n 3` completes without hanging)."""
+    if importlib.util.find_spec("xdist") is not None:
+        if os.name == "posix":
+            return [py, "-m", "pytest", "-q", "-n", "auto"]
+        optin = os.environ.get("TSMEC_CI_XDIST", "")
+        if optin.isdigit() and int(optin) > 0:
+            return [py, "-m", "pytest", "-q", "-n", optin]
     return [py, "-m", "pytest", "-q"]
 
 

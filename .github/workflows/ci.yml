@@ -32,11 +32,19 @@ jobs:
           echo "$PWD/.venv/bin" >> $GITHUB_PATH
       - run: pip install -e ".[dev,build]"
       # ruff runs as the first gate of scripts/check_all.py; no separate lint step (#36)
-      # check_all's pytest gate runs parallel (-n auto) on POSIX and serial on Windows - xdist hung
-      # the hosted Windows runner for hours (2026-12-18); the self-hosted leg runs serial too
+      # check_all's pytest gate runs parallel (-n auto) on POSIX. On Windows, xdist hung the
+      # hosted runner for hours (2026-12-18); the trusted self-hosted VM opts in via
+      # TSMEC_CI_XDIST (probed: -n 3 completes there) - unknown Windows machines stay serial.
       - run: python scripts/check_all.py
         env:
           QT_QPA_PLATFORM: offscreen
+          TSMEC_CI_XDIST: 3
+        if: runner.os == 'Windows'
+      - run: python scripts/check_all.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+        if: runner.os == 'Linux'
+
       - run: pyinstaller packaging/tsmec.spec --noconfirm
       - name: Console exe prints usage and a check report
         shell: bash
