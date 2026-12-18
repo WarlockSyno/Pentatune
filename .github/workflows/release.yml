@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   version:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-selfhosted
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
@@ -49,7 +49,7 @@ jobs:
 
   check:
     # The same gates CI runs. A tag push does not wait for the ci workflow, so run them here.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-selfhosted
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -149,7 +149,7 @@ jobs:
 
   appimage:
     needs: [version, check]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-selfhosted
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -177,7 +177,7 @@ jobs:
 
   flatpak:
     needs: [version, check]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-selfhosted
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -223,7 +223,7 @@ jobs:
     # Only for tag pushes; manual runs stop at the artifacts.
     if: github.ref_type == 'tag'
     needs: [version, check, windows, appimage, flatpak]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-selfhosted
     permissions:
       contents: write
     env:

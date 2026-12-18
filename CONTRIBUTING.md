@@ -33,7 +33,8 @@ GUI tests without a display (`scripts/check_all.py` sets it for you).
 ## The three commands
 
 ```bash
-QT_QPA_PLATFORM=offscreen pytest -q      # the test suite
+QT_QPA_PLATFORM=offscreen pytest -q -n auto   # the test suite, on every core (pytest-xdist)
+QT_QPA_PLATFORM=offscreen pytest -q -n auto -m "not slow"   # fast everyday run (deliberately-slow tests out)
 ruff check .                             # lint: a minimal rule set, no formatting
 python scripts/check_all.py              # every gate with one PASS / FAIL / SKIPPED line each (--quick skips the slow coverage ratchet)
 ```
