@@ -572,12 +572,35 @@ class TuneTab(QWidget):
         elif name:
             self._open_editor(name)
         elif cur:
-            desc = cur.data(0, Qt.UserRole + 1) or "No description for this group."
-            lab = QLabel(f"<b>{cur.text(0)}</b><p>{desc}</p>")
-            lab.setWordWrap(True)
-            lab.setAlignment(Qt.AlignTop)
-            self.editor.setWidget(lab)
-            self.ed = None
+            self._open_group(cur)
+
+    def _open_group(self, cur):
+        """A group (folder) node: an overview card, not a dead end (windows-smoke #43). The card is
+        the destination - nothing auto-opens; each child table is a link that opens it exactly as
+        clicking it in the tree would (selection, help pane, dirty-state behaviour all shared)."""
+        desc = cur.data(0, Qt.UserRole + 1) or "No description for this group."
+        kids = [cur.child(i) for i in range(cur.childCount())]
+        tables = [k for k in kids if k.data(0, Qt.UserRole) in self.items]
+        subgroups = [k.text(0) for k in kids if k.data(0, Qt.UserRole) is None]
+        body = [f"<b>{escape(cur.text(0))}</b>", f"<p>{escape(desc)}</p>"]
+        if tables:
+            links = " &middot; ".join(
+                f'<a href="{escape(k.data(0, Qt.UserRole))}" title="{escape(k.text(1))}">'
+                f'{escape(k.data(0, Qt.UserRole))}</a>' for k in tables)
+            body.append(f"<p>Tables in this group (click to open): {links}</p>")
+        else:
+            body.append("<p>This group has no tables of its own.</p>")
+        if subgroups:
+            body.append("<p>Sub-groups: " + escape(", ".join(subgroups)) + "</p>")
+        lab = QLabel("".join(body))
+        lab.setWordWrap(True)
+        lab.setAlignment(Qt.AlignTop)
+        lab.setToolTip(desc)                    # full description; the card itself wraps and caps
+        lab.setMaximumWidth(640)
+        lab.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        lab.linkActivated.connect(self.show_table)
+        self.editor.setWidget(lab)
+        self.ed = None
 
     def refresh_all(self):
         """After a whole-tune change (conversion, undo of one): every summary and the open editor."""

@@ -324,7 +324,7 @@ def test_histogram_compare_and_markers(window, car_mpt, tmp_path, monkeypatch):
     c.load_b(str(p))
     c.offset.setValue(0.5)
     c.range_stats(2.0, 4.0)
-    assert "Second log" in c.stats.text() and "RPM" in c.stats.text()
+    assert "pull.csv" in c.stats.text() and "RPM" in c.stats.text()   # file names, not This/Second log
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("first boost", True)))
     w.log.replay(str(p))
     w.log.slider.setValue(40)

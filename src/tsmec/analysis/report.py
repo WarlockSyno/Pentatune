@@ -30,12 +30,20 @@ ALIASES = {
 KNOCK = ["RT1", "RT2", "RT3", "RT4"]
 
 
-def load_log(path: str | Path) -> tuple[dict, list[dict[str, float]]]:
+def load_log(path: str | Path, *, map_bar: float = 2.0,
+             mult: int | None = None, add: int | None = None) -> tuple[dict, list[dict[str, float]]]:
     """Rows keyed by canonical channel name where a column matched; others keep their header.
-    MP Scan .mpl logs are read too (analysis.mpl)."""
+    MP Scan .mpl logs are read too (analysis.mpl).
+
+    Replay-time channel derivation (ticket 49): a log with MAPV volts but no MAP psi
+    gets MAP through the app's own sensor scale (`map_psi_from_volts`), and BOOST
+    (MAP - BARO, the live path's definition) is added whenever it can be computed,
+    so every consumer bins on the same channels. The derived channel names are
+    marked in the returned header under "derived" (derived-vs-recorded)."""
     from .mpl import is_mpl, read_mpl
     if is_mpl(path):
-        return read_mpl(path)
+        header, rows = read_mpl(path)
+        return _with_derived(header, rows, map_bar, mult, add)
     with open(path, newline="", encoding="utf-8-sig") as f:
         first = f.readline()
         header = {}
@@ -63,6 +71,18 @@ def load_log(path: str | Path) -> tuple[dict, list[dict[str, float]]]:
                 except (ValueError, KeyError):
                     pass
             rows.append(row)
+    return _with_derived(header, rows, map_bar, mult, add)
+
+
+def _with_derived(header: dict, rows: list[dict[str, float]], map_bar: float,
+                  mult: int | None, add: int | None) -> tuple[dict, list[dict[str, float]]]:
+    """Derive MAP from MAPV and BOOST from MAP (logger.channels.derive_channels);
+    mark which channels were derived in the header."""
+    from ..logger.channels import derive_channels
+    derived = derive_channels(rows, map_bar, mult, add)
+    if derived:
+        header = dict(header)
+        header["derived"] = derived
     return header, rows
 
 
@@ -107,6 +127,7 @@ def analyze(rows: list[dict[str, float]], rpm_step: float = 500, boost_step: flo
     cells: dict[tuple[int, int], Cell] = {}
     rep = Report(len(rows), rpm_bins, boost_bins, cells)
     lean_hits = 0
+    binned = 0
     for r in rows:
         rpm, boost = r.get("RPM"), _boost(r)
         knock = max((r[k] for k in KNOCK if k in r), default=0.0)
@@ -123,6 +144,7 @@ def analyze(rows: list[dict[str, float]], rpm_step: float = 500, boost_step: flo
         i = min(int(rpm // rpm_step), len(rpm_bins) - 1)
         j = max(0, min(int((boost - boost_bins[0]) // boost_step), len(boost_bins) - 1))
         c = cells.setdefault((i, j), Cell())
+        binned += 1
         c.n += 1
         c.knock_max = max(c.knock_max, knock)
         afr = r.get("WBAFR", r.get("AFRatio"))
@@ -137,6 +159,15 @@ def analyze(rows: list[dict[str, float]], rpm_step: float = 500, boost_step: flo
                 lean_hits += 1
 
     f = rep.findings
+    # Ticket 49: an empty grid must say why. If every row was skipped, name the
+    # missing channel instead of leaving a silent blank.
+    if rows and binned == 0:
+        if not any("MAP" in r or "BOOST" in r for r in rows):
+            f.append("no boost channel (MAP) in this log; nothing to bin")
+        else:
+            f.append("no rpm channel (RPM) in this log; nothing to bin")
+    if rows and not any("WBAFR" in r or "AFRatio" in r for r in rows):
+        f.append("no AFR channel (WBAFR or AFRatio) in this log; nothing to show")
     if lean_hits:
         f.append(f"AFR leaner than {lean_afr:.1f} above {lean_boost:.0f} psi boost in {lean_hits} sample(s).")
     if rep.max_overshoot is not None and rep.max_overshoot > 2.0:

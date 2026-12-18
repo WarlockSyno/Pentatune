@@ -4,8 +4,10 @@ The Fuel sub-tab (AutoTunePanel) gets one row per sample of a replayed log when
 "Run replayed log" is clicked (Log tab `_autotune_log` -> `run_rows`). Its count
 line must describe the log alone: `seen` equals the rows fed, and re-running
 replaces the previous run instead of accumulating on to it. A log with MAPV
-(volts) but no MAP (psi) is easy to make from the Channels dialog, so the skip
-reason names MAPV rather than a bare "missing MAP".
+(volts) but no MAP (psi) used to skip every sample with a MAPV-named reason;
+since ticket 49 load_log derives MAP from the MAPV column, so a replayed MAPV
+log feeds the panel (tested here), while the hint remains for rows fed straight
+to AutoTune that have neither MAP nor MAPV.
 
 Synthetic tune (tests/synth.py); logs are written here, nothing from
 tests/fixtures/ is used.
@@ -148,12 +150,18 @@ def test_map_is_used_when_present_alongside_mapv(synth_lf):
     assert at.used == 20 and not at.skipped
 
 
-def test_fuel_subtab_status_hints_mapv(window, synth_lf, tmp_path):
+def test_fuel_subtab_uses_the_derived_map_when_only_mapv_is_logged(window, synth_lf, tmp_path):
+    """Ticket 49: load_log derives MAP from the MAPV column through the open tune's
+    sensor scale, so a MAPV-only replay feeds the Fuel panel instead of skipping
+    every sample with the "missing MAP" hint. The hint itself is still pinned by
+    test_skip_reason_names_mapv_when_only_mapv_is_logged on rows fed straight to
+    AutoTune (a log with neither MAP nor MAPV)."""
     w = _replayed(window, synth_lf, tmp_path, map_col="MAPV")
     try:
         w.log._autotune_log()
         text = w.log.autotune.status.text()
-        assert f"0 of {ROWS} samples used" in text
-        assert "MAPV" in text and "volts" in text
+        used = int(text.split(" of ")[0])
+        assert used > 0
+        assert "missing MAP" not in text
     finally:
         w.log._stop_replay()

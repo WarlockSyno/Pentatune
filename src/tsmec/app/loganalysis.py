@@ -190,9 +190,10 @@ class TracePlot(QWidget):
         self.sel: tuple[float, float] | None = None
         self._drag = None
         self._span = (0.0, 1.0)
+        self.xlabel = ""
 
-    def set_series(self, series, marks):
-        self.series, self.marks, self.sel = series, marks, None
+    def set_series(self, series, marks, xlabel: str = ""):
+        self.series, self.marks, self.sel, self.xlabel = series, marks, None, xlabel
         ts = [t for _l, tt, _v, _c in series for t in tt]
         self._span = (min(ts), max(ts)) if ts else (0.0, 1.0)
         self.update()
@@ -242,13 +243,16 @@ class TracePlot(QWidget):
                     seg.append(QPointF(X(t), Y(v)))
             if len(seg) > 1:
                 p.drawPolyline(QPolygonF(seg))
-            p.drawText(m + 6, 26 + 16 * k, label)
+            p.drawText(m + 6, 26 + 16 * k, p.fontMetrics().elidedText(label, Qt.ElideRight, w - 6))
         p.setPen(QPen(QColor("#27ae60"), 2))
         for t, text in self.marks:
             p.drawLine(QPointF(X(t), 10), QPointF(X(t), 10 + h))
             p.drawText(QPointF(X(t) + 3, 10 + h - 4), text[:24])
         p.setPen(self.palette().text().color())
-        p.drawText(m, self.height() - 12, f"{lo:.4g} … {hi:.4g}    {t0:.1f}s … {t1:.1f}s   (drag for stats)")
+        text = f"{lo:.4g} … {hi:.4g}    {t0:.1f}s … {t1:.1f}s   (drag for stats)"
+        if self.xlabel:
+            text += f"    {self.xlabel}"
+        p.drawText(m, self.height() - 12, p.fontMetrics().elidedText(text, Qt.ElideRight, w))
 
 
 class LogCompare(QWidget):
@@ -276,12 +280,17 @@ class LogCompare(QWidget):
         auto = QPushButton("Auto align")
         auto.setToolTip("Best match of the RPM traces")
         auto.clicked.connect(self.auto)
+        self.reset_btn = QPushButton("Reset offset")
+        self.reset_btn.setToolTip("Put the offset back to 0 s and redraw")
+        self.reset_btn.setEnabled(False)
+        self.reset_btn.clicked.connect(self._reset_offset)
         self.blabel = QLabel("No second log")
         self.tunes_btn = QPushButton("Compare tunes")
         self.tunes_btn.setToolTip("Both logs were recorded with the suite: compare the tunes that were running")
         self.tunes_btn.clicked.connect(self._compare_tunes)
         self.tunes_btn.setEnabled(False)
-        for w in (ob, self.blabel, QLabel("Channel"), self.ch, QLabel("Offset"), self.offset, auto, self.tunes_btn):
+        for w in (ob, self.blabel, QLabel("Channel"), self.ch, QLabel("Offset"), self.offset, auto,
+                  self.reset_btn, self.tunes_btn):
             row.addWidget(w)
         row.addStretch(1)
         lay.addLayout(row)
@@ -315,11 +324,27 @@ class LogCompare(QWidget):
         except Exception as e:
             QMessageBox.critical(self, "Couldn't read log", str(e))
             return
-        from pathlib import Path
         self.b_path = path
-        self.blabel.setText(Path(path).name)
+        self._sync_blabel()
         self._update_packs()
         self.redraw()
+
+    def _fname(self, path: str) -> str:
+        from pathlib import Path
+        return Path(path).name if path else ""
+
+    def _sync_blabel(self):
+        """The second log's file name, marked (shifted) whenever an offset is applied."""
+        if not self.b_path:
+            return
+        name = self._fname(self.b_path)
+        if self.offset.value():
+            name += " (shifted)"
+        self.blabel.setText(name)
+
+    def _reset_offset(self):
+        self.offset.setValue(0)
+        self.stats.setText("Offset reset to 0 s.")
 
     def _update_packs(self):
         from ..analysis import pullpack
@@ -337,31 +362,47 @@ class LogCompare(QWidget):
         try:
             off = logtools.auto_offset(self.a, filters.times_or_rate(self.a), self.b, filters.times_or_rate(self.b), "RPM")
         except (ValueError, KeyError) as e:
+            self.stats.setText(f"Auto align failed: {e} (offset unchanged).")
             QMessageBox.information(self, "Auto align", str(e))
             return
         if off is None:
+            self.stats.setText("Auto align: the RPM traces don't overlap enough to align (offset unchanged).")
             QMessageBox.information(self, "Auto align", "The RPM traces don't overlap enough to align.")
             return
         self.offset.setValue(off)
+        self.stats.setText(f"Auto align: aligned the second log {off:+.2f} s." if off
+                           else "Auto align: the traces already line up; offset left at 0.00 s.")
 
     def redraw(self, *_):
         ch = self.ch.currentText()
         if not self.a or not ch:
             return
+        off = self.offset.value()
         ta = filters.times_or_rate(self.a)
-        series = [("This log", ta, [float(r.get(ch, math.nan)) for r in self.a], "#2f80ed")]
+        series = [(self._fname(self.a_path) or "This log", ta,
+                   [float(r.get(ch, math.nan)) for r in self.a], "#2f80ed")]
         if self.b:
+            b_name = self._fname(self.b_path) or "Second log"
+            if off:
+                b_name += " (shifted)"
             tb = filters.times_or_rate(self.b)
-            series.append(("Second log", [t + self.offset.value() for t in tb],
+            series.append((b_name, [t + off for t in tb],
                            [float(r.get(ch, math.nan)) for r in self.b], "#f2994a"))
         marks = logtools.read_markers(self.a_path) if self.a_path else []
-        self.plot.set_series(series, marks)
+        xlabel = "seconds from each log's start"
+        if off:
+            xlabel += f" (offset {off:+.2f} s)"
+        self.plot.set_series(series, marks, xlabel)
+        self.plot.setToolTip("\n".join(s[0] for s in series))
+        self._sync_blabel()
+        self.reset_btn.setEnabled(bool(off))
 
     def range_stats(self, t0: float, t1: float):
         ch = self.ch.currentText()
         names = [c for c in dict.fromkeys([ch, "RPM", "MAP", "AFRatio", "WBAFR", "FINADV"]) if c]
         lines = []
-        for label, rows, off in (("This log", self.a, 0.0), ("Second log", self.b, self.offset.value())):
+        for label, rows, off in ((self._fname(self.a_path) or "This log", self.a, 0.0),
+                                 (self._fname(self.b_path) or "Second log", self.b, self.offset.value())):
             if not rows:
                 continue
             have = [n for n in names if n in rows[0]]

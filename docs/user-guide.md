@@ -157,10 +157,10 @@ In the **Log** tab's right-hand panel:
 
 ### Analyze tab
 Open any Pentatune CSV or MP Scan `.mpl` log to inspect:
-- **AFR by rpm and boost:** 2D heat map or 3D surface of mean AFR.
+- **AFR by rpm and boost:** 2D heat map or 3D surface of mean AFR. A log that records MAP volts (`MAPV`) but no MAP psi gets MAP derived through the open tune's MAP sensor scale, and BOOST (MAP − BARO) is added either way, so older logs still bin on boost; if a log has no MAP/MAPV, RPM or AFR at all, the summary above the grid says exactly which channel is missing instead of showing a silent blank.
 - **Dyno:** Virtual wheel horsepower and torque from vehicle speed pulls (enter vehicle weight and drag area; great for before/after comparisons).
 - **Histogram:** Bin any channel against any other channel, with optional fuel correction % output ready for **Paste Special > Multiply by %**.
-- **Compare logs:** Overlay two logs aligned on RPM, inspect markers, and click **Compare tunes** if they were recorded as Pull Packs.
+- **Compare logs:** Overlay two logs aligned on RPM, inspect markers, and click **Compare tunes** if they were recorded as Pull Packs. The legend and the stats lines name the actual files; the axis reads "seconds from each log's start (offset +N.NN s)" whenever an offset is applied, the second file is marked "(shifted)" while one is, Auto align reports what it chose ("aligned the second log +12.40 s" - or why it could not), and **Reset offset** puts it back to 0.
 
 ---
 

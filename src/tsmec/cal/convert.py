@@ -191,6 +191,18 @@ def _constants_applied(cal: CalFile, preset: MapSensorPreset) -> bool:
                             for t in ts)
 
 
+def sensor_constants(cal: CalFile) -> tuple[int, int, float] | None:
+    """The tune's MAP sensor (MAPMULT, MAPADD, bar) from its mpmapaxis byte/word
+    tables, or None when it doesn't carry both constants."""
+    mult = add = None
+    for t in cal.tables:
+        if t.mapaxis == "b":
+            mult = t.data[0].value
+        elif t.mapaxis == "w":
+            add = t.data[0].value
+    return (mult, add, cal.map_bar) if mult is not None and add is not None else None
+
+
 def change_map_sensor(cal: CalFile, new_bar: float, sensor: str | None = None) -> list[str]:
     """Rescale every MAP-valued number for a new sensor. Returns warnings.
 

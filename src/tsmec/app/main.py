@@ -146,7 +146,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.settings = _settings()
         self.tune = TuneTab()
         self.log = LogTab(lambda: self.settings.value("asm", ""))
-        self.analyze = AnalyzeTab()
+        self.analyze = AnalyzeTab(lambda: self.tune.cal)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.tune, "Tune")
         self.tabs.addTab(self.log, "Log")

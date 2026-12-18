@@ -227,6 +227,7 @@ class LogTab(QWidget):
         self.last_seen = 0.0     # monotonic time of the last sample, for the status light
         self.last_vals: dict = {}
         self.replay_path = ""
+        self._derived_chans: list = []   # channels load_log derived (ticket 49: MAP from MAPV)
         self._source_kind = "none"       # none | replay | sim | live (ticket 38)
         self._source_name = ""
         self.writer: LogWriter | None = None
@@ -258,7 +259,8 @@ class LogTab(QWidget):
             r = self.rows[i] if self.rows else {}
             t = r.get("t")
             where = f"t={t:.2f}s" if t is not None else f"sample {i + 1}/{len(self.rows)}"
-            return f"Replay of {self._source_name} · {where}"
+            derived = " · MAP derived from MAPV" if "MAP" in self._derived_chans else ""
+            return f"Replay of {self._source_name}{derived} · {where}"
         if self._source_kind in ("sim", "live"):
             age = time.monotonic() - self.last_seen
             if age > STALE_S:
@@ -677,8 +679,14 @@ class LogTab(QWidget):
             QMessageBox.information(self, "Replay", "Stop live logging first.")
             return
         _settings().setValue("last_log", path)
+        bar, mult, add = self.map_bar, None, None
+        if self.cal is not None:            # derive MAP through the open tune's sensor scale
+            from ..cal.convert import sensor_constants
+            k = sensor_constants(self.cal)
+            if k:
+                mult, add, bar = k
         try:
-            _, rows = load_log(path)
+            header, rows = load_log(path, map_bar=bar, mult=mult, add=add)
         except Exception as e:
             QMessageBox.critical(self, "Couldn't read log", str(e))
             return
@@ -686,6 +694,7 @@ class LogTab(QWidget):
             QMessageBox.information(self, "Replay", "That log has no rows.")
             return
         self.rows = rows
+        self._derived_chans = header.get("derived", []) if isinstance(header, dict) else []
         self.replay_path = path
         self._fill_marks(path)
         from .livedata import STORE
@@ -942,8 +951,9 @@ class LogTab(QWidget):
 # ---------------------------------------------------------------- Analyze
 
 class AnalyzeTab(QWidget):
-    def __init__(self):
+    def __init__(self, cal_getter=None):
         super().__init__()
+        self._cal_getter = cal_getter      # the open tune, for the MAP sensor scale (ticket 49)
         lay = QVBoxLayout(self)
         row = QHBoxLayout()
         b = QPushButton("Open log...")
@@ -981,8 +991,15 @@ class AnalyzeTab(QWidget):
             self.load(path)
 
     def load(self, path: str):
+        bar, mult, add = 2.0, None, None
+        cal = self._cal_getter() if self._cal_getter else None
+        if cal is not None:                 # derive MAP through the open tune's sensor scale
+            from ..cal.convert import sensor_constants
+            k = sensor_constants(cal)
+            if k:
+                mult, add, bar = k
         try:
-            header, rows = load_log(path)
+            header, rows = load_log(path, map_bar=bar, mult=mult, add=add)
         except Exception as e:
             QMessageBox.critical(self, "Couldn't read log", str(e))
             return

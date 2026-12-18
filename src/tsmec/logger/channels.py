@@ -166,3 +166,46 @@ SIMULATED = [
             signed_scale=0.5),   # lo/hi unused: signed 0.5 deg a count, like the live ASM channel
     Channel("PkRT", "PeakRec_KnockMax", 0xB4, "deg", 0, 127, 1, 0, 10),
 ]
+
+
+# --- Replay-time channel derivation (ticket 49) --------------------------------------
+# A log recorded with the MAPV volts column but no MAP psi (the 2026-12-15 channel
+# sets) used to leave the analyze grid silently empty: nothing to bin boost on. The
+# volts go through the same sensor scale the ECU and the live path use, so every
+# consumer (analyze grid, histogram, compare channel list) sees the same MAP and
+# BOOST (MAP - BARO) a live session would have shown.
+
+def map_psi_from_volts(v: float, bar: float = 2.0,
+                       mult: int | None = None, add: int | None = None) -> float:
+    """The MAP psi a logged MAPV volt reading stands for, on the app's own scale:
+    the 5 V / 8-bit A/D count (V/5*255, the same conversion
+    emu.replay_check.volts_to_counts applies) fed through the ECU's
+    ConvertMAPVoltsToValue (MAPMULT/MAPADD, cal/convert.py) onto the bar-rated psi
+    scale (bar * 14.5 psi at byte 255). Without constants the MAP channel's linear
+    tag scale stands in: count * bar * 14.5 / 255."""
+    from ..cal.convert import PSI_PER_BAR
+    counts = max(0, min(255, round(v / 5.0 * 255.0)))
+    byte = counts if mult is None or add is None else \
+        min(255, max(0, (counts * (256 + mult) + add) // 256))
+    return byte * bar * PSI_PER_BAR / 255.0
+
+
+def derive_channels(rows: list[dict], bar: float = 2.0,
+                    mult: int | None = None, add: int | None = None) -> list[str]:
+    """Add the replay-time derived channels to log rows, in place: MAP from the MAPV
+    volts column (map_psi_from_volts) when the log has no MAP of its own, and BOOST
+    (MAP - BARO, the live path's _derived definition) whenever it can be computed and
+    isn't recorded already. Returns the derived channel names in order so callers can
+    mark derived-vs-recorded (the source line, the log header)."""
+    derived: list[str] = []
+    if rows and any("MAPV" in r for r in rows) and not any("MAP" in r for r in rows):
+        for r in rows:
+            if "MAPV" in r:
+                r["MAP"] = map_psi_from_volts(r["MAPV"], bar, mult, add)
+        derived.append("MAP")
+    if any("MAP" in r for r in rows) and not any("BOOST" in r for r in rows):
+        for r in rows:
+            if "MAP" in r:
+                r["BOOST"] = r["MAP"] - r.get("BARO", 14.7)
+        derived.append("BOOST")
+    return derived
