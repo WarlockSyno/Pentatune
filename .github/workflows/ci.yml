@@ -22,10 +22,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: pip
+      # self-hosted runners carry their own Python 3.14 (setup-python cannot provision on Debian 12)
           cache-dependency-path: pyproject.toml
       - name: Qt runtime libraries (Linux)
         if: runner.os == 'Linux'
