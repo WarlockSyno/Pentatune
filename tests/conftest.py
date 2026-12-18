@@ -27,7 +27,7 @@ def _force_legacy_inline_hardware_mode(monkeypatch):
 
 
 def pytest_configure(config):
-    global _RUN_TMP
+    global _RUN_TMP, _SYS_TMP
     config.addinivalue_line("markers", "slow: takes minutes; skipped unless --full / TSMEC_FULL=1")
     config.addinivalue_line("markers", "synth_twin(*nodes): this fixture-backed test is covered by the named tests on the \
 synthetic tune (file::test under tests/); deselected, not skipped, when the private fixtures are missing")
@@ -41,9 +41,17 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
         # code under test (onerom, firmware, golden) calls tempfile.mkdtemp() directly; keep that
         # and child processes off /tmp too
         # (a sibling, not inside basetemp: pytest wipes basetemp when it starts using it)
-        global _SYS_TMP
         scratch = _SYS_TMP = root / (_RUN_TMP.name + "-sys")
         scratch.mkdir()
+        os.environ["TMPDIR"] = str(scratch)
+        tempfile.tempdir = str(scratch)
+    elif getattr(config, "workerinput", None) is not None:
+        # a pytest-xdist worker: pytest already gave it a per-worker basetemp (basetemp/popen-gwN),
+        # but the controller's TMPDIR redirect above never ran there — give the worker its own
+        # scratch sibling so code under test that calls tempfile.mkdtemp() directly stays off /tmp too
+        root = Path(os.environ.get("TSMEC_TEST_TMP") or Path.home() / ".cache" / "pentatune" / "pytest")
+        scratch = _SYS_TMP = root / f"{config.workerinput['workerid']}-sys"
+        scratch.mkdir(parents=True, exist_ok=True)
         os.environ["TMPDIR"] = str(scratch)
         tempfile.tempdir = str(scratch)
 
@@ -77,7 +85,10 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #     firmware, ticket 29; the harness logic is covered by test_synth_replay_check.py with an injected emulator run).
 #   214 measured: + tests/test_log_presets.py Idle-preset-vs-real-channel-table (1 fixture-backed skip; ticket 09;
 #     every other test in that file runs on in-code channels, no fixtures).
-CI_SKIP_BUDGET = 217 if sys.platform == "win32" else 214
+#   215 measured: + test_hw_threaded_exit "quit-busy" marked slow (ticket 56; the only newly-slow test that still
+#     runs without fixtures - the other five #56 slow marks skip or deselect without fixtures anyway, so the
+#     count is unchanged for them).
+CI_SKIP_BUDGET = 218 if sys.platform == "win32" else 215
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
@@ -96,6 +107,8 @@ def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:
 
 
 def enforce_skip_budget(session) -> None:
+    if getattr(session.config, "workerinput", None) is not None:
+        return  # a pytest-xdist worker only saw its own subset; the controller counts every worker's skips
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     msg = skip_budget_verdict(len(getattr(reporter, "stats", {}).get("skipped", [])))
     if msg:
@@ -105,6 +118,11 @@ def enforce_skip_budget(session) -> None:
 
 
 def pytest_terminal_summary(terminalreporter):
+    """The twinned-deselected count. Prints in serial runs; under pytest-xdist it stays silent (each
+    worker deselects the whole suite's twins itself, so a per-worker count would repeat and never
+    total honestly) - the same summary gap the suite had before it supported xdist."""
+    if getattr(terminalreporter.config, "workerinput", None) is not None:
+        return
     if _TWINNED:
         terminalreporter.write_line(f"{len(_TWINNED)} fixture-backed tests not run (private fixtures missing); each has a "
                                     f"synthetic twin that runs in a full run (marker synth_twin; a -k or node-id selection may skip it)")
@@ -113,10 +131,12 @@ def pytest_terminal_summary(terminalreporter):
 def pytest_sessionfinish(session, exitstatus):
     enforce_skip_budget(session)
     exitstatus = session.exitstatus
-    # keep the tree when something failed so the files can be inspected
-    if _RUN_TMP is not None and exitstatus == 0:
-        shutil.rmtree(_RUN_TMP, ignore_errors=True)
-        shutil.rmtree(_SYS_TMP, ignore_errors=True)
+    # keep the trees when something failed so the files can be inspected
+    if exitstatus == 0:
+        if _RUN_TMP is not None:
+            shutil.rmtree(_RUN_TMP, ignore_errors=True)
+        if _SYS_TMP is not None:
+            shutil.rmtree(_SYS_TMP, ignore_errors=True)
 
 
 # Fixture-backed tests that have a synthetic twin (marker synth_twin("test_synth_x.py::test_name", ...)) are

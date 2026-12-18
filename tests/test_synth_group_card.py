@@ -10,6 +10,7 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QLabel  # noqa: E402
 
 
 @pytest.fixture
@@ -64,7 +65,10 @@ def test_group_card_lists_child_tables_as_links(window, synth_lf):
     tab.table_shown.connect(shown.append)
     tab.tree.setCurrentItem(grp)               # fires _select
     card = tab.editor.widget()
-    assert isinstance(card, QLabel) and tab.ed is None      # the card is the destination
+
+    card = card.findChild(QLabel)
+
+    assert card is not None and tab.ed is None      # the card is the destination
     assert "Tables" in card.text()
     for cname in kids:
         assert f'href="{cname}"' in card.text()
@@ -85,7 +89,10 @@ def test_group_without_own_tables_says_so_and_names_subgroups(window, synth_lf):
     assert all(grp.child(i).data(0, Qt.UserRole) is None for i in range(grp.childCount()))
     tab.tree.setCurrentItem(grp)
     card = tab.editor.widget()
-    assert isinstance(card, QLabel)
+
+    card = card.findChild(QLabel)
+
+    assert card is not None
     assert "no tables" in card.text().lower()
     assert "Tables" in card.text()             # the sub-group is named
 
@@ -96,6 +103,8 @@ def test_group_card_quality_bar(window, synth_lf):
     tab = w.tune
     tab.tree.setCurrentItem(_pick(tab, "Tables"))
     card = tab.editor.widget()
+    card = card.findChild(QLabel)
+    assert card is not None
     assert card.wordWrap()
     assert card.maximumWidth() < 16777215      # capped, not unbounded
     assert card.toolTip()                      # full description in the tooltip
@@ -121,7 +130,10 @@ def test_group_card_survives_255_char_names_and_html_ish_descriptions(window, tm
     grp = _pick(tab, long_name)
     tab.tree.setCurrentItem(grp)
     card = tab.editor.widget()
-    assert isinstance(card, QLabel)
+
+    card = card.findChild(QLabel)
+
+    assert card is not None
     assert "not markup" in card.text() and "<b>not markup</b>" not in card.text()  # escaped
     assert desc in card.toolTip()
     assert 'href="LONGT"' in card.text()

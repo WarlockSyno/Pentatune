@@ -151,7 +151,8 @@ class MainWindow(DocumentMixin, QMainWindow):
         self.tabs.addTab(self.tune, "Tune")
         self.tabs.addTab(self.log, "Log")
         self.tabs.addTab(self.analyze, "Analyze")
-        self.emu = EmulatorTab(lambda: self.settings.value("asm", ""), lambda: self.tune.cal)
+        self.emu = EmulatorTab(lambda: self.settings.value("asm", ""), lambda: self.tune.cal,
+                               lambda: self.tune.saved)   # ticket 30: the baseline is the saved file
         self.tabs.addTab(self.emu, "Emulator")
         self.setCentralWidget(self.tabs)
         self.log.source_changed.connect(lambda s: self.statusBar().showMessage(s))   # ticket 38: the bar names the data source

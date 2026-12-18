@@ -17,12 +17,28 @@ python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activ
 pip install -e ".[dev]"
 pytest -q            # quick run: skips tests marked slow
 pytest -q --full     # everything (or TSMEC_FULL=1)
+pytest -q -n auto    # the suite on every core (pytest-xdist): the everyday run
+pytest -q -n auto -m "not slow"          # the fast everyday run: everything except the deliberately-slow tests
+pytest -q -n auto --full                 # the complete suite, in parallel
 ruff check .         # lint (minimal rules: F, E9, B006, B008; the code is not auto-formatted)
 pentatune check "path/to/tune.mpt"
 pentatune gui
 ```
 
 On Linux, Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1` if they aren't already installed.
+
+### Parallel runs (pytest-xdist)
+
+`pytest-xdist` is a dev dependency; `pytest -n auto` runs the suite on every core (each worker gets
+its own temp tree and its own `TSMEC_SETTINGS`/`TSMEC_REPORTS` paths — the suite is written so no
+test shares state across workers). The CI skip-budget guard keeps working under `-n auto`: it is
+evaluated once on the controller, never per worker (measured 2026-12-18 on the 16-core dev box: full
+suite `--full -n auto` about 5 minutes, `-m "not slow"` about 1 minute).
+
+The `slow` marker names the deliberately-slow tests (hardware-thread joins that wait out real
+timeouts, emulator near-real-time runs, watchdog grace periods, and the ~220 s hardware-model run):
+`-m "not slow"` deselects them for a fast everyday run; `--full` (or `TSMEC_FULL=1`) keeps them, and
+CI runs the complete suite through `scripts/check_all.py`, whose pytest gate uses `-n auto` too.
 
 ### GUI hardware worker mode
 
@@ -38,7 +54,7 @@ Do not trust a number in a document; measure it:
 
 ```bash
 pytest -q --collect-only | tail -1   # how many tests exist
-time pytest -q -rs                   # passed / skipped summary, wall time on this machine, and why each skip skipped
+time pytest -q -n auto -rs           # passed / skipped summary, wall time on this machine, and why each skip skipped
 ```
 
 With no private fixtures, every test that needs them skips, so a green run with many skips covered less
@@ -47,7 +63,8 @@ With no private fixtures, every test that needs them skips, so a green run with 
 ### Why tests skip on a full-fixture machine (measured)
 
 `pytest -q -rs` with all six private fixtures in `TSMEC_FIXTURES` and nothing else set, Windows 11, Python 3.12,
-PySide6 offscreen, v0.1.0 plus the CLI fixes: **1654 passed, 21 skipped**. Every skip is intended; none is a
+PySide6 offscreen, v0.1.0 plus the CLI fixes: **1654 passed, 21 skipped** (21 → 27 since ticket 56 added five
+slow marks; only the slow row below changed). Every skip is intended; none is a
 Windows path or fixture-discovery problem.
 
 | Skips | Reason | Run them with |
@@ -55,12 +72,12 @@ Windows path or fixture-discovery problem.
 | 6 | `TSMEC_LOG` not set: no real car log on this machine (`test_analysis_real_log.py`) | point `TSMEC_LOG` at a real log |
 | 6 | `TSMEC_GOLDEN` not set: the four archived third-party calibrations are private (`test_golden.py`) | point `TSMEC_GOLDEN` at the archive |
 | 4 | ASxxxx (`as6811`/`aslink`) not on PATH: `test_asm6811` (1), `test_asxxxx_warnings` (2), `test_golden` parity (1) | install ASxxxx, see below |
-| 2 | slow tests, opt-in (`test_hardware_model`, `test_scenarios`) | `--full` or `TSMEC_FULL=1` |
+| 8 | slow tests, opt-in (`test_hardware_model` 1, `test_scenarios` 3, `test_diffharness` 1, `test_replay_check` 2, `test_hw_threaded_exit` quit-busy 1; ticket 56 added the last seven) | `--full` or `TSMEC_FULL=1` |
 | 2 | Windows only: `subprocess.run` itself waits for a grandchild that holds the pipes after a kill (`test_proc_cancel`) | cannot run on Windows by design |
 | 1 | POSIX only: directory fsync (`test_review_leftovers`) | run on Linux/macOS |
 
-Linux (CachyOS, Python 3.14, ASxxxx installed) skips 18 on the same footing: the 6 real-log, 7 golden-set (the
-parity test skips there for `TSMEC_GOLDEN`, not for ASxxxx) and 2 slow skips, plus 3 Windows file-locking tests
+Linux (CachyOS, Python 3.14, ASxxxx installed) skips 24 on the same footing: the 6 real-log, 7 golden-set (the
+parity test skips there for `TSMEC_GOLDEN`, not for ASxxxx) and 8 slow skips, plus 3 Windows file-locking tests
 (`test_windows_paths`) that only run on Windows. CI cannot see the fixtures, so the budget guard above
 (`CI_SKIP_BUDGET`) is what makes a new skip visible there; the reasons table is the thing to re-measure with `-rs` when that number moves.
 

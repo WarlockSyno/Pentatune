@@ -213,6 +213,7 @@ def _decel_checks(result):
     return first
 
 
+@pytest.mark.slow      # near-real-time decel run, ~30 s even with the preset (#56)
 @needs_asm
 def test_decel_fuel_cut_engages_with_preset_running_time(fw, scs):
     """Decel: closed throttle, hot coolant, near-zero road speed, rpm well
@@ -231,6 +232,7 @@ def test_decel_fuel_cut_engages_unassisted(fw, scs):
     _decel_checks(result)
 
 
+@pytest.mark.slow      # two more near-real-time scenario runs to write the summary from (#56)
 @needs_asm
 def test_summary_no_longer_lists_the_two_gaps_as_unreachable(fw, scs, tmp_path):
     """The report says what each of the two former gaps now does."""

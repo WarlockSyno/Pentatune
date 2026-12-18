@@ -56,7 +56,7 @@ You can skip any step and change these settings anytime from **File > Setup assi
 - **Tune:** Browse and edit every table, computed view, and firmware feature page.
 - **Log:** Live gauges, strip charts, recording to CSV, log replay, safety alarms, and auto-tune panels (Fuel, Boost, Knock, Learned values).
 - **Analyze:** Open saved logs (`.csv` or MP Scan `.mpl`) for an AFR heat map, Virtual Dyno, custom Histograms, and side-by-side Log Comparison.
-- **Emulator (Advanced mode):** Assemble your tune into the firmware and run the ECU's own routines on a built-in 68HC11 emulator to verify spark advance and behaviour before running on the car.
+- **Emulator (Advanced mode):** Assemble your tune into the firmware and run the ECU's own code on a built-in 68HC11 emulator. The **Outputs** screen computes emulated spark advance and fuel pulse width over an rpm x MAP grid behind a **Compute** button (a few minutes on the real tune; progress bar and Cancel; results are marked stale when you edit the tune or move a slider and **Compute** refreshes them). Move one operating point over the tables by hand (RPM / MAP) or play and scrub a scripted drive cycle with the strip charts following the playhead; sliders set Max boost (applied to a COPY of the tune, never the open one), O2 feedback trim and Knock retard (RAM inputs). The modified tune is compared against the saved file with green/red per-cell deltas and a delta readout at the operating point. A permanent banner on the tab says it plainly: *"Emulated output from the firmware's own code on a software model of the ECU. It can differ from the real car. Do not use it as proof a tune is safe."* Only outputs the accuracy harness has compared against the car (spark advance, fuel pulse width) are shown as numbers; wastegate duty and dwell are labelled **unvalidated**. **Advanced** keeps the older Spark check and the routine-level runner.
 
 ### Panels (View menu)
 - **Live gauges (View > Show live gauges):** A live gauge strip, and **Go > Follow the ECU** opens the fuel or spark table the ECU is currently using with the live cursor on it.
@@ -90,10 +90,11 @@ Toggle **View > Advanced mode** if you want a simpler workspace. Simple mode hid
 
 ### Finding tables fast
 - Press **`Ctrl+F`** to filter the table tree by short name (`WOTMAP`), plain-English name ("Full throttle spark"), or description. The search also finds the tables in the hidden calculated-tables group (below).
-- Press **`Ctrl+K`** to open the **Command Palette** and jump to any table, computed view, feature page, or menu command.
+- Press **`Ctrl+K`** to open the **Command Palette** and jump to any table, computed view, feature page, or menu command. The palette opens as its own bordered panel (in both the light and dark theme) with the highlighted row shown in the theme's accent colour; a search that matches nothing says "No matching commands".
 - Press **`F1`** (or **Help > Table help pane**) to open a side pane that follows whichever table you select, showing its full firmware-traced description, units/resolution, related tables, and the firmware ASM lines behind it.
 - Press **`Ctrl+P`** to pin a table in a side tab next to the main editor for easy comparison.
 - The MPTune-era **"99 - Calculated Tables" group is hidden by default** (the Computed views branch at the top of the tree already shows the same numbers assembled). Right-click anywhere in the table tree and tick **Show the tune's calculated-tables group** to bring it back — Pentatune remembers that choice. Searching still finds those tables either way.
+- **Fix a group's description without touching the tune:** clicking a group shows a folder-overview card with an **Edit description...** button. Some tunes carry garbage there (formula fragments like `Starting fuel lookups. ATOFF*4))*4` saved by old MPTune versions). The editor shows a live character counter (200-character cap) and **Save** stores your text in `<tune>.descriptions.yaml` next to the tune — the .mpt is never written. **Reset to the tune's text** restores the original, and your descriptions are shown again every time you reopen the tune.
 
 ### Editing curves and grids
 - **Drag points** up or down directly on a curve plot, or type values into the grid.

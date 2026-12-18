@@ -83,6 +83,7 @@ def limp_idle_log(path: Path, channels: dict) -> Path:
                         "test_synth_replay_check.py::test_both_in_limp_in_compares_and_stays_valid",
                         "test_synth_replay_check.py::test_exactly_one_side_in_limp_in_stays_invalid",
                         "test_synth_replay_check.py::test_the_default_run_is_long_enough_to_settle")
+@pytest.mark.slow      # a near-real-time emulator replay of the real idle log, ~30 s (#56)
 def test_replay_of_a_limp_in_idle_log_compares_anyway(replay_fw, replay_channels,
                                                       replay_idle, tmp_path):
     """The car's idle log IS in the MapStuck limp-in (logged MAP at the 32-count
@@ -137,6 +138,7 @@ def test_av_map_columns_exist_and_replay_as_stimulus(replay_channels, tmp_path):
 @pytest.mark.synth_twin("test_synth_replay_check.py::test_replay_idle_builder_uses_the_real_distributor_and_constant_stimulus",
                         "test_synth_replay_check.py::test_replay_idle_builder_keeps_a_logged_tps_above_the_minimum")
 @pytest.mark.needs_fixtures("T-SMEC_v19.asm", "car_3bar.mpt")
+@pytest.mark.slow      # a near-real-time replay driving the real image to idle, ~20 s (#56)
 def test_replay_idle_drives_the_real_firmware_to_the_trace_note_idle(replay_fw):
     """The ticket-28 trace note's smallest working stimulus, through the
     replay_idle builder, on the real image: map 33 (the car's limp-in 32),

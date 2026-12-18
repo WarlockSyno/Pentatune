@@ -142,6 +142,8 @@ def spark_branch(fw):
 
 
 # ---------------------------------------------------------------- 1: no false positives
+# deliberately slow: every seeded random state plus all ten scenarios, near real time (~60 s) (#56)
+@pytest.mark.slow
 @needs_asm
 def test_unchanged_code_matches_on_every_seed_and_every_scenario_state(fw, scs):
     """fw vs fw (the identical candidate) must compare equal on every

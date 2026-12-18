@@ -6,13 +6,15 @@ from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QGraphicsDropShadowEffect,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMainWindow, QMenu, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from ..cal import names
 from ..cal.diff import diff
 from ..cal.parser import CalFile
+from . import theme
 
 
 # ---------------------------------------------------------------- command palette
@@ -87,8 +89,10 @@ class CommandPalette(QDialog):
     def __init__(self, parent, commands: Callable[[], list[Command]]):
         super().__init__(parent, Qt.Popup)
         self.commands = commands
+        self.setObjectName(theme.POPUP_OBJECT_NAME)
         self.setMinimumWidth(640)
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
         self.edit = QLineEdit(placeholderText="Type a table, feature or command (e.g. fan off, injectors, dark)")
         self.list = QListWidget()
         self.list.setMinimumHeight(360)
@@ -99,9 +103,20 @@ class CommandPalette(QDialog):
         self.list.itemActivated.connect(lambda _: self.run_current())
         self.edit.installEventFilter(self)
         self._all: list[Command] = []
+        self.apply_theme()
+        shadow = QGraphicsDropShadowEffect(self)   # subtle lift; kept even where the platform
+        shadow.setBlurRadius(24)                   # composites popups without it
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 90))
+        self.setGraphicsEffect(shadow)
+
+    def apply_theme(self):
+        """Re-read the popup stylesheet from the current theme (called on open, so a dark/light flip shows)."""
+        self.setStyleSheet(theme.popup_qss())
 
     def open_palette(self):
         self._all = self.commands()
+        self.apply_theme()
         self.edit.clear()
         self._fill("")
         p = self.parentWidget()
@@ -119,7 +134,11 @@ class CommandPalette(QDialog):
             if c.detail == "unused":
                 it.setForeground(QColor("#999"))
             self.list.addItem(it)
-        if self.list.count():
+        if not self.list.count() and text.strip():
+            none = QListWidgetItem("No matching commands")
+            none.setFlags(Qt.NoItemFlags)          # a placeholder, not a runnable row
+            self.list.addItem(none)
+        if self.list.count() and self.list.item(0).data(Qt.UserRole) is not None:
             self.list.setCurrentRow(0)
 
     def eventFilter(self, obj, ev):
@@ -133,7 +152,9 @@ class CommandPalette(QDialog):
         it = self.list.currentItem()
         if not it:
             return
-        cmd: Command = it.data(Qt.UserRole)
+        cmd: Command | None = it.data(Qt.UserRole)
+        if cmd is None:                            # the "No matching commands" placeholder row
+            return
         self.hide()
         cmd.run()
 

@@ -32,6 +32,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       - run: pip install -e ".[dev,build]"
       # ruff runs as the first gate of scripts/check_all.py; no separate lint step (#36)
+      # check_all's pytest gate runs the full suite under pytest-xdist (-n auto, from the dev extras) on both OSes (#56)
       - run: python scripts/check_all.py
         env:
           QT_QPA_PLATFORM: offscreen

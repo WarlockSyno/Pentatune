@@ -7,11 +7,15 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFontMetrics, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QPushButton,
                                QScrollArea, QSplitter, QStyle, QTabWidget, QTableWidget, QTableWidgetItem,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..cal import meta, names
+from ..cal.descstore import CAP as DESC_CAP
+from ..cal.descstore import clean as clean_description
+from ..cal.descstore import (load_overrides, reset_override, save_override)
 from ..cal.diff import describe, diff
 from ..cal.parser import CalFile
 from ..checks.rules import run_all
@@ -31,6 +35,41 @@ def is_calculated_group_path(component: str) -> bool:
     """True when a group path component is (or ends with) the calculated-tables group."""
     norm = component.replace(" ", "_").lower()
     return norm == CALCULATED_TABLES_PATH.lower() or norm.endswith("_" + CALCULATED_TABLES_PATH.lower())
+
+
+class GroupDescriptionDialog(QDialog):
+    """A small editor for a group's description (#47): live character counter against the cap,
+    Save disabled past it, Cancel/Esc leaves everything alone. The text is stored OUTSIDE the
+    tune by the caller; this dialog only edits and counts."""
+    def __init__(self, parent, text: str, gpath: str):
+        super().__init__(parent)
+        self.setWindowTitle("Edit group description")
+        self.setMinimumWidth(480)
+        lay = QVBoxLayout(self)
+        hint = QLabel("Shown on the card for this group. Saved next to your tune, not in it.")
+        hint.setWordWrap(True)
+        hint.setToolTip(gpath)                  # the full group path; the label wraps
+        lay.addWidget(hint)
+        self.edit = QPlainTextEdit(clean_description(text))
+        self.edit.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        lay.addWidget(self.edit)
+        self.counter = QLabel()
+        lay.addWidget(self.counter)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.save_btn = buttons.button(QDialogButtonBox.Save)
+        lay.addWidget(buttons)
+        self.edit.textChanged.connect(self._update_counter)
+        self._update_counter()
+
+    def text(self) -> str:
+        return self.edit.toPlainText()
+
+    def _update_counter(self):
+        n = len(self.text())
+        self.counter.setText(f"{n} / {DESC_CAP} characters")
+        self.save_btn.setEnabled(n <= DESC_CAP)
 
 
 class TuneTab(QWidget):
@@ -93,6 +132,7 @@ class TuneTab(QWidget):
         self.ost_values: dict | None = None  # what the connected Ostrich holds, per table (None: not connected)
         self.bin_values: dict | None = None  # the last BIN built or written, per table
         self._calc_names: set[str] = set()   # tables under the calculated-tables group (#54)
+        self.desc_overrides: dict[str, str] = {}   # group-description overrides (#47), outside the tune
         pm = QPixmap(10, 10)
         pm.fill(QColor("#f2994a"))
         self._dot = QIcon(pm)
@@ -128,6 +168,7 @@ class TuneTab(QWidget):
         self.cal = cal
         self.dirty = dirty
         self.groups = meta.group_descriptions(cal)
+        self.desc_overrides = load_overrides(cal.path)
         self.tree.clear()
         self.items.clear()
         groups: dict[tuple, QTreeWidgetItem] = {}
@@ -139,7 +180,8 @@ class TuneTab(QWidget):
                     groups[key] = QTreeWidgetItem(parent, [t.path[depth]])
                     groups[key].setFirstColumnSpanned(True)
                     gpath = "\\".join(t.path[:depth + 1]).replace(" ", "_") + "\\"
-                    desc = self.groups.get(gpath) or self.groups.get(gpath.replace("_", " "))
+                    groups[key].setData(0, Qt.UserRole + 2, gpath)   # the override key (#47)
+                    desc = meta.effective_group_description(gpath, self.groups, self.desc_overrides)
                     if desc:
                         groups[key].setToolTip(0, desc)
                         groups[key].setData(0, Qt.UserRole + 1, desc)
@@ -599,8 +641,66 @@ class TuneTab(QWidget):
         lab.setMaximumWidth(640)
         lab.setTextInteractionFlags(Qt.TextBrowserInteraction)
         lab.linkActivated.connect(self.show_table)
-        self.editor.setWidget(lab)
+        wrap = QWidget()                        # the card plus its description affordances (#47)
+        lay = QVBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(lab)
+        row = QHBoxLayout()
+        edit_btn = QPushButton("Edit description...")
+        edit_btn.setToolTip("Rewrite this group's description. Saved next to the tune, never in it.")
+        edit_btn.clicked.connect(lambda: self._edit_group_description(cur))
+        row.addWidget(edit_btn)
+        reset_btn = QPushButton("Reset to the tune's text")
+        reset_btn.setToolTip("Drop your saved description: the tune's own description shows again.")
+        reset_btn.setVisible(bool(cur.data(0, Qt.UserRole + 2) in getattr(self, "desc_overrides", {})))
+        reset_btn.clicked.connect(lambda: self._reset_group_description(cur))
+        row.addWidget(reset_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        self.editor.setWidget(wrap)
         self.ed = None
+
+    def _desc_key(self, cur) -> str:
+        """The canonical group path used as the override key (set on every group node in set_cal)."""
+        return cur.data(0, Qt.UserRole + 2) or ""
+
+    def _apply_group_description(self, cur, text: str):
+        """Save a cleaned description OUTSIDE the tune (<tune>.descriptions.yaml) and refresh the
+        card and the tree row. The .mpt itself is never written, and the dirty marker is untouched
+        (nothing in the tune changed)."""
+        if not self.cal:
+            return
+        key = self._desc_key(cur)
+        text = save_override(self.cal.path, key, text)
+        self.desc_overrides[key] = text
+        cur.setData(0, Qt.UserRole + 1, text)
+        cur.setToolTip(0, text)
+        self._open_group(cur)
+
+    def _reset_group_description(self, cur):
+        """Remove the override (both stores): the tune's own description is the default again."""
+        if not self.cal:
+            return
+        key = self._desc_key(cur)
+        reset_override(self.cal.path, key)
+        self.desc_overrides.pop(key, None)
+        desc = meta.effective_group_description(key, self.groups)
+        cur.setData(0, Qt.UserRole + 1, desc or None)
+        cur.setToolTip(0, desc)
+        self._open_group(cur)
+
+    def _edit_group_description(self, cur):
+        """The small description editor (pencil on the group card): live counter against the cap,
+        Save/Cancel; Cancel and Esc leave everything alone."""
+        if not self.cal:
+            return
+        key = self._desc_key(cur)
+        dlg = GroupDescriptionDialog(self, self.desc_overrides.get(key, cur.data(0, Qt.UserRole + 1) or ""),
+                                     key)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self._apply_group_description(cur, dlg.text())
 
     def refresh_all(self):
         """After a whole-tune change (conversion, undo of one): every summary and the open editor."""

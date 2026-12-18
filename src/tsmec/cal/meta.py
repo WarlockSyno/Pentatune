@@ -61,6 +61,16 @@ def group_descriptions(cal: CalFile) -> dict[str, str]:
         i = blk[1] + 1
 
 
+def effective_group_description(path: str, descriptions: dict[str, str],
+                                overrides: dict[str, str] | None = None) -> str:
+    """What a group page shows: an override stored OUTSIDE the tune (descstore) wins; then the
+    tune's own ;mpgroup text, spelled with underscores or spaces; otherwise ''. An override
+    explicitly saved blank wins too - blanking garbage is a legitimate fix."""
+    if overrides is not None and path in overrides:
+        return overrides[path]
+    return descriptions.get(path) or descriptions.get(path.replace("_", " "), "")
+
+
 def _codes(cal: CalFile, key: str) -> list[tuple[int, str]]:
     t = cal.by_name.get(MODEL_TABLE)
     if not t:

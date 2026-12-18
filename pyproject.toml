@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "coverage>=7,<8", "ruff>=0.4,<1"]
+dev = ["pytest>=8,<10", "pytest-xdist>=3.6,<4", "coverage>=7,<8", "ruff>=0.4,<1"]
 # Only for building the installers and bundles (PyInstaller). Release builds install the exact versions in
 # packaging/requirements-release.txt instead; see docs/development.md, "Pinned release builds".
 build = ["pyinstaller>=6.3,<7"]

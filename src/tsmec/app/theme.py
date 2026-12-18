@@ -120,3 +120,45 @@ def text_on(color: QColor | str) -> QColor:
     L = _luminance(QColor(color))
     # contrast vs black (L+.05)/.05, vs white 1.05/(L+.05); equal at L ~ 0.179
     return QColor("#000000") if L > 0.179 else QColor("#ffffff")
+
+
+# Ticket 48: pop-up containers (the command palette is a Qt.Popup QDialog) had no styling of their
+# own, so in the dark theme the palette's background was near-identical to the window behind it and
+# its extent was readable only from its text. popup_colors() derives an elevated sheet from the
+# theme palette; popup_qss() builds the container's stylesheet from it (1 px border, rounded
+# corners, and obvious hover/selection rows for the result list).
+POPUP_OBJECT_NAME = "commandPalette"
+
+
+def popup_colors(mode: str | None = None) -> dict[str, QColor]:
+    """Colours a pop-up container is built from: bg, border, hover, selected, text (for tests and the QSS)."""
+    m = resolve(mode)
+    pal = _palette(m)
+    R = QPalette.ColorRole
+    win, base = pal.color(R.Window), pal.color(R.Base)
+    accent = QColor(_COLORS[m]["accent"])
+    if m == "light":
+        bg = base                                   # white sheet above the grey window
+    else:
+        bg = _mix(win, pal.color(R.Light), 0.5)     # lifted above the window in the dark theme
+    hover = _mix(bg, accent, 0.14)
+    selected = _mix(bg, accent, 0.32)
+    return {"bg": bg, "border": pal.color(R.Mid), "hover": hover, "selected": selected,
+            "selected_text": text_on(selected), "text": pal.color(R.Text),
+            "field": base, "window": QColor(win)}
+
+
+def popup_qss(mode: str | None = None) -> str:
+    """Stylesheet for the command palette pop-up: a bordered, elevated container in either theme."""
+    c = popup_colors(mode)
+    return f"""
+    QDialog#{POPUP_OBJECT_NAME} {{ background: {c['bg'].name()};
+        border: 1px solid {c['border'].name()}; border-radius: 8px; }}
+    QDialog#{POPUP_OBJECT_NAME} QLineEdit {{ background: {c['field'].name()};
+        border: 1px solid {c['border'].name()}; border-radius: 6px; padding: 5px 8px; }}
+    QDialog#{POPUP_OBJECT_NAME} QListWidget {{ background: transparent; border: none; }}
+    QDialog#{POPUP_OBJECT_NAME} QListWidget::item {{ padding: 4px 8px; border-radius: 5px; }}
+    QDialog#{POPUP_OBJECT_NAME} QListWidget::item:hover {{ background: {c['hover'].name()}; }}
+    QDialog#{POPUP_OBJECT_NAME} QListWidget::item:selected {{ background: {c['selected'].name()};
+        color: {c['selected_text'].name()}; }}
+    """
