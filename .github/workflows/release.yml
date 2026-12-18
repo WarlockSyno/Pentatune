@@ -89,8 +89,10 @@ jobs:
         run: |
           $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
           if (-not $iscc) {
-            $p = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            if (-not (Test-Path $p)) { choco install innosetup --version=6.7.1 -y --no-progress; }
+            # self-hosted runner carries Inno Setup 7 (upstream dropped the 6.x exes); hosted fallback kept for parity
+            $p = "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+            if (-not (Test-Path $p)) { $p = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"; }
+            if (-not (Test-Path $p)) { choco install innosetup --version=6.7.1 -y --no-progress; $p = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"; }
             $iscc = $p
           } else { $iscc = $iscc.Source }
           Write-Host "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion) at $iscc"
