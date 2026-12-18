@@ -127,7 +127,8 @@ def test_golden_runs_only_when_the_folder_exists(tmp_path):
 
 
 def test_override_forces_a_skipped_gate_to_run(tmp_path):
-    ov = CA.parse_overrides([f"ratchet={PY} -c pass"])
+    # quote the path: sys.executable on Windows usually contains spaces ("C:\Program Files\...")
+    ov = CA.parse_overrides([f'ratchet="{PY}" -c pass'])
     g = by_name(CA.build_gates({"TSMEC_FIXTURES": str(tmp_path)}, overrides=ov))["ratchet"]
     assert g.skip_reason is None and g.cmd[0] == PY
     with pytest.raises(SystemExit):
