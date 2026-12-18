@@ -64,7 +64,7 @@ class UnsavedChangesDialog(QDialog):
         super().__init__(parent)
         self.chosen = "cancel"
         self.setWindowTitle("Unsaved changes")
-        self.setMaximumWidth(PROMPT_MAX_WIDTH)
+        self.setFixedWidth(PROMPT_MAX_WIDTH)   # hard cap: min AND max, so wide system fonts (Windows) cannot push past it
         self.setMaximumHeight(PROMPT_MAX_HEIGHT)
         tune = parent.tune
         cal = tune.cal
