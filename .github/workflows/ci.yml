@@ -23,7 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # self-hosted runners carry their own Python 3.14 (setup-python cannot provision on Debian 12)
-          cache-dependency-path: pyproject.toml
       - name: Qt runtime libraries (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
