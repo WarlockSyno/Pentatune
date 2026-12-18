@@ -6,7 +6,7 @@
 
 Gates, in order:
   ruff      lint with the minimal rule set in pyproject.toml (F, E9, B006, B008; no formatting)
-  pytest    the test suite (quick run; the ratchet gate runs the slow test)
+  pytest    the test suite (quick run, under pytest-xdist -n auto; the ratchet gate runs the slow test)
   lint      shared-state lint vs src/tsmec/emu/lint_baseline*.json (python -m tsmec.emu.lint)
   budgets   scenario runner loop-time / stack / ROM-layout budgets (python -m tsmec.emu.scenarios)
   ratchet   per-module coverage floors (scripts/check_coverage.py); needs all five fixtures
@@ -111,6 +111,19 @@ def ruff_command() -> tuple[list[str] | None, str | None]:
     return None, 'ruff is not installed (pip install -e ".[dev]")'
 
 
+def pytest_command(py: str) -> list[str]:
+    """The suite runs under pytest-xdist (-n auto, every core; ticket 56) when xdist is installed -
+    it is in the dev extras. Without it (a bare pytest install), fall back to the serial run so the
+    gate still works; the tests themselves are worker-agnostic either way.
+
+    xdist is POSIX-only here: on Windows the CI run hung for hours inside worker
+    spawn (seen on the 2026-12-18 run of 0e4aeae), so Windows CI keeps the serial
+    run - same tests, same coverage, just slower."""
+    if importlib.util.find_spec("xdist") is not None and os.name == "posix":
+        return [py, "-m", "pytest", "-q", "-n", "auto"]
+    return [py, "-m", "pytest", "-q"]
+
+
 def build_gates(env: dict[str, str], *, quick: bool = False, root: Path = ROOT,
                 outdir: Path | None = None, overrides: dict[str, list[str]] | None = None
                 ) -> list[Gate]:
@@ -128,7 +141,7 @@ def build_gates(env: dict[str, str], *, quick: bool = False, root: Path = ROOT,
     ruff_cmd, ruff_skip = ruff_command()
     gates = [
         Gate("ruff", ruff_cmd, ruff_skip, "ruff check (F, E9, B006, B008)"),
-        Gate("pytest", [py, "-m", "pytest", "-q"], None, "test suite (quick run)"),
+        Gate("pytest", pytest_command(py), None, "test suite (quick run, pytest-xdist -n auto)"),
         Gate("lint", [py, "-m", "tsmec.emu.lint", str(asm), str(cal)], need(miss_pair),
              "shared-state lint baseline"),
         Gate("budgets", [py, "-m", "tsmec.emu.scenarios", "--outdir", str(out)], need(miss_pair),
