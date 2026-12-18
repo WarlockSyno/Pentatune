@@ -4,6 +4,7 @@ unsaved-changes prompt names the tune, lists what changed since the last save, a
 failure path. Pure synthetic/offscreen tests: no private fixtures.
 """
 import os
+from pathlib import Path
 
 import pytest
 
@@ -71,9 +72,11 @@ def test_save_without_note_gets_a_synthesized_row_description(window, synth_lf):
     dlg = HistoryDialog(w, w.tune.cal)
     assert dlg.list.count() == 3  # the two saves plus the "before save" copy of the file
     assert "2 tables changed" in dlg.detail.text(), dlg.detail.text()
-    assert "LOWBST 1 cell" in dlg.detail.text() and "FANTMP1 1 cell" in dlg.detail.text()
+    assert "LOWBST 1 cell" in dlg.detail.toolTip() and "FANTMP1 1 cell" in dlg.detail.toolTip()
+    # the label elides by pixel width and Windows fonts run wider than the Linux CI's, so the
+    # full summary is asserted on the tooltip (the elision contract), the prefix on the label
     assert "save" in dlg.detail.text()
-    assert dlg.detail.toolTip() == dlg.detail.text()          # full text in the tooltip
+    assert len(dlg.detail.toolTip()) >= len(dlg.detail.text())
     assert "2 tables changed" in dlg.list.item(0).text()      # the row itself carries it too
     dlg.close()
 
@@ -166,9 +169,10 @@ def test_prompt_names_the_file_and_lists_changed_tables(window, synth_lf):
     assert synth_lf.name in dlg.name_label.text()
     assert dlg.name_label.toolTip() == synth_lf.name
     assert len(dlg.rows) == 1
-    assert "MPSHFT" in dlg.rows[0].text() and "→" in dlg.rows[0].text()
-    assert "13.7" in dlg.rows[0].text()                      # the grid's engineering value
-    assert dlg.rows[0].toolTip() == dlg.rows[0].text()
+    assert "MPSHFT" in dlg.rows[0].text()                     # the table name survives every elision
+    assert "→" in dlg.rows[0].toolTip()                     # full row text in the tooltip
+    assert "13.7" in dlg.rows[0].toolTip()                   # the grid's engineering value
+    assert len(dlg.rows[0].toolTip()) >= len(dlg.rows[0].text())
     assert "History" in dlg.snapshot_line.text()
     assert dlg.save_btn.text() == "Save"
     assert not dlg.save_as_btn.isVisibleTo(dlg)
@@ -265,7 +269,10 @@ def _long_tune(tmp_path, name: str):
                          lname=("X" * 100 if i == 0 else f"Extra table {i}"))
             for i in range(13)]
     tables = synth.default_tables() + xtra
-    return synth.write_synth_mpt(tmp_path / name, synth.LF, tables=tables)
+    out = tmp_path / name
+    if os.name == "nt" and len(str(out)) >= 240:
+        out = Path("\\\\?\\" + str(out))   # extended-length prefix: a 255-char name beats MAX_PATH
+    return synth.write_synth_mpt(out, synth.LF, tables=tables)
 
 
 def _edit_40(w):
