@@ -7,6 +7,11 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-18
+
+### Fixed
+- **Check for updates now works.** The updater checked only this (private) repository, which answers 404 to every unauthenticated request, so installed clients always saw "no published release was found on GitHub yet" (ticket 59). It now falls back to the public releases mirror, [WarlockSyno/Pentatune-Releases](https://github.com/WarlockSyno/Pentatune-Releases), where the download binaries live - still plain unauthenticated requests, no tokens, no telemetry. Release-page links from the mirror are accepted too. Note: installs of 0.1.2 and older still only know the private repository and need one manual update to 0.1.4 (or newer) before the fix reaches them.
+
 ## [0.1.3] - 2026-12-18
 
 ### Added
