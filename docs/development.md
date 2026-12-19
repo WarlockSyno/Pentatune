@@ -213,8 +213,8 @@ modules, and `--report FILE` re-checks a saved coverage json without re-running.
 ## Cutting a release
 
 Releases are built by `.github/workflows/release.yml`. Pushing a tag builds every package and
-creates a **draft** GitHub release for you to review and publish. The repo is private, so only
-you can see it.
+creates a **draft** GitHub release for you to review and publish. Draft releases are only
+visible to you (and other maintainers) until you publish them.
 
 ```bash
 # 1. set __version__ in src/tsmec/__init__.py (the only place; pyproject.toml reads it), set the newest

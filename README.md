@@ -10,6 +10,19 @@
 Pentatune is a desktop tuning suite for the Dodge SMEC (T-SMEC) turbo ECU, for Windows and Linux. Open a tune, see every table as a heat map or 3D surface, build a BIN, and log and tune live.
 
 <p align="center">
+  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-0.1.4-0078D6?style=for-the-badge&logo=windows" alt="Download for Windows"></a>
+  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Linux-0.1.4-771910?style=for-the-badge&logo=linux" alt="Download for Linux"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/github/v/release/WarlockSyno/Pentatune?label=latest&style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/WarlockSyno/Pentatune/releases"><img src="https://img.shields.io/github/downloads/WarlockSyno/Pentatune/total?label=downloads&style=flat-square" alt="Downloads"></a>
+  <a href="https://github.com/WarlockSyno/Pentatune/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WarlockSyno/Pentatune/ci.yml?branch=main&label=CI&style=flat-square" alt="CI status"></a>
+  <a href="docs/user-guide.md"><img src="https://img.shields.io/badge/docs-user%20guide-2ea44f?style=flat-square" alt="User guide"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-blue?style=flat-square" alt="Platforms">
+</p>
+
+<p align="center">
   <img src="docs/images/screenshot.png" width="900" alt="Pentatune showing the full-throttle total timing surface in 3D">
 </p>
 

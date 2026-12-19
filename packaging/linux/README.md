@@ -64,7 +64,7 @@ flathub runtime reachable) and uninstalls it on exit.
   2.35) works in both packages. Always build the folder on the oldest target.
   For the same reason a locally built AppImage proves the mechanics, not
   portability to old distributions.
-- **AppStream.** appimagetool's built-in validator also checks that URLs are
-  reachable, which fails for a private repository, so build-appimage.sh passes
+- **AppStream.** appimagetool's built-in validator also performs network checks against
+  GitHub, which an offline build cannot satisfy, so build-appimage.sh passes
   `--no-appstream` and runs `appstreamcli validate --no-net` itself when
   appstreamcli is installed.
