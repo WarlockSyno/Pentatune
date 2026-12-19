@@ -7,6 +7,15 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-19
+
+### Fixed
+- Clicking the "Computed views" root row in the tune tree no longer crashes the app with "KeyError: 'views:parent'" (ticket 60) - it is a category header, so selecting it now does nothing.
+- The crash dialog no longer claims a report was saved when it wasn't: the report is verified on disk after writing, and a failed save now says so honestly instead of staying silent.
+
+### Changed
+- README: download buttons and status badges under the description; docs updated for the repository now being public.
+
 ## [0.1.4] - 2026-12-18
 
 ### Fixed
