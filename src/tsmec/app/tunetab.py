@@ -611,10 +611,14 @@ class TuneTab(QWidget):
             self._open_view(name[5:])
         elif name and name.startswith("feature:"):
             self._open_feature(name[8:])
-        elif name:
+        elif name and not name.startswith("views:"):
             self._open_editor(name)
-        elif cur:
+        elif cur and not name:
             self._open_group(cur)
+        # else: a "views:" key that names no view - only the "Computed views" ROOT carries one
+        # ("views:parent", windows-smoke #60). It is a category header, not a destination: other
+        # containers (group rows, no UserRole key) open their overview card, but the root has no
+        # card of its own, so selecting it is a no-op - it must never reach _open_editor.
 
     def _open_group(self, cur):
         """A group (folder) node: an overview card, not a dead end (windows-smoke #43). The card is
