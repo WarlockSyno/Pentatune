@@ -695,8 +695,9 @@ class MainWindow(DocumentMixin, QMainWindow):
             box.setIcon(QMessageBox.Icon.Information)
             box.setWindowTitle(f"{APP_NAME} update available")
             box.setText(text)
-            if result.html_url.startswith(f"https://github.com/{updatecheck.REPO_SLUG}/"):
-                # Only ever the project's own release page; the URL comes from the network, so gate it.
+            if updatecheck.is_project_release_url(result.html_url):
+                # Only ever the project's own release page (source repo or releases mirror);
+                # the URL comes from the network, so gate it.
                 open_btn = box.addButton("Open release page", QMessageBox.ButtonRole.ActionRole)
                 open_btn.clicked.connect(lambda _checked=False, url=result.html_url: self._open_release_page(url))
             box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
@@ -713,7 +714,7 @@ class MainWindow(DocumentMixin, QMainWindow):
             QMessageBox.information(self, "Check for updates", f"Could not check for updates. {result.reason}")
 
     def _open_release_page(self, url):
-        if isinstance(url, str) and url.startswith(f"https://github.com/{updatecheck.REPO_SLUG}/"):
+        if updatecheck.is_project_release_url(url):
             QDesktopServices.openUrl(QUrl(url))
 
     def _join_update_check(self):

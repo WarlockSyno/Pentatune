@@ -140,6 +140,86 @@ def test_fetch_latest_urlerror_timeout_and_bad_json_are_quiet_unavailable():
     assert isinstance(out, uc.Unavailable)
 
 
+# ----- fetch_latest: private-repo-then-mirror slug fallback -----
+
+def test_fetch_latest_falls_back_to_the_mirror_when_the_private_repo_404s():
+    from tsmec import updatecheck as uc
+
+    urls = []
+
+    def opener(request, timeout=None):
+        urls.append(request.full_url)
+        if len(urls) == 1:
+            raise _http_error(404)                     # private repo: invisible to clients
+        return _Resp(_json_release(tag="v0.2.0"))      # mirror: has the release
+
+    out = uc.fetch_latest(opener=opener, timeout=5)
+    assert isinstance(out, uc.LatestRelease)
+    assert out.tag == "v0.2.0"
+    assert urls == [uc.releases_latest_url(uc.RELEASE_SLUGS[0]),
+                    uc.releases_latest_url(uc.RELEASE_SLUGS[1])]
+    assert uc.RELEASE_SLUGS[0] == uc.REPO_SLUG         # private repo tried first
+    assert "Pentatune-Releases" in urls[-1]
+
+
+def test_fetch_latest_first_slug_success_makes_exactly_one_request():
+    from tsmec import updatecheck as uc
+
+    urls = []
+
+    def opener(request, timeout=None):
+        urls.append(request.full_url)
+        return _Resp(_json_release())
+
+    out = uc.fetch_latest(opener=opener)
+    assert isinstance(out, uc.LatestRelease)
+    assert urls == [uc.RELEASES_LATEST_URL]            # one plain GET, no fallback
+
+
+def test_fetch_latest_both_slugs_404_keeps_the_quiet_unavailable_result():
+    from tsmec import updatecheck as uc
+
+    calls = []
+
+    def opener(request, timeout=None):
+        calls.append(request.full_url)
+        raise _http_error(404)
+
+    out = uc.fetch_latest(opener=opener)
+    assert isinstance(out, uc.Unavailable)
+    assert "GitHub" in out.reason and "release" in out.reason
+    assert len(calls) == len(uc.RELEASE_SLUGS)         # one GET per slug, nothing more
+
+
+def test_fetch_latest_does_not_fall_back_on_network_or_http_errors():
+    from tsmec import updatecheck as uc
+
+    for exc in (urllib.error.URLError("no dns"), TimeoutError(), _http_error(500)):
+        calls = []
+
+        def opener(request, timeout=None, _exc=exc):
+            calls.append(request.full_url)
+            raise _exc
+
+        out = uc.fetch_latest(opener=opener)
+        assert isinstance(out, uc.Unavailable), exc
+        assert len(calls) == 1                          # only the private repo was tried
+
+
+def test_is_project_release_url_accepts_source_and_mirror_only():
+    from tsmec import updatecheck as uc
+
+    assert uc.is_project_release_url(
+        f"https://github.com/{uc.REPO_SLUG}/releases/tag/v0.2.0")
+    assert uc.is_project_release_url(
+        "https://github.com/WarlockSyno/Pentatune-Releases/releases/tag/v0.2.0")
+    for bad in ("https://evil.example/download.exe",
+                "http://github.com/WarlockSyno/Pentatune/releases/tag/v0.2.0",
+                "https://github.com/Other/Pentatune/releases/tag/v0.2.0",
+                "javascript:alert(1)", None):
+        assert not uc.is_project_release_url(bad), bad
+
+
 # ----- check_latest: the four user-visible states -----
 
 def _release(tag, body="notes"):
@@ -302,6 +382,58 @@ def test_update_result_dialog_states(window, monkeypatch):
 
     # the reason text surfaces verbatim, without a stack trace
     assert any("no dns" in b.text_value for b in shown)
+
+
+def test_mirror_release_urls_get_and_open_the_release_page(window, monkeypatch):
+    from tsmec import updatecheck as uc
+    from tsmec.app import main
+
+    w, _app, _main = window
+    opened = []
+    monkeypatch.setattr(main.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+
+    mirror_url = "https://github.com/WarlockSyno/Pentatune-Releases/releases/tag/v0.2.0"
+    assert uc.is_project_release_url(mirror_url)
+    w._open_release_page(mirror_url)
+    assert opened == [mirror_url]
+
+    # and the newer-release dialog offers the open button for a mirror result
+    shown = []
+
+    class _MinimalBox:
+        Information = "info"
+
+        class Icon:
+            Information = "icon-info"
+
+        class ButtonRole:
+            ActionRole = "action"
+            RejectRole = "reject"
+
+        def __init__(self, parent=None):
+            self.buttons = []
+
+        def setIcon(self, icon):
+            pass
+
+        def setWindowTitle(self, t):
+            pass
+
+        def setText(self, t):
+            pass
+
+        def addButton(self, label, role):
+            b = type("B", (), {"label": label,
+                               "clicked": type("C", (), {"connect": lambda self, fn: None})()})()
+            self.buttons.append(b)
+            return b
+
+        def exec(self):
+            shown.append(self)
+
+    monkeypatch.setattr(main, "QMessageBox", _MinimalBox)
+    w._show_update_result(uc.CheckResult("newer", tag="v0.2.0", html_url=mirror_url, excerpt=""))
+    assert [b.label for b in shown[-1].buttons] == ["Open release page", "Close"]
 
 
 def test_open_release_page_only_accepts_project_urls(window, monkeypatch):
