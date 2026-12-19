@@ -10,8 +10,8 @@
 Pentatune is a desktop tuning suite for the Dodge SMEC (T-SMEC) turbo ECU, for Windows and Linux. Open a tune, see every table as a heat map or 3D surface, build a BIN, and log and tune live.
 
 <p align="center">
-  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-0.1.4-0078D6?style=for-the-badge&logo=windows" alt="Download for Windows"></a>
-  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Linux-0.1.4-771910?style=for-the-badge&logo=linux" alt="Download for Linux"></a>
+  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/github/v/release/WarlockSyno/Pentatune?style=for-the-badge&label=Download%20for%20Windows&logo=windows&color=0078D6" alt="Download for Windows"></a>
+  <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/github/v/release/WarlockSyno/Pentatune?style=for-the-badge&label=Download%20for%20Linux&logo=linux&color=771910" alt="Download for Linux"></a>
 </p>
 
 <p align="center">
