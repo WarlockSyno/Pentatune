@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<p align="center">
-  <img src="src/tsmec/app/assets/pentatune.svg" width="96" alt="Pentatune pentagon gauge logo">
-</p>
+<img src="src/tsmec/app/assets/pentatune.svg" width="96" align="right" alt="">
 
 Pentatune is a desktop tuning suite for the Dodge SMEC (T-SMEC) turbo ECU, for Windows and Linux. Open a tune, see every table as a heat map or 3D surface, build a BIN, and log and tune live.
+
+<br clear="all">
 
 <p align="center">
   <a href="https://github.com/WarlockSyno/Pentatune/releases/latest"><img src="https://img.shields.io/github/v/release/WarlockSyno/Pentatune?style=for-the-badge&label=Download%20for%20Windows&logo=windows&color=0078D6" alt="Download for Windows"></a>
