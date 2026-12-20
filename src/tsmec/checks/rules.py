@@ -4,8 +4,18 @@ A rule is a function taking a CalFile and returning Findings. Rules that need
 a table the calibration doesn't have (older cals, features not built in) are
 skipped, never failed. Errors block a build; warnings don't.
 
-To add a rule: write a function, decorate it with @rule, add a test in
-tests/test_rules.py that shows it firing on a real calibration.
+Which rules run is a property of the calibration's platform (ticket 04 of the
+ECU-agnostic program, `.scratch/ecu-agnostic/spec.md`). `@rule` registers a rule
+written against one platform's tables; those names are the vocabulary carried by
+that platform's profile (`platform.py`, e.g. `TSMEC_V19.rules`). A rule that only
+iterates whatever tables the calibration happens to have registers with
+`@rule(generic=True)`: it belongs to no platform and runs for every one of them.
+`run_all` runs the active platform's vocabulary plus every generic rule, so a
+calibration declaring another ECU is never checked with v19's rules.
+
+To add a rule: write a function, decorate it with @rule (or @rule(generic=True)
+if it only iterates `cal.tables`), add a test in tests/test_rules.py that shows
+it firing on a real calibration.
 """
 from __future__ import annotations
 
@@ -15,6 +25,7 @@ from typing import Callable
 from ..cal import curves
 from ..cal.model import Kind
 from ..cal.parser import CalFile
+from ..platform import ASSMFILE_TAG, TSMEC_V19, UnknownPlatformError, platform_for_header
 
 ERROR, WARNING = "error", "warning"
 
@@ -35,11 +46,23 @@ class Finding:
 
 
 RULES: list[Callable[[CalFile], list[Finding]]] = []
+GENERIC_RULES: list[Callable[[CalFile], list[Finding]]] = []
 
 
-def rule(fn):
-    RULES.append(fn)
-    return fn
+def rule(fn=None, *, generic: bool = False):
+    """Register the decorated function as a safety rule.
+
+    Plain `@rule` marks a rule written against one platform's tables: its name joins
+    that platform's vocabulary (`platform.py`) and it runs only when the calibration
+    being checked belongs to that platform. `@rule(generic=True)` marks a rule that
+    reads whatever tables the calibration has (it iterates `cal.tables` instead of
+    naming tables): it joins no vocabulary and `run_all` runs it for every platform,
+    so no platform profile has to remember to list it.
+    """
+    def register(f: Callable[[CalFile], list[Finding]]) -> Callable[[CalFile], list[Finding]]:
+        (GENERIC_RULES if generic else RULES).append(f)
+        return f
+    return register(fn) if fn is not None else register
 
 
 def _has(cal: CalFile, *names: str) -> bool:
@@ -145,8 +168,10 @@ def features_need_egr_off(cal: CalFile) -> list[Finding]:
                     ("CONFIG", "OPTN1"))]
 
 
-@rule
+@rule(generic=True)
 def curve_slopes_consistent(cal: CalFile) -> list[Finding]:
+    """Generic on purpose: it reads whatever curves the calibration carries, whatever ECU
+    they belong to. Slopes are stored data on every `;mp`-tagged platform."""
     out = []
     for t in cal.tables:
         if t.kind in (Kind.CURVE, Kind.WCURVE) and curves.has_slope(t):
@@ -198,6 +223,32 @@ def logger_baud_unchanged(cal: CalFile) -> list[Finding]:
     return out
 
 
+def _active_platform(cal: CalFile):
+    """The platform whose vocabulary should be checked against this calibration, or
+    None for "generic rules only".
+
+    A calibration that declares its ECU (`;mpassmfile`) and no profile answers to that
+    name gets only the generic rules: the `@rule` rules are written against v19 table
+    names, and running them over somebody else's tables is exactly the guessing the
+    platform registry refuses. A calibration with no declaration at all keeps the v19
+    set — that is every file this suite has ever opened (the synthetic tunes included),
+    so until ticket 05 makes the CLI resolve the header, what gets checked must not
+    change."""
+    declared = (cal.header.get(ASSMFILE_TAG) or "").strip()
+    try:
+        return platform_for_header(cal.header)
+    except UnknownPlatformError:
+        return None if declared else TSMEC_V19
+
+
 def run_all(cal: CalFile) -> list[Finding]:
-    findings = [f for r in RULES for f in r(cal)]
+    """Every finding the active platform's rules and the generic rules raise on `cal`.
+
+    The active platform comes from the calibration's own `;mpassmfile` header; a
+    declared-but-unknown ECU narrows the run to the generic rules rather than crashing,
+    so checking stays available on files this suite has no profile for."""
+    active = _active_platform(cal)
+    vocabulary = set(active.rules.names()) if active else set()
+    runners = [r for r in RULES if getattr(r, "__name__", repr(r)) in vocabulary] + list(GENERIC_RULES)
+    findings = [f for r in runners for f in r(cal)]
     return sorted(findings, key=lambda f: f.severity != ERROR)

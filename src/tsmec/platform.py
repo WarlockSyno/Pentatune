@@ -334,21 +334,27 @@ def _load_v19_scale_fixes() -> tuple[FixRows, FixRows]:
 
 
 def _load_registered_rules() -> tuple[str, ...]:
-    from .checks import rules   # late import: rules imports cal.parser, which will import this module in ticket 02
+    from .checks import rules   # late import: checks.rules imports this module (ticket 04), so a top-level one here would be a cycle
     # Every rule is a @rule-decorated function, so it has a __name__; anything else keeps its
-    # repr rather than being dropped silently from the vocabulary.
+    # repr rather than being dropped silently from the vocabulary. Generic rules
+    # (@rule(generic=True)) are deliberately not in rules.RULES: they run for every
+    # platform, so no vocabulary lists them.
     return tuple(getattr(fn, "__name__", repr(fn)) for fn in rules.RULES)
 
 
 @dataclass(frozen=True)
 class RuleVocabulary:
-    """The safety rules a platform is expected to speak, by rule function name.
+    """The platform-scoped safety rules this platform is expected to speak, by rule
+    function name.
 
-    Ticket 01: `load` returns whatever `checks/rules.py` has registered — today that is the
-    v19 vocabulary in full, which is honest because the rules name v19 tables. Ticket 04
-    makes this the switch that decides which rules run where. The engine already skips a
-    rule whose tables a calibration lacks (`checks/rules.py`, `_has`), so an over-broad
-    vocabulary is harmless for now and this field is what makes it unnecessary later."""
+    `load` returns the names registered in `checks/rules.py` with plain `@rule` — the
+    rules written against this platform's table names. Since ticket 04 this is the
+    switch that decides which of those rules run on a calibration: the rules engine
+    resolves the calibration's platform from its `;mpassmfile` and runs this
+    vocabulary, plus every generic rule (`@rule(generic=True)`), which is listed
+    nowhere because it runs everywhere. The engine still skips a rule whose tables a
+    calibration lacks (`checks/rules.py`, `_has`), so a table name this platform
+    stops carrying only ever skips its check."""
 
     name: str
     provenance: str
@@ -613,8 +619,10 @@ TSMEC_V19 = Platform(
     ),
     rules=RuleVocabulary(
         name="tsmec-v19",
-        provenance="the rules in checks/rules.py are written against v19 table names; ticket 04 splits them "
-                   "per platform",
+        provenance="every plain-@rule function in checks/rules.py is written against v19 table names "
+                   "(MPSHFT, LOWBST, WSGRPM, OBABS, LNPAFR, STGRON/STGROF, ...); each is tested against "
+                   "the tables the firmware really has in tests/test_rules.py, and ticket 04 made this "
+                   "vocabulary the switch that picks them",
         load=_load_registered_rules,
     ),
     transport=TransportCapabilities(

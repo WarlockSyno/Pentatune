@@ -300,15 +300,17 @@ def test_the_wired_importers_are_a_deliberate_record():
     list is the deliberate record of who reads it: ticket 02 wired the parser (`CalFile.load`
     resolves the platform from `;mpassmfile` and applies only its scale fixes), ticket 03 made
     the build/emu/hw/device modules read memory-map constants, image layouts and the checksum
-    model instead of bare `0x8000` / `0xFF50` / `0x8F00` constants. Exact equality: a new
-    importer here is a decision to couple another module to the profile — add it to this list
-    deliberately, or take it out when the coupling goes."""
+    model instead of bare `0x8000` / `0xFF50` / `0x8F00` constants, and ticket 04 wired the
+    rules engine (it imports tsmec.platform to resolve a calibration's platform and pick the
+    vocabulary it runs). Exact equality: a new importer here is a decision to couple another
+    module to the profile — add it to this list deliberately, or take it out when the coupling
+    goes."""
     assert _imports_of_the_platform_module() == [
         "asm6811.py", "binimage.py", "checksum.py", "cursor.py", "diffharness.py",
         "editstate.py", "firmware.py", "fixtures.py", "footprint.py", "hardware.py",
         "hc11mini.py", "hwcheck.py", "importer.py", "lint.py", "models.py", "ostrich.py",
         "parser.py", "races.py", "rbcp.py", "replay.py", "replay_check.py", "router.py",
-        "s19.py", "scenarios.py", "timing.py",
+        "rules.py", "s19.py", "scenarios.py", "timing.py",
     ]
 
 
