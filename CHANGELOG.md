@@ -7,6 +7,9 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Changed
+- Safety rules are platform-scoped (ECU-agnostic Phase 0, ticket 04): `tsmec check`, the Tune tab's check panel and the build pipeline now run the rule vocabulary of the calibration's own platform, resolved from its `;mpassmfile` header. Rules written against v19 table names run only on v19 calibrations; `curve_slopes_consistent` is generic and runs for every platform. A calibration that declares no ECU keeps the v19 set it has always been given, and one declaring an ECU this suite has no profile for is checked by the generic rules only - its declaration is never silently treated as v19.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed
