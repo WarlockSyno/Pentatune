@@ -42,14 +42,14 @@ from pathlib import Path
 from . import asm6811, checksum, pipeline
 
 ROM_BASE = checksum.ROM_BASE
-ROM_SIZE = 0x8000
+ROM_SIZE = checksum.ROM_SIZE      # both from the profile since ticket 03 (build/checksum.py)
 ROM_LAST = ROM_BASE + ROM_SIZE - 1
 
 GOLDEN_ENV = "TSMEC_GOLDEN"
 FIXTURES_ENV = "TSMEC_FIXTURES"
 
 CHKFIX = 0x800C        # CHKFIX_ChecksumFixupValue, the firmware's own spare byte
-MPTUNE_FIX = 0xFF50  # where MPTune (and this suite) puts the checksum correction
+MPTUNE_FIX = checksum.MPTUNE_FIX   # where MPTune (and this suite) puts the checksum correction
 MASKED = (CHKFIX, MPTUNE_FIX)
 
 CAR_PAIR = ("car_3bar.mpt", "car_3bar.bin")

@@ -8,6 +8,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..platform import TSMEC_V19
+
+_ROM = TSMEC_V19.need_window("rom")     # a plain S-record of the ROM window, no bank trickery (ticket 03)
+ROM_BASE = _ROM.start
+ROM_SIZE = _ROM.size
+
 
 def _records(path: str | Path):
     """(address, data) for every S1 record. Other record types (S0 headers,
@@ -38,7 +44,7 @@ def s19_addresses(path: str | Path) -> set[int]:
     return out
 
 
-def s19_to_image(path: str | Path, base: int = 0x8000, size: int = 0x8000) -> bytes:
+def s19_to_image(path: str | Path, base: int = ROM_BASE, size: int = ROM_SIZE) -> bytes:
     mem = bytearray([0xFF]) * size
     used: dict[int, int] = {}
     for addr, data in _records(path):

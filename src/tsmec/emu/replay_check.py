@@ -115,11 +115,14 @@ from pathlib import Path
 from ..cal.parser import CalFile
 from ..logger.channels import Channel, load_channels
 from ..logger.logfile import read_log
+from ..platform import TSMEC_V19
 from .firmware import Firmware
 from .scenarios import (AD_AMBIENT, AD_BATTERY, AD_COOLANT, AD_MAP, AD_TPS,
                         DASH_TABLE_MAX, REPLAY_IDLE_DURATION_MS,
                         TPS_LEARNED_MINIMUM, Scenario, ScenarioResult,
                         default_scenarios, run_scenario)
+
+_ROM_BASE = TSMEC_V19.need_window("rom").start   # image offset 0 (ticket 03)
 
 # Scales around the 189cfa8 fix, and the giveaway that dates a log.
 NEW_INJPW_MS_PER_COUNT = 0.004
@@ -372,7 +375,7 @@ def code13_indexes(fw: Firmware | None) -> dict[int, int] | None:
     if fw is None:
         return None
     table = fw.addr("ErrorCodesToDash_Table")
-    base = table - 0x8000 if table >= 0x8000 else table
+    base = table - _ROM_BASE if table >= _ROM_BASE else table
     return {idx: fw.image[base + idx] for idx in range(1, DASH_TABLE_MAX)
             if base + idx < len(fw.image) and fw.image[base + idx] == 0x13}
 

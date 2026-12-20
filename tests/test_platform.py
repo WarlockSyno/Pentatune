@@ -1,10 +1,11 @@
 """Ticket 01 (ECU-agnostic Phase 0): the platform profile layer — registry, `;mpassmfile`
 resolution, and a schema a 32-bit dual-CPU ECU can still be described with.
 
-Everything here runs with no private fixtures except the last two tests: the profile is
-compared against the constants the code still owns (build/checksum.py, build/golden.py,
-cal/parser.py), so the mirror cannot drift from what it mirrors — which is the check ticket
-03 leans on when it starts replacing those constants with the profile.
+Everything here runs with no private fixtures except the last two tests. Ticket 03 then
+made the profile the *source* of the memory-map constants (the arrow the original drift
+guard compared in the other direction): the second test pins the constants the code ships
+to the profile's windows and checksum model, and the wiring test names the modules that
+read them.
 """
 import ast
 from pathlib import Path
@@ -13,8 +14,8 @@ import pytest
 
 import conftest
 from tsmec import platform as P
-from tsmec.build import checksum, golden
-from tsmec.cal import parser
+from tsmec.build import checksum, golden, router
+from tsmec.cal import binimage, parser
 from tsmec.checks import rules
 
 SRC_PKG = Path(P.__file__).parent
@@ -80,26 +81,34 @@ def test_a_header_without_the_tag_is_refused_the_same_way():
 # ------------------------------------------------------------- the profile mirrors the code
 
 def test_the_v19_memory_and_checksum_facts_match_the_code_that_still_owns_them():
-    """The drift guard. Ticket 03 replaces these constants with the profile; until then the
-    profile is only allowed to say what build/checksum.py and build/golden.py already do."""
+    """The drift guard, flipped by ticket 03: the profile is now the source these constants
+    are read from (build/checksum.py resolves them from the windows and the checksum model;
+    golden, router, ostrich and binimage take theirs from checksum or a window directly).
+    The equality is pinned from the code side, so neither side can drift."""
     v19 = P.TSMEC_V19
-    rom, eeprom = v19.window("rom"), v19.window("eeprom")
-    assert rom is not None and eeprom is not None
-    assert rom.start == checksum.ROM_BASE
-    assert rom.size == golden.ROM_SIZE
-    assert (eeprom.start, eeprom.end) == (checksum.EEPROM[0] + checksum.ROM_BASE,
-                                          checksum.EEPROM[1] + checksum.ROM_BASE)
+    rom, eeprom, outmap = (v19.need_window("rom"), v19.need_window("eeprom"),
+                           v19.need_window("outmap"))
+    assert checksum.ROM_BASE == rom.start
+    assert checksum.ROM_SIZE == rom.size
+    assert golden.ROM_SIZE == rom.size and golden.ROM_BASE == rom.start
+    assert checksum.EEPROM == (eeprom.start - rom.start, eeprom.end - rom.start)
     model = v19.checksums[0]
-    assert (model.covered, model.excluded) == ((rom,), (eeprom,))
     assert model.target is not None
-    assert model.target.address == checksum.TARGET_OFFSET + checksum.ROM_BASE   # ENDITM's low byte
-    assert model.fixers[0].address == checksum.MPTUNE_FIX                       # 0xFF50, MPTune's choice
-    assert model.fixers[1].address == golden.CHKFIX                             # 0x800C, the fallback
+    assert checksum.TARGET_OFFSET == model.target.address - checksum.ROM_BASE   # ENDITM's low byte
+    assert checksum.MPTUNE_FIX == model.fixers[0].address                       # 0xFF50, MPTune's choice
+    assert golden.MPTUNE_FIX == checksum.MPTUNE_FIX
+    assert golden.MASKED == (golden.CHKFIX, checksum.MPTUNE_FIX)
+    assert golden.CHKFIX == model.fixers[1].address                             # 0x800C, the fallback
+    assert router.OUTMAP == outmap.start
+    assert router.SIZE == outmap.size          # 17 bytes: flags, 4 port A moves, 4 port B moves
     assert (model.accumulator_bits, model.compare_bits) == (8, 8)
     assert model.algorithm is P.ChecksumAlgorithm.ADDITIVE_BYTE_SUM
     for f in (model.target, *model.fixers):
         assert f.part == rom.part and f.width_bytes == 1
         assert rom.start <= f.address < rom.end      # every field lives inside a window it declares
+    # binimage's address -> file-offset pick is the profile's image layouts, still exact:
+    for n, want in ((0x2000, 0), (0x8000, 0), (0xFFFF, 0), (0x10000, 0x8000), (0x20000, 0x8000)):
+        assert binimage._offset(b"\x00" * n) == want
 
 
 def test_the_scale_fix_reference_is_the_parser_s_very_tuples():
@@ -286,12 +295,21 @@ def _imports_of_the_platform_module() -> list[str]:
     return sorted(hits)
 
 
-def test_only_the_lanes_that_have_wired_the_layer_in_read_it():
-    """Phase 0 is "no behavior change" (spec): a module reads a profile only once its lane has moved
-    that consumer onto it. Ticket 02 wired the parser (`CalFile.load` resolves the platform from
-    `;mpassmfile` and applies only its scale fixes); when another lane starts consuming the profile,
-    add that module here so the list stays a deliberate record, not an accident."""
-    assert _imports_of_the_platform_module() == ["parser.py"]
+def test_the_wired_importers_are_a_deliberate_record():
+    """Ticket 01 landed the profile unwired; the lanes wire consumers one at a time and this
+    list is the deliberate record of who reads it: ticket 02 wired the parser (`CalFile.load`
+    resolves the platform from `;mpassmfile` and applies only its scale fixes), ticket 03 made
+    the build/emu/hw/device modules read memory-map constants, image layouts and the checksum
+    model instead of bare `0x8000` / `0xFF50` / `0x8F00` constants. Exact equality: a new
+    importer here is a decision to couple another module to the profile — add it to this list
+    deliberately, or take it out when the coupling goes."""
+    assert _imports_of_the_platform_module() == [
+        "asm6811.py", "binimage.py", "checksum.py", "cursor.py", "diffharness.py",
+        "editstate.py", "firmware.py", "fixtures.py", "footprint.py", "hardware.py",
+        "hc11mini.py", "hwcheck.py", "importer.py", "lint.py", "models.py", "ostrich.py",
+        "parser.py", "races.py", "rbcp.py", "replay.py", "replay_check.py", "router.py",
+        "s19.py", "scenarios.py", "timing.py",
+    ]
 
 
 def test_a_module_named_platform_does_not_shadow_the_stdlib_one():

@@ -66,12 +66,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..cal.parser import CalFile
+from ..platform import TSMEC_V19
 from . import hardware
 from . import lint
 from .decode import decode
 from .firmware import Firmware
 from .hc11mini import CPU
 from .hardware import Chip, IC1F, IC2F, OC1F
+
+_ROM = TSMEC_V19.need_window("rom")
+_ROM_BASE = _ROM.start                # image offset 0: `addr - _ROM_BASE` indexes the image (ticket 03)
+_SIGN16 = TSMEC_V19.isa.sign_bit      # the compare instructions' V flag is the native word's top bit
 
 FIX = Path(os.environ.get("TSMEC_FIXTURES") or Path(__file__).parents[3] / "tests" / "fixtures")
 
@@ -374,7 +379,7 @@ class _Interpreter(CPU):
         hook = self.io_write.get(a)
         if hook is not None:
             hook(v)
-        if a < 0x8000:
+        if a < _ROM_BASE:
             self.m[a] = v
 
     def step(self):
@@ -435,7 +440,7 @@ class _Interpreter(CPU):
                 dd = self.d()
                 r = (dd - v) & 0xFFFF
                 self.c = int(v > dd)
-                self.v = int(((dd ^ v) & (dd ^ r) & 0x8000) != 0)
+                self.v = int(((dd ^ v) & (dd ^ r) & _SIGN16) != 0)
                 self.nz16(r)                    # compare: D is not stored
                 return
             if second == 0xEE:                  # 1A EE = ldy off,X; CD EE = ldx off,Y
@@ -493,14 +498,14 @@ def patched_image(*patches: ImagePatch) -> bytes:
     change that invalidates a fix fails loudly instead of silently racing."""
     img = bytearray(firmware().image)
     for p in patches:
-        off = p.at - 0x8000
+        off = p.at - _ROM_BASE
         have = bytes(img[off:off + len(p.stock)])
         assert have == p.stock, \
             f"{p.name}: stock bytes at 0x{p.at:04X} are {have.hex()}, expected {p.stock.hex()}"
         assert len(p.site) == len(p.stock), \
             f"{p.name}: the site patch must not change length"
         img[off:off + len(p.site)] = p.site
-        coff = p.cave_at - 0x8000
+        coff = p.cave_at - _ROM_BASE
         chave = bytes(img[coff:coff + len(p.cave_stock)])
         assert chave == p.cave_stock, \
             f"{p.name}: the cave at 0x{p.cave_at:04X} is not free ROM ({chave.hex()})"
@@ -645,7 +650,7 @@ def stacked_pc(chip: Chip) -> int:
 
 def ram_writes(chip: Chip, start: int) -> list[tuple[int, int]]:
     """The RAM writes logged since `start` (an index into cpu.writes)."""
-    return [(a, v) for a, v in chip.cpu.writes[start:] if a < 0x8000]
+    return [(a, v) for a, v in chip.cpu.writes[start:] if a < _ROM_BASE]
 
 
 def _word(m: bytearray, addr: int) -> int:
@@ -947,7 +952,7 @@ def candidate3_word_atomicity_facts() -> dict:
     does, and it writes none of the three words)."""
     fw = firmware()
     mem = bytearray(0x10000)
-    mem[0x8000:] = fw.image
+    mem[_ROM_BASE:] = fw.image
     r = lint.analyse(mem, fw.symbols, code_lo=fw.code_start, listing=None)
     words = {"EngineRpm_HB": ENGINE_RPM, "InjectorPulsewidth_HB": INJECTOR_PW,
              "DwellTime_HB": DWELL_TIME}
@@ -990,7 +995,7 @@ def candidate4_oc1_flag_sweep() -> dict:
     does."""
     fw = firmware()
     mem = bytearray(0x10000)
-    mem[0x8000:] = fw.image
+    mem[_ROM_BASE:] = fw.image
 
     def prime(chip: Chip) -> None:
         m = chip.cpu.m
@@ -1081,7 +1086,7 @@ def candidate4_static_facts() -> dict:
     neither side of any flagged pair can ever be split."""
     fw = firmware()
     mem = bytearray(0x10000)
-    mem[0x8000:] = fw.image
+    mem[_ROM_BASE:] = fw.image
     r = lint.analyse(mem, fw.symbols, code_lo=fw.code_start, listing=None)
     oc1_entry = mem[0xFFE8] << 8 | mem[0xFFE9]      # the OC1 vector target
     entries = {name: entry for name, entry in r.entries.items()}
@@ -1112,7 +1117,7 @@ def _counter_inc_call_site(fw: Firmware) -> int:
     hits = [i for i in range(len(fw.image) - 2)
             if fw.image[i] == 0xBD and fw.image[i + 1] == 0xCB and fw.image[i + 2] == 0x7F]
     assert len(hits) == 1, f"expected one jsr IncrementLoopCounters_MM, got {len(hits)}"
-    return 0x8000 + hits[0]
+    return _ROM_BASE + hits[0]
 
 
 def candidate5_counter_mainloop_start_reset() -> tuple[RaceTrace, RaceTrace]:
@@ -1322,9 +1327,9 @@ def candidate6_scatter_ais_target_lost_to_decel_kick(image: bytes | None = None)
     isr_store = fw.addr("SaveDesiredAisPosition")
     if image is None:
         kick = fw.addr("KickUpAisBy2DuringDecel_MM")
-        i = fw.image.find(b"\x97\x95", kick - 0x8000, kick - 0x8000 + 0x40)
+        i = fw.image.find(b"\x97\x95", kick - _ROM_BASE, kick - _ROM_BASE + 0x40)
         assert i >= 0, "the kick's staa DesiredNewAisPosition not found near its entry"
-        kick_store = i + 0x8000         # $95AF: the blind staa
+        kick_store = i + _ROM_BASE         # $95AF: the blind staa
     else:
         kick_store = AIS_KICK_RMW.cave_at   # the first inc: the RMW store
 
@@ -1499,18 +1504,18 @@ def candidate7_handback_guard_exclusion() -> dict:
     main = fw.addr("MainProgramLoop")
     poll = fw.addr("DRBIISerialCommunications_MM")
     img = fw.image
-    sites, i = [], poll - 0x8000
+    sites, i = [], poll - _ROM_BASE
     while True:
-        j = img.find(b"\xd7\xbe", i, poll - 0x8000 + 0x120)
+        j = img.find(b"\xd7\xbe", i, poll - _ROM_BASE + 0x120)
         if j < 0:
             break
-        sites.append(j + 0x8000)
+        sites.append(j + _ROM_BASE)
         i = j + 1
     assert len(sites) == 5, "the poller's five DRBSerialMode stores not found"
     xr = fw.addr("XmitRequestedRamLocation")
-    k = img.find(b"\x15\xbe\xb0", xr - 0x8000, xr - 0x8000 + 0x40)
+    k = img.find(b"\x15\xbe\xb0", xr - _ROM_BASE, xr - _ROM_BASE + 0x40)
     assert k >= 0, "the handback bclr not found beside the serial block"
-    bclr = k + 0x8000
+    bclr = k + _ROM_BASE
 
     _, chip = board(loops=2)
     m = _common_setup(chip)

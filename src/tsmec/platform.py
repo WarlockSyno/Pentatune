@@ -9,7 +9,11 @@ lane that follows moves one consumer onto it with T-SMEC v19 behaviour and bytes
     `CalFile.load` resolves the platform from `;mpassmfile` and applies only that platform's
     fix set, none for an unknown one (they used to apply unconditionally by table name,
     which is the latent cross-platform misfire the spec measured),
-  * ticket 03 replaces the `0x8000` / `0xFF50` / `0x8F00` constants with `Platform.memory`,
+  * ticket 03 (done) has replaced the `0x8000` / `0xFF50` / `0x8F00`
+    constants with `Platform.memory`: the build, emu, hw and device modules read the bank
+    base, the checksum fixer and the OUTMAP slot from these windows, layouts and checksum
+    fixers — nothing under `src/tsmec/` spells those addresses any more (tests/test_memmap_profile.py
+    enforces it at the token level),
   * ticket 04 registers rules per `Platform.rules`,
   * ticket 05 lets the CLI ask `platform_for_header(cal.header)` instead of taking `<asm>`.
 
@@ -74,8 +78,14 @@ RE gate. The review asks one question per NGC3 fact: can this schema say it toda
    its own row type when one exists, behind the same reference.
 8. CPU address -> file offset is layout-dependent even today: a 32K T-SMEC BIN starts at
    0x8000 in the ECU and at file offset 0, a 64K dump at offset 0x8000 (`cal/binimage.py`).
-   Not encoded here on purpose; ticket 03 decides (a per-window file offset, or a loader
-   per image format) and this module should not pre-empt it.
+   Ticket 03's decision: an `ImageLayout` per image format, carried on the platform
+   (`Platform.image_layouts`). `base` is the CPU address that file offset 0 holds, so a
+   byte at CPU address `a` sits at file offset `a - layout.base`, and `size` records the
+   file length the layout describes, so a loader can pick one from the file it was handed
+   (`layout_for_size`, which reproduces `cal/binimage.py`'s historic 32K-or-64K rule). A
+   layout describes the *file*, not the windows: a 64K dump and a 32K BIN carry the same
+   v19 windows through different bases, and a container whose offset 0 is neither (a
+   headered definition pack) is one more `ImageLayout`, not a new type.
 
 Verdict: nothing in the schema excludes a 32-bit PowerPC image. Two real gaps (per-part
 ISA, per-OS-build bounds) are recorded above rather than papered over with speculative
@@ -161,6 +171,13 @@ class Isa:
     endianness: Endianness   # why: `.word` and multi-byte cells are read in this order
     cell_bytes: tuple[int, ...] = (1, 2)   # why: the element widths tables may use. v19 is (1, 2) from `.byte`/`.word`; a 32-bit part adds 4
 
+    @property
+    def sign_bit(self) -> int:
+        """The native word's top bit. The HC11's N/V flag arithmetic, its `$8000`-dividend
+        IDIV rule and the assembler's 16-bit sign extension all mean this fact — the top
+        bit of `word_bits` — not a 0x8000 constant (ticket 03)."""
+        return 1 << (self.word_bits - 1)
+
 
 @dataclass(frozen=True)
 class MemoryWindow:
@@ -189,6 +206,37 @@ class MemoryWindow:
     @property
     def size(self) -> int:
         return self.end - self.start
+
+
+@dataclass(frozen=True)
+class ImageLayout:
+    """One image-file format: which CPU address its file offset 0 holds, and how long the
+    file is.
+
+    The CPU address -> file offset mapping is division-free data: a byte at CPU address
+    `a` sits at file offset `a - base` in a file of this layout. One platform can carry
+    several layouts (a 32K BIN and a full 64K dump hold the same v19 windows from
+    different bases); which one a given file uses is the loader's call, and
+    `Platform.layout_for_size` is the pick-by-length rule `cal/binimage.py` has always
+    applied, now reading its sizes and bases from here. Nothing assumes 16 bits or 32K:
+    an NGC3-style container whose offset 0 is a header, not a CPU address, is one more
+    layout with its own `base`, not a new type."""
+
+    name: str          # why: loaders and error messages say "a 64K dump", not "layout 2"
+    part: str          # why: `base` is a CPU address, which means one address space (see MemoryWindow.part)
+    base: int          # why: the CPU address file offset 0 holds; offset = address - base
+    size: int          # why: the file length this layout describes, so a loader can pick by `len(image)`
+    note: str = ""
+
+    def __post_init__(self):
+        if not self.name or not self.part:
+            raise ValueError("an image layout needs a name and a part (its address space)")
+        if self.base < 0 or self.size < 1:
+            raise ValueError(f"image layout {self.part}/{self.name}: bad base or size")
+
+    def offset(self, address: int) -> int:
+        """File offset of a CPU address in a file of this layout."""
+        return address - self.base
 
 
 @dataclass(frozen=True)
@@ -348,6 +396,7 @@ class Platform:
     definition: DefinitionSource = DefinitionSource.MPTAGS
     asm_patterns: tuple[str, ...] = ()    # why: the `;mpassmfile` values (or fnmatch globs of them) this platform answers to; empty means "not reachable by tag" (see review point 7)
     memory: tuple[MemoryWindow, ...] = ()
+    image_layouts: tuple[ImageLayout, ...] = ()   # why: the address -> file-offset mapping is per image format, review point 8
     checksums: tuple[ChecksumModel, ...] = ()
     notes: str = ""
 
@@ -360,6 +409,9 @@ class Platform:
             if key in seen:
                 raise ValueError(f"{self.id}: two memory windows named {w.name!r} in part {w.part!r}")
             seen.add(key)
+        layout_names = [lay.name for lay in self.image_layouts]
+        if len(set(layout_names)) != len(layout_names):
+            raise ValueError(f"{self.id}: two image layouts share a name ({layout_names})")
 
     def matches(self, assmfile: str) -> bool:
         """Does this platform claim a normalized `;mpassmfile` value?"""
@@ -372,6 +424,27 @@ class Platform:
         """One window by (name, part); `part` may be left out while it is unique."""
         hits = [w for w in self.memory if w.name == name and (part is None or w.part == part)]
         return hits[0] if len(hits) == 1 else None
+
+    def need_window(self, name: str, part: str | None = None) -> MemoryWindow:
+        """`window` that refuses None: code that computes with the map (build, emu, hw,
+        the device modules) needs the range to exist, and a silent None would surface as
+        a TypeError far away from the profile that was missing it (ticket 03)."""
+        w = self.window(name, part)
+        if w is None:
+            raise KeyError(f"{self.id}: no memory window named {name!r}"
+                           + (f" in part {part!r}" if part is not None else ""))
+        return w
+
+    def layout_for_size(self, nbytes: int) -> ImageLayout:
+        """The declared layout a file of `nbytes` bytes uses: the largest one that fits,
+        else the smallest — `cal/binimage.py`'s historic rule, now reading its sizes and
+        bases from the profile (a 64K dump and anything bigger read as the full-space
+        layout; a file too short for the smallest layout reads as that layout and fails
+        later, where the error can say what the file was missing)."""
+        if not self.image_layouts:
+            raise KeyError(f"{self.id}: no image layouts are declared")
+        fits = [lay for lay in self.image_layouts if lay.size <= nbytes]
+        return max(fits, key=lambda lay: lay.size) if fits else min(self.image_layouts, key=lambda lay: lay.size)
 
 
 class UnknownPlatformError(ValueError):
@@ -466,22 +539,43 @@ def platform_ids() -> tuple[str, ...]:
 
 
 # ------------------------------------------------------------------- the v19 profile
-# The one platform this suite actually implements, recorded from the code that still owns
-# these numbers (build/checksum.py, cal/binimage.py, cal/parser.py). tests/test_platform.py
-# compares this profile against those constants, so the mirror cannot drift.
+# The one platform this suite actually implements. Since ticket 03 these windows, layouts
+# and checksum fields are the source the build/emu/hw/device modules read their numbers
+# from (each consumer imports them through its own module constants); the old rule was the
+# reverse — this profile mirrored the constants — and tests/test_platform.py still pins
+# the equality, from the other direction now.
 
 _V19_PART = "cpu"   # v19 is one 68HC11 with one address space; the name is here so the multi-part case (review point 2) is not a rename later
 
 _V19_ROM = MemoryWindow(
     "rom", _V19_PART, 0x8000, 0x10000, MemoryUsage.ROM,
     note="32K external program ROM at the top of the 64K map (`.org DataOrg`). File offset 0 of a 32K BIN "
-         "is CPU 0x8000; a 64K dump carries it at file offset 0x8000 — the address is the fact, the offset "
-         "depends on the image [verified: cal/binimage.py, ostrich.py]",
+         "is CPU 0x8000; a 64K dump carries it at file offset 0x8000 — see the image layouts below "
+         "[verified: cal/binimage.py, ostrich.py]",
 )
 _V19_EEPROM = MemoryWindow(
     "eeprom", _V19_PART, 0xB600, 0xB800, MemoryUsage.EEPROM,
     note="on-chip EEPROM, nested inside the ROM chip-select range (windows may nest); the firmware "
          "checksum skips it [verified: build/checksum.py, T-SMEC v19 `CaculateChecksum`]",
+)
+_V19_OUTMAP = MemoryWindow(
+    "outmap", _V19_PART, 0x8F00, 0x8F11, MemoryUsage.ROM,
+    note="the output router's OUTMAP table, 17 bytes (flags, 4 port A moves, 4 port B moves), in free "
+         "ROM after the calibration. A choice the router patch makes with its own `.org`, not a "
+         "firmware-fixed address [verified: build/router.py]",
+)
+
+_V19_LAYOUTS = (
+    ImageLayout(
+        "32k-bin", _V19_PART, base=_V19_ROM.start, size=_V19_ROM.size,
+        note="a 27C256/32K BIN: file offset 0 is the ROM base, which is also the socket's chip address 0 "
+             "(a 27C256 has no A15) [verified: cal/binimage.py, ostrich.py, onerom.py]",
+    ),
+    ImageLayout(
+        "64k-dump", _V19_PART, base=0x0000, size=0x10000,
+        note="a full 64K address-space dump: the ROM window sits at file offset 0x8000 "
+             "[verified: cal/binimage.py `_offset`]",
+    ),
 )
 
 _V19_ROM_SUM = ChecksumModel(
@@ -536,10 +630,12 @@ TSMEC_V19 = Platform(
     # Both spellings occur in cal files the suite reads: the tune's own firmware, and the
     # protection module template [verified: tests/fixtures/car_3bar.mpt, protect.tpl].
     asm_patterns=("t-smec_v19.asm", "t-smec_v19_protect.asm"),
-    memory=(_V19_ROM, _V19_EEPROM),
+    memory=(_V19_ROM, _V19_EEPROM, _V19_OUTMAP),
+    image_layouts=_V19_LAYOUTS,
     checksums=(_V19_ROM_SUM,),
-    notes="Phase 0 mirror: this profile records what the code already does. Only the scale-fix gate "
-          "(ticket 02) reads it so far.",
+    notes="Phase 0 profile: since ticket 03 the build, emu, hw and device modules read their map "
+          "constants (bank base, image layouts, checksum fixer, OUTMAP slot) from these windows and "
+          "fields; ticket 02 gates the scale fixes on this profile, ticket 04 the rules, ticket 05 the CLI.",
 )
 
 register(TSMEC_V19)

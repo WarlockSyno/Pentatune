@@ -115,8 +115,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..cal.parser import CalFile
+from ..platform import TSMEC_V19
 from .firmware import Firmware
 from .hardware import Chip, HardwareError
+
+_ROM = TSMEC_V19.need_window("rom")
+_ROM_BASE = _ROM.start                            # image offset 0 (ticket 03)
 
 # ---- budgets
 LOOP_BUDGET_US = 10_750.0        # the 0x2B = 43 tick slot at 4 us/tick (ASM L1624)
@@ -668,14 +672,14 @@ def check_budgets(results: list[ScenarioResult], fw: Firmware | None = None) -> 
                 % (r.worst_stack, STACK_FAIL_DEPTH, STACK_BUDGET,
                    r.worst_stack_index, r.worst_stack_t_us / 1000.0)))
     if fw is not None:
-        lo, hi = 0x8000, CODE_END
+        lo, hi = _ROM_BASE, CODE_END
         if not lo <= fw.code_start < hi:
             breaches.append(Breach(
                 "rom_layout", "rom", fw.code_start, hi,
                 "ROM layout broken: code starts at 0x%04X, outside the code region" % fw.code_start))
-        elif len(fw.image) != 0x8000:
+        elif len(fw.image) != _ROM.size:
             breaches.append(Breach(
-                "rom_layout", "rom", len(fw.image), 0x8000,
+                "rom_layout", "rom", len(fw.image), _ROM.size,
                 "ROM layout broken: image is %d bytes, expected 32 KiB" % len(fw.image)))
     return breaches
 
@@ -685,10 +689,10 @@ def rom_layout(fw: Firmware) -> dict:
     what each region has left, and where the fixed furniture sits."""
     cal_end = fw.code_start
     return {
-        "calibration": [0x8000, cal_end],
+        "calibration": [_ROM_BASE, cal_end],
         "code": [cal_end, CODE_END],
         "vectors": [0xFFD6, 0x10000],
-        "cal_bytes": cal_end - 0x8000,
+        "cal_bytes": cal_end - _ROM_BASE,
         "code_bytes": CODE_END - cal_end,
         "stack": "0xDA-0xFF (38 bytes, hard fail at %d in use)" % STACK_FAIL_DEPTH,
         "fault_regs": "0x1E-0x25 (MRU fault index list)",
