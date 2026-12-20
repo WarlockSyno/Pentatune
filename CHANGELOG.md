@@ -7,6 +7,9 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Added
+- **Platform profile layer** (ECU-agnostic program, Phase 0 ticket 01): `src/tsmec/platform.py` describes an ECU family as data — CPU/ISA facts, memory windows (absolute addresses, which part's address space, whether the range is even in the file), checksum models (what they cover and skip, how wide they are accumulated versus how wide the ECU actually compares, where the value lives and which bytes may absorb the correction, in which order), the display-scale fix set belonging to that platform, its safety-rule vocabulary, and its transport capabilities including how far each claim is proven. A registry maps `;mpassmfile` to a profile and **refuses to guess** an unknown firmware: the error names the tag, lists what is known, and says where to register a new profile. One platform is registered, `tsmec-v19`, carrying the facts the code already hard-codes (tests/test_platform.py compares the profile with `build/checksum.py` / `build/golden.py` / `cal/parser.py` so the mirror cannot drift). **Nothing in the app reads it yet** — v19 behaviour and bytes are unchanged; tickets 02-05 gate the scale fixes, move the `0x8000` / `0xFF50` / `0x8F00` constants, split rules per platform and de-`<asm>` the CLI onto it. The schema is generation-neutral and reviewed against the NGC3 shape (32-bit PowerPC, a 960 KB image above the 16-bit address space, two CPUs with opposite byte order, three different integrity fields) in that module's docstring, with tests/test_platform.py building exactly that shape as data; the two gaps the review found (per-part ISA, per-OS-build checksum bounds) are recorded there rather than guessed at.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed
