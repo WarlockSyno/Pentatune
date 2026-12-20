@@ -11,7 +11,15 @@ Gates, in order:
   budgets   scenario runner loop-time / stack / ROM-layout budgets (python -m tsmec.emu.scenarios)
   ratchet   per-module coverage floors (scripts/check_coverage.py); needs all five fixtures
             AND TSMEC_GOLDEN, the conditions the floors were recorded under
-  golden    golden-set byte-for-byte rebuild (python -m tsmec.build.golden)
+  golden    golden-set byte-for-byte rebuild (python -m tsmec.build.golden): the five T-SMEC v19 pairs,
+            unchanged by the per-platform gates below
+  golden:<platform>
+            one gate per further platform (tt3-v1, tt3ii-v1, tsbec-v3, tglhs-v1), each running
+            python -m tsmec.build.golden --platform <platform>. T3 / T3 II rebuild released BINs; T-SBEC / T-GLHS
+            have no released BIN and are gated on ASM-internal consistency only (docs/golden-sets.md). They need
+            the archive fixtures (python scripts/fetch_golden_archive.py) and are SKIPPED, with that reason,
+            when those are absent. They never stand in for the v19 gate: a missing v19 golden set is still
+            its own SKIPPED line.
 
 Each gate ends as PASS, FAIL or SKIPPED. SKIPPED always prints its reason: the
 gate needs private, git-ignored files (fixtures, TSMEC_GOLDEN) that are absent.
@@ -44,8 +52,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_coverage import PRIVATE_FIXTURES  # noqa: E402  (single source for the list)
 
-GATE_ORDER = ("ruff", "pytest", "lint", "budgets", "ratchet", "golden")
+sys.path.insert(0, str(ROOT / "src"))
+from tsmec.build import golden_sets  # noqa: E402  (dependency-free registry; the gates themselves run in subprocesses)
+
+PLATFORM_GATES = tuple(f"golden:{g.platform}" for g in golden_sets.archive_sets())
+GATE_ORDER = ("ruff", "pytest", "lint", "budgets", "ratchet", "golden") + PLATFORM_GATES
 PASS, FAIL, SKIPPED = "PASS", "FAIL", "SKIPPED"
+NAME_WIDTH = max(len(n) for n in GATE_ORDER)
 
 
 @dataclass
@@ -81,6 +94,22 @@ def golden_skip_reason(env: dict[str, str]) -> str | None:
     if not Path(gold).expanduser().is_dir():
         return "TSMEC_GOLDEN is set but is not a folder"
     return None
+
+
+def archive_dir(env: dict[str, str], root: Path = ROOT) -> Path:
+    """Where the archive-derived golden fixtures live (same rule as golden_sets.archive_dir, but rooted at `root`)."""
+    return Path(env.get(golden_sets.ARCHIVE_ENV) or fixture_dir(env, root) / "archive")
+
+
+def platform_skip_reason(gset, env: dict[str, str], root: Path = ROOT) -> str | None:
+    """None when every archive fixture the set reads is present, else which ones are missing and how to get them."""
+    archive = archive_dir(env, root)
+    missing = golden_sets.missing_files(gset, archive)
+    if not missing:
+        return None
+    shown = ", ".join(missing[:3]) + (f" (+{len(missing) - 3} more)" if len(missing) > 3 else "")
+    return (f"archive fixtures missing in {archive / gset.dirname}: {shown} "
+            f"(extract them: python scripts/fetch_golden_archive.py)")
 
 
 def ratchet_skip_reason(env: dict[str, str], miss_all: list[str], quick: bool) -> str | None:
@@ -157,6 +186,9 @@ def build_gates(env: dict[str, str], *, quick: bool = False, root: Path = ROOT,
         Gate("golden", [py, "-m", "tsmec.build.golden"], golden_skip_reason(env),
              "golden-set rebuild"),
     ]
+    for g in golden_sets.archive_sets():
+        gates.append(Gate(f"golden:{g.platform}", [py, "-m", "tsmec.build.golden", "--platform", g.platform],
+                          platform_skip_reason(g, env, root), f"{g.platform} golden set ({g.kind})"))
     for g in gates:
         if overrides and g.name in overrides:
             g.cmd, g.skip_reason = list(overrides[g.name]), None
@@ -230,7 +262,7 @@ def exit_code(results: Sequence[Result]) -> int:
 def format_summary(results: Sequence[Result]) -> str:
     lines = ["", "=" * 70, "check_all summary", "=" * 70]
     for r in results:
-        lines.append(f"{r.status:<8} {r.name:<8} {r.detail}")
+        lines.append(f"{r.status:<8} {r.name:<{NAME_WIDTH}} {r.detail}")
     n = {s: sum(r.status == s for r in results) for s in (PASS, FAIL, SKIPPED)}
     lines.append("-" * 70)
     lines.append(f"{n[PASS]} passed, {n[FAIL]} failed, {n[SKIPPED]} skipped"

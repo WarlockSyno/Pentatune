@@ -31,20 +31,24 @@ def test_other_commands_that_read_files_report_the_same_way(argv, tmp_path, synt
     missing = tmp_path / "gone.bin"
     args = [a.format(mpt=synth_lf) for a in argv] + [missing]
     rc, out, err = _run(capsys, args)
-    assert rc == 2 and err.count("\n") == 1 and str(missing) in err
+    errs = [l for l in err.splitlines() if not l.startswith("WARNING  ")]   # the undeclared-ECU notice may ride along
+    assert rc == 2 and len(errs) == 1 and str(missing) in errs[0]
 
 
 def test_a_file_that_cannot_be_written_is_the_same_error(tmp_path, synth_lf, capsys):
     out_path = tmp_path / "no-such-dir" / "out.mpt"
     rc, out, err = _run(capsys, ["mapsensor", synth_lf, "3", "-o", out_path])
-    assert rc == 2 and err.count("\n") == 1 and "Traceback" not in err
+    errs = [l for l in err.splitlines() if not l.startswith("WARNING  ")]   # the undeclared-ECU notice rides along
+    assert rc == 2 and len(errs) == 1 and "Traceback" not in err
 
 
 def test_findings_keep_exit_one_distinct_from_a_file_error(synth_lf, capsys, monkeypatch):
     from tsmec.checks.rules import ERROR, Finding
     monkeypatch.setattr("tsmec.cli.run_all", lambda cal: [Finding("x", ERROR, "an error", ())])
     rc, out, err = _run(capsys, ["check", synth_lf])
-    assert rc == 1 and err == "" and out.splitlines()[-1] == "1 finding(s)"
+    assert rc == 1 and out.splitlines()[-1] == "1 finding(s)"
+    # stderr carries only the undeclared-ECU notice (synth declares no ';mpassmfile', ticket 05)
+    assert err and all(l.startswith("WARNING  ") for l in err.splitlines())
 
 
 def test_a_clean_check_still_exits_zero(synth_lf, capsys, monkeypatch):

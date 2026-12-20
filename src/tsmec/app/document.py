@@ -284,8 +284,17 @@ class DocumentMixin:
     def _loaded(self):
         cal = self.tune.cal
         model = meta.describe_model(cal)
-        self.statusBar().showMessage(f"{cal.path.name}  ·  {len(cal.tables)} tables  ·  {cal.map_bar:g}-bar MAP  ·  "
-                                     f"{cal.header.get('mpinjsize', '?')} lb/hr" + (f"  ·  {model}" if model else ""))
+        msg = f"{cal.path.name}  ·  {len(cal.tables)} tables  ·  {cal.map_bar:g}-bar MAP  ·  " \
+              f"{cal.header.get('mpinjsize', '?')} lb/hr" + (f"  ·  {model}" if model else "")
+        declared = (cal.header.get("mpassmfile") or "").strip()
+        if cal.platform is None:
+            # ticket 05: a tune that names no ECU edits on the ;mp tags' own scales (ticket 02) —
+            # never silently. The bar shows it until the next action; the tag name matches
+            # cal/tuningmode.py's spelling of the header tag.
+            msg += ("  ·  ⚠ declares no ECU: no ';mpassmfile' tag, so no firmware-specific corrections apply"
+                    if not declared else
+                    f"  ·  ⚠ no profile matches ';mpassmfile {declared}', so no firmware-specific corrections apply")
+        self.statusBar().showMessage(msg)
         self.log.set_cal(cal)
         self.analyze.hist.set_cal(cal)
         from ..cal import tuningmode

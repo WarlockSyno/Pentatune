@@ -24,6 +24,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from ..platform import TSMEC_V19
+
+_ROM = TSMEC_V19.need_window("rom")     # the ROM window a capture must sit inside (ticket 03)
+
 SCHEMA = "tsmec.bench.fixture/1"
 CAPTURE_SCHEMA = "tsmec.bench.capture/1"
 IMPORTER = "tsmec.bench/1"
@@ -283,14 +287,14 @@ def capture_from_dict(d: dict, fixture_provenance: str, where: str = "capture") 
             raise FixtureError(f"{where}: RAM 0xF2 and 0xFE cannot be read in hi-speed mode "
                                f"(the protocol uses them as commands)")
     if device == "ostrich" and fmt == "image":
-        if len(cap.data) != 0x8000:
+        if len(cap.data) != _ROM.size:
             raise FixtureError(f"{where}: a ROM image is 32768 bytes, got {len(cap.data)}")
     if device == "ostrich" and fmt == "read":
         if cap.address is None:
             raise FixtureError(f"{where}: an Ostrich read capture needs an address")
         if not cap.data:
             raise FixtureError(f"{where}: an Ostrich read capture needs bytes")
-        if not 0x8000 <= cap.address or cap.address + len(cap.data) > 0x10000:
+        if not _ROM.start <= cap.address or cap.address + len(cap.data) > _ROM.end:
             raise FixtureError(f"{where}: read at {cap.address:#06x} is outside the 32K ROM")
     if device == "wideband":
         if cap.encoding not in ("ascii", "hex"):

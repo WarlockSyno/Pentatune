@@ -11,8 +11,13 @@ from tsmec.cal.parser import CalFile
 AX = dict(xaxis="X 0 255 raw", yaxis="Y 0 255 raw")
 
 
-def _load(tmp_path, tables):
-    return CalFile.load(synth.write_synth_mpt(tmp_path / "x.mpt", tables=tables))
+def _load(tmp_path, tables, header=None):
+    return CalFile.load(synth.write_synth_mpt(tmp_path / "x.mpt", tables=tables, header=header))
+
+
+def _load_v19(tmp_path, tables):
+    """The firmware corrections apply to the platform that owns them (ticket 02): declare v19."""
+    return _load(tmp_path, tables, synth.V19_HEADER)
 
 
 # ---- a point edit keeps the convention the curve's slopes were written in (4 conventions in the wild) ----
@@ -88,7 +93,7 @@ def _scalar_tables():
 
 
 def test_rpm_and_speed_words_show_real_units(tmp_path):
-    cal = _load(tmp_path, _scalar_tables())
+    cal = _load_v19(tmp_path, _scalar_tables())
     for name in ("ACLRPM", "ACCRPM", "MPRPML", "MPRPMH", "RPMDLT", "PNDLT", "BRPMLO", "BRPMHI"):
         ax = cal.by_name[name].yaxis
         assert (ax.hi, ax.unit) == (8191.875, "rpm"), name         # 65535 counts / 8 counts per rpm
@@ -103,13 +108,13 @@ def test_rpm_and_speed_words_show_real_units(tmp_path):
 
 
 def test_a_correction_only_applies_to_the_range_it_was_written_for(tmp_path):
-    cal = _load(tmp_path, [synth.scalar("ACLRPM", 0, "RPM 0 300 raw"), synth.scalar("AISPN", 0, "RPM 0 2048 rpm")])
+    cal = _load_v19(tmp_path, [synth.scalar("ACLRPM", 0, "RPM 0 300 raw"), synth.scalar("AISPN", 0, "RPM 0 2048 rpm")])
     assert cal.by_name["ACLRPM"].yaxis.hi == 300                   # not the tag the fix expects: left alone
     assert cal.by_name["AISPN"].yaxis.hi == 2040
 
 
 def test_more_firmware_scales(tmp_path):
-    cal = _load(tmp_path, _scalar_tables())
+    cal = _load_v19(tmp_path, _scalar_tables())
     y = {n: cal.by_name[n].yaxis for n in ("PNDLTP", "MPRMPD", "RPMDEF", "CLDPOS", "TIMED2", "FANBAT", "MPDAGL",
                                            "BOOSTP", "INCSRT", "PURMAP")}
     assert y["MPRMPD"].to_eng(0x200, 0xFFFF) == pytest.approx(64)      # 512 counts / 8

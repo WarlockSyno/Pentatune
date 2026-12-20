@@ -34,3 +34,4 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - `.scratch/` is git-ignored (`.gitignore` and `.git/info/exclude`), so issues stay local and never ride along in a push.
 - Do not paste firmware source, tune contents, BIN bytes or anything else covered by `NOTICE` into an issue file. Reference the fixture path instead; the fixture is not ours to publish.
 - Nothing written here authorises a flash or a write to the car. Every serial and flash path in this repo is simulator-tested only; Warlock flashes after his own review.
+- Third-party-derived definitions are authored here but ship only through the definitions channel (`pentatune-definitions`), per the AGENTS.md non-negotiable #2 exception — never into this repo or its releases.

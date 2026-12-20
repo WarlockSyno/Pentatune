@@ -17,6 +17,10 @@ from pathlib import Path
 from typing import Callable
 
 from . import APP_NAME, __version__, appdata
+from .platform import TSMEC_V19 as _PROFILE   # aliased: `import platform` above is the standard library's
+
+# The probe address the Ostrich steps read twice: the ROM window's base on the ECU bus.
+_PROBE_ADDR = _PROFILE.need_window("rom").start
 
 
 @dataclass
@@ -227,10 +231,10 @@ def ostrich_check(port, cal=None, progress: Callable[[Step], None] | None = None
 
     def read_twice():
         dev = st["dev"]
-        a, b = dev.read(0x8000, 256), dev.read(0x8000, 256)
+        a, b = dev.read(_PROBE_ADDR, 256), dev.read(_PROBE_ADDR, 256)
         if a != b:
-            raise ValueError("two reads of 0x8000 differ: noisy link or the cable is loose")
-        return f"0x8000: {a[:8].hex(' ')} ... (two reads agree)"
+            raise ValueError(f"two reads of {_PROBE_ADDR:#06x} differ: noisy link or the cable is loose")
+        return f"{_PROBE_ADDR:#06x}: {a[:8].hex(' ')} ... (two reads agree)"
 
     def write_back():
         dev = st["dev"]

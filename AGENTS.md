@@ -12,10 +12,19 @@ not ours to publish.
    burns, no serial commands to an ECU. Every serial and flash path in this repo
    is simulator-tested only; none of it has been run on hardware. Warlock does
    the flashing, after his own review.
-2. **Never commit third-party firmware, tunes or BINs.** `tests/fixtures/` holds
+2. **Never commit third-party firmware, tunes or BINs to this repo.** `tests/fixtures/` holds
    the T-SMEC v19 source, the car's tune and its BIN. They are not ours to
    publish and are git-ignored. Same for `tsmec-suite.zip`, which contains
    copies of them. A commit that adds any of those is a leak, not a mistake.
+
+   **Exception — the definitions channel.** Third-party-derived *definitions* (platform
+   definitions, calibration metadata, provenance-ledgered packs generated from publicly
+   circulated sources) are authored by the builder tooling in this repo but live ONLY in
+   the separate definitions channel (`pentatune-definitions`), never in this repository or
+   its releases. Every published pack must carry provenance metadata: source origin,
+   source-file SHA-256, generating script version, and attribution. Takedown requests are
+   honored the same way DDex89's projects honor them. Firmware images, tune payloads and
+   BINs stay out of *both* places.
 3. **Do not edit the owner's real tune files** (`*.mpt`, `*.tpl`, `*.bin` outside
    `tests/fixtures/`) or anything under `_reference/`. Copy them first.
 4. **No commit, push, or remote without explicit approval.**

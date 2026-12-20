@@ -332,3 +332,30 @@ def test_disarmed_arm_action_is_disabled_without_a_bound_device(window):
     assert w._ostrich_open("")
     assert not w.live_act.isEnabled()                    # connected, but no tune to bind
     w.ostrich_disconnect()
+
+
+# --- ticket 05: a tune that names no ECU is announced where it is opened ---------------------
+
+def test_loading_an_undeclared_tune_says_so_in_the_status_bar(window, synth_lf):
+    w, app = window
+    w._load(str(synth_lf))                               # the synthetic tune carries no ';mpassmfile'
+    msg = w.statusBar().currentMessage()
+    assert "declares no ECU" in msg and ";mpassmfile" in msg
+
+
+def test_loading_a_tune_whose_ecu_matches_no_profile_says_so(window, tmp_path):
+    w, app = window
+    p = tmp_path / "odd.mpt"
+    synth.write_synth_mpt(p, header={**synth.HEADER, "mpassmfile": "daytona-vnt.asm"})
+    w._load(str(p))
+    msg = w.statusBar().currentMessage()
+    assert "no profile matches" in msg and "daytona-vnt.asm" in msg
+
+
+def test_loading_a_declared_tune_announces_nothing(window, tmp_path):
+    w, app = window
+    p = tmp_path / "declared.mpt"
+    synth.write_synth_mpt(p, header={**synth.HEADER, "mpassmfile": "T-SMEC_v19.asm"})
+    w._load(str(p))
+    assert "declares no ECU" not in w.statusBar().currentMessage()
+    assert "no profile matches" not in w.statusBar().currentMessage()

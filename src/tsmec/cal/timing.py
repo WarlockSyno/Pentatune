@@ -19,8 +19,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..platform import TSMEC_V19
 from .model import Table
 from .parser import CalFile
+
+SIGN_BIT = TSMEC_V19.isa.sign_bit   # the native word's top bit, from the profile (ticket 03): asld saturates when it comes up
 
 
 def lookup(t: Table, a: int) -> int:
@@ -53,7 +56,7 @@ def _with_mult(cal: CalFile, adv: int, rpm_raw: int) -> int:
     d = (-adv) * m
     for _ in range(2):  # asld twice, saturating at 0x81 if the sign bit comes up
         d = (d << 1) & 0xFFFF
-        if d & 0x8000:
+        if d & SIGN_BIT:
             return -127
     a = d >> 8
     if d & 0x80:

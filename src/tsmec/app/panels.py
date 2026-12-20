@@ -678,7 +678,7 @@ class BanksDialog(QDialog):
         if not path:
             return
         img = Path(path).read_bytes()
-        if len(img) != 0x8000 or not checksum.is_valid(img):
+        if len(img) != checksum.ROM_SIZE or not checksum.is_valid(img):
             QMessageBox.warning(self, "Banks", "That isn't a 32K BIN with a good checksum; a safe bank must run.")
             return
         token = self._link_token()

@@ -62,10 +62,13 @@ import random
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from ..platform import TSMEC_V19
 from .hc11mini import CPU
 
+_ROM_BASE = TSMEC_V19.need_window("rom").start   # image offset 0 (ticket 03)
+
 RETURN_SENTINEL = 0xBEEF   # same convention as hc11mini.CPU.call()
-RAM_LIMIT = 0x8000         # compare RAM only; images may legitimately differ in ROM
+RAM_LIMIT = _ROM_BASE      # compare RAM only; images may legitimately differ in ROM (the boundary is where the ROM window starts)
 DIRECT_PAGE = range(0x00, 0x100)   # where the firmware's own variables live
 
 
@@ -92,7 +95,7 @@ def mutate(fw, *patches: tuple[int, int]) -> MutatedFirmware:
     copy. `fw` itself and its image are never written to."""
     img = bytearray(fw.image)
     for addr, value in patches:
-        img[addr - 0x8000] = value & 0xFF
+        img[addr - _ROM_BASE] = value & 0xFF
     return MutatedFirmware(bytes(img), dict(fw.symbols), tuple(patches))
 
 

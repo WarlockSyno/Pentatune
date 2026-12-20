@@ -3,6 +3,14 @@
 are implemented; anything else raises so gaps are visible, never silent."""
 import re
 
+from ..platform import TSMEC_V19
+
+# The map this interpreter models, from the profile since ticket 03: the ROM window is
+# what a `CPU(rom)` image is, writes below it land in RAM, the EEPROM window reads blank.
+_ROM = TSMEC_V19.need_window("rom")
+_EEPROM = TSMEC_V19.need_window("eeprom")
+SIGN16 = TSMEC_V19.isa.sign_bit          # the 16-bit top bit, for the N/V flag arithmetic
+
 
 def load_symbols(lst):
     sym = {}
@@ -156,9 +164,9 @@ class CPU:
 
     def __init__(self, rom):
         self.m = bytearray(0x10000)
-        for i in range(0x8000, 0x10000):
-            self.m[i] = rom[i - 0x8000]
-        for i in range(0xB600, 0xB800):
+        for i in range(_ROM.start, _ROM.end):
+            self.m[i] = rom[i - _ROM.start]
+        for i in range(_EEPROM.start, _EEPROM.end):
             self.m[i] = 0xFF
         self.a = self.b = 0
         self.x = self.y = 0
@@ -190,7 +198,7 @@ class CPU:
         self.writes.append((a, v & 0xFF))
         if a in self.io_write:
             self.io_write[a](v & 0xFF)
-        if a < 0x8000:
+        if a < _ROM.start:
             self.m[a] = v & 0xFF
 
     def rd16(self, a):
@@ -363,18 +371,18 @@ class CPU:
                 return self.rd16(modes[hi]())
             if not isb and lo == 3:      # subd (bare 83 page) / cpd (1A page)
                 v = val16(); dd = self.d(); r = (dd - v) & 0xFFFF
-                self.c = int(v > dd); self.v = int(((dd ^ v) & (dd ^ r) & 0x8000) != 0); self.nz16(r)
+                self.c = int(v > dd); self.v = int(((dd ^ v) & (dd ^ r) & SIGN16) != 0); self.nz16(r)
                 if idx != '1a':          # cpd compares without storing
                     self.a, self.b = r >> 8, r & 0xFF
                 return
             if isb and lo == 3:          # addd
                 v = val16(); dd = self.d(); r = dd + v
                 self.c = int(r > 0xFFFF); rr = r & 0xFFFF
-                self.v = int((~(dd ^ v) & (dd ^ rr) & 0x8000) != 0); self.nz16(rr)
+                self.v = int((~(dd ^ v) & (dd ^ rr) & SIGN16) != 0); self.nz16(rr)
                 self.a, self.b = rr >> 8, rr & 0xFF; return
             if not isb and lo == 0xC:    # cpx / cpy
                 v = val16(); r = ((ireg if idx != 'cd' else self.x) - v) & 0xFFFF
-                self.c = int(v > ireg); self.v = int(((ireg ^ v) & (ireg ^ r) & 0x8000) != 0)
+                self.c = int(v > ireg); self.v = int(((ireg ^ v) & (ireg ^ r) & SIGN16) != 0)
                 self.nz16(r); return
             if isb and lo == 0xC:        # ldd
                 v = val16(); self.nz16(v); self.v = 0
@@ -442,7 +450,7 @@ class CPU:
             # C set when the X operand is 0 (quotient forced to $FFFF); IDIV
             # sets V on a $8000 dividend, FDIV when X <= D.
             d, x = self.d(), self.x
-            self.v = int(d == 0x8000) if op == 0x02 else int(x <= d)
+            self.v = int(d == SIGN16) if op == 0x02 else int(x <= d)
             if x == 0 or (op == 0x03 and x <= d):
                 # quotient does not fit: C set on divide by zero, V set on the
                 # overflow; the chip leaves $FFFF in X either way

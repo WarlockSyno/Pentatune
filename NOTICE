@@ -17,6 +17,11 @@ Not covered by that licence:
   copies you supply; the tests that need them skip unless they are in
   tests/fixtures/ or a folder named by TSMEC_FIXTURES.
 
+- Firmware sources, calibrations and BINs from the public turbonator-wiki archive (T-T3, T-T3 II, T-SBEC, T-GLHS),
+  used as golden-set fixtures. They are not in this repository either: only their file names and SHA-256 hashes are
+  (src/tsmec/build/golden_sets.py). scripts/fetch_golden_archive.py extracts them from a local copy of the archive
+  into a git-ignored folder (tests/fixtures/archive, or TSMEC_ARCHIVE_FIXTURES).
+
 - MPTune, MP Scan and Moates products. Pentatune reads and writes their file
   formats and talks to Moates hardware from published or observed behaviour; it
   contains none of their code.

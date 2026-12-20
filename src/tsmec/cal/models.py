@@ -29,9 +29,13 @@ shows up in the models the same way it does in the ECU.
 """
 from __future__ import annotations
 
+from ..platform import TSMEC_V19
+
 from . import timing
 from .model import Table
 from .parser import CalFile
+
+SIGN_BIT = TSMEC_V19.isa.sign_bit   # the native word's top bit — what `bpl` tests — from the profile (ticket 03)
 
 
 def lookup_byte(cal: CalFile, name: str, a: int) -> int:
@@ -180,7 +184,7 @@ def fuel_pulsewidth(cal: CalFile, *, map_raw: int, off_idle: bool, full_throttle
         base = min(part, wot)
 
     combined = (base + scatter) & 0xFFFF
-    if combined & 0x8000:                      # bpl fails: PW is PTPW alone
+    if combined & SIGN_BIT:                      # bpl fails: PW is PTPW alone
         return ptpw
 
     # The modifiers multiply, instruction for instruction (ASM 6813):
