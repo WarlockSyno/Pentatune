@@ -15,8 +15,11 @@ stock values to put back. Checked against T-SMEC v19:
 
 The learned values themselves stay in RAM; watch them with adaptive_channels().
 
-    enable(cal, settings=SETTINGS)   saves the old bytes in a `;mptuningmode NAME=0xNN,...` header
-                                      line, then writes the tuning values; one undo step
+    enable(cal, settings=SETTINGS)   saves the old bytes in a `;pentatune-tuningmode NAME=0xNN,...`
+                                      comment line (plain ';', deliberately not an ';mp' tag, so
+                                      MPTune opens the file without its "Unknown table definition
+                                      code" warning; the legacy `;mptuningmode` form is still read),
+                                      then writes the tuning values; one undo step
     disable(cal)                     puts the saved bytes back and removes the line; one undo step
     is_enabled(cal)                  -> bool
     saved(cal)                       -> {name: raw} from the header line
@@ -30,8 +33,14 @@ from dataclasses import dataclass
 from ..logger.channels import Channel, load_channels
 from .parser import CalFile
 
-TAG = "mptuningmode"
-TAG_LINE_RE = re.compile(r"^\s*;" + TAG + r"\b[ \t]*(.*)$")
+# The bookkeeping line must stay OUT of the ';mp' namespace: MPTune treats every ';mp...' line as
+# its own vocabulary and warns "Unknown table definition code at location N" about any code it does
+# not know, so the legacy `;mptuningmode` form made every re-open of a tuning-mode tune in MPTune
+# look corrupt. enable() writes the plain-comment form; the legacy one is still read (found, parsed
+# and removed) so tunes saved by older Pentatune versions keep working.
+TAG = "mptuningmode"               # legacy form; the parser registers it in header_lines
+TAG_NEW = "pentatune-tuningmode"   # what enable() writes: a plain ';' comment MPTune ignores
+TAG_LINE_RE = re.compile(rf"^\s*;(?:{TAG}|{TAG_NEW})\b[ \t]*(.*)$")
 
 
 @dataclass(frozen=True)
@@ -94,7 +103,7 @@ def enable(cal: CalFile, settings: tuple[Setting, ...] = SETTINGS) -> list[Setti
         raise ValueError("this cal has none of the adaptive threshold tables")
     keep = ",".join(f"{s.table}=0x{cal.raw(s.table):02X}" for s in use)
     with cal.edit("Tuning mode on"):
-        cal.replace_lines(_insert_at(cal), 0, [f";{TAG} {keep}"])
+        cal.replace_lines(_insert_at(cal), 0, [f";{TAG_NEW} {keep}"])
         for s in use:
             cal.set_raw(cal.by_name[s.table], 0, s.value)
     return use
@@ -110,9 +119,9 @@ def disable(cal: CalFile) -> dict[str, int]:
         for k, v in old.items():
             cal.set_raw(cal.by_name[k], 0, v)
         cal.replace_lines(i, 1, [])
-    if cal.header_lines.get(TAG) == i:   # loaded from a file with the tag: forget the stale line number
-        cal.header_lines.pop(TAG)
-        cal.header.pop(TAG, None)
+    if cal.header_lines.get(TAG) == i:   # legacy line only: the parser registered it as an ';mp' tag,
+        cal.header_lines.pop(TAG)        # so forget the stale line number (the plain-comment form is
+        cal.header.pop(TAG, None)        # never registered, nothing to clean up for it)
     return old
 
 
