@@ -3,6 +3,22 @@
 `CalFile.load()` keeps every line as written. Edits replace single number
 tokens in place, so an unedited file saves back byte for byte and an edited
 one differs only in the numbers that changed (MPTune keeps working).
+
+Where MPTune tag corrections are recorded
+-----------------------------------------
+A `;mp` tag can say the wrong thing about a table's display scale; the firmware ASM is the
+truth. Each such correction is one row in `SCALE_FIXES` / `RANGE_FIXES` below, with its reason
+string (the reason is shown to the user in the table's description). The bytes and the tags in
+the file are never changed - only how `Axis` displays them.
+
+A correction is a fact about one firmware, not about a table name, so rows are *per platform*:
+the rows in this module are the T-SMEC v19 set (every one traced in T-SMEC_v19.asm) and apply
+only to a calibration whose `;mpassmfile` resolves to a platform whose
+`Platform.scale_fixes` points here (`tsmec.platform`: today `tsmec-v19`). A calibration for any
+other firmware, or one that declares none, gets *no* corrections - its tags' display scales pass
+through untouched until rows traced against *its* ASM exist. To correct a table on another
+platform, add rows to that platform's own fix set, never to these lists: a v19 row applied to a
+same-named table on a different ECU shows a real number wrongly.
 """
 from __future__ import annotations
 
@@ -12,6 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..fsutil import atomic_write
+from ..platform import ASSMFILE_TAG, NO_SCALE_FIXES, Platform, UnknownPlatformError, platform_for_header
 from .model import Axis, Datum, Kind, Table
 
 LABEL_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:")
@@ -46,6 +63,8 @@ def _axis(text: str | None) -> Axis | None:
 SIGNED_TYPES = {2, 12, 13, 14, 19}
 
 # Tags that give the wrong display scale, checked against the firmware. (cname, axis, tagged hi, real hi, why)
+# THE T-SMEC v19 SET: applied only through `tsmec-v19`'s `Platform.scale_fixes` (see the module docstring),
+# never by table name alone. Rows for another firmware belong in that platform's own set.
 SCALE_FIXES = [
     ("IDLDEF", "y", 8160.0, 2040.0,
      "Shown at 8 rpm per count. The .mpt tags it 0-8160 (32 rpm per count), but the firmware uses this byte "
@@ -74,6 +93,7 @@ SCALE_FIXES += [(n, "y", 255.0, 8191.875, _RPM_WORD, "rpm", "RPM") for n in ("PN
 _DELTA = ("A pressure difference (compared with baro minus MAP, or added to a MAP value), so 0 means no "
           "difference: the .mpt shows it with the absolute -14.7 psi offset.")
 # Whole-range fixes, when the low end is wrong too: (table, axis, tagged (lo, hi), real (lo, hi), unit, name, why)
+# The T-SMEC v19 set, like SCALE_FIXES above.
 RANGE_FIXES = [
     ("RPMDEF", "y", (0.0, 8160.0), (0.0, 255.0), "steps", "AIS steps",
      "Idle air motor steps added to CALPOS (stock 160 steps), not rpm."),
@@ -96,6 +116,23 @@ RANGE_FIXES = [
      "Use 1, 3, 7, 15, 31 ..."),
 ] + [(n, "y", (-14.7, 29.4), (0.0, 44.1), "psi", "MAP difference", _DELTA)
      for n in ("PURMAP", "PURHYS", "ERRMAP", "MPLMOF")]
+
+
+def _platform_of(header: dict[str, str]) -> Platform | None:
+    """The platform a calibration's `;mpassmfile` resolves to, or None when it names none or one
+    this suite has no profile for. None is a normal answer here, not an error: the file still
+    opens and edits, it just gets no firmware-specific corrections (`_fixes_of`)."""
+    try:
+        return platform_for_header(header)
+    except UnknownPlatformError:
+        return None
+
+
+def _fixes_of(platform: Platform | None) -> tuple[list, list]:
+    """(SCALE_FIXES, RANGE_FIXES) rows that apply to `platform`; none at all for an unknown one."""
+    fixes = platform.scale_fixes if platform is not None else NO_SCALE_FIXES
+    scale, ranges = fixes.entries()
+    return list(scale), list(ranges)
 
 
 class CalFile:
@@ -165,14 +202,20 @@ class CalFile:
         if not tables:
             raise ValueError(f"{path.name} isn't a calibration: it has no ';mp' tagged tables. A tune is an MPTune "
                              ".mpt/.tpl text file; to read a ROM image use File > Open BIN.")
+        # Header tags precede every table, so `header` is complete here. The platform decides which
+        # display corrections apply (none for an unknown one), see the module docstring.
+        scale_fixes, range_fixes = _fixes_of(_platform_of(header))
         for t in tables:
-            cls._finish(t)
+            cls._finish(t, scale_fixes, range_fixes)
         cal = cls(path, lines, newline, header, tables)
         cal.header_lines = header_lines
         return cal
 
     @staticmethod
-    def _finish(t: Table) -> None:
+    def _finish(t: Table, scale_fixes, range_fixes) -> None:
+        """Derive a table's decoded fields from its tags, then apply the given platform's display
+        corrections. The rows are arguments, not module globals, so no caller can apply a set that
+        did not come from the calibration's own platform (`CalFile.platform`)."""
         g = t.tags.get
         t.cname = g("mptblcname", t.label.split("_")[0])
         t.lname = g("mptbllname", t.label)
@@ -187,14 +230,14 @@ class CalFile:
         # Signed y is set by the table type, as MPTune does (cTblStructure); SECRMP's x is signed too.
         if t.yaxis and t.tbltype in SIGNED_TYPES:
             t.yaxis.signed = True
-        for cname, which, tagged, real, why, *named in SCALE_FIXES:
+        for cname, which, tagged, real, why, *named in scale_fixes:
             ax = t.yaxis if which == "y" else t.xaxis
             if t.cname == cname and ax and ax.hi == tagged:
                 ax.hi = real
                 if named:
                     ax.unit, ax.name = named
                 t.desc = (why + " " + t.desc).strip()
-        for cname, which, tagged, real, unit, name, why in RANGE_FIXES:
+        for cname, which, tagged, real, unit, name, why in range_fixes:
             ax = t.yaxis if which == "y" else t.xaxis
             if t.cname == cname and ax and (ax.lo, ax.hi) == tagged:
                 (ax.lo, ax.hi), ax.unit, ax.name = real, unit, name
@@ -213,6 +256,12 @@ class CalFile:
             t.kind = Kind.RAW
 
     # ---------- values ----------
+    @property
+    def platform(self) -> Platform | None:
+        """The platform this calibration's `;mpassmfile` resolves to (None: undeclared or unknown).
+        Derived from the header each time, so an edit or undo of that tag can never leave it stale."""
+        return _platform_of(self.header)
+
     @property
     def map_bar(self) -> float:
         return float(self.header.get("mpbar", "2.0"))
@@ -361,14 +410,24 @@ class CalFile:
         for k, li in self.header_lines.items():
             if li == i:
                 self.header[k] = val
+                if k == ASSMFILE_TAG:   # a different platform means a different set of corrections
+                    self._refinish_all()
                 return
         for t in self.tables:
             if t.tag_lines.get(key) == i:
                 t.tags[key] = val
-                kind = t.kind
-                self._finish(t)
-                t.kind = kind  # an axis change never changes the layout
+                self._refinish(t, *_fixes_of(self.platform))
                 return
+
+    def _refinish(self, t: Table, scale_fixes, range_fixes) -> None:
+        kind = t.kind
+        self._finish(t, scale_fixes, range_fixes)
+        t.kind = kind  # an axis change never changes the layout
+
+    def _refinish_all(self) -> None:
+        rows = _fixes_of(self.platform)
+        for t in self.tables:
+            self._refinish(t, *rows)
 
     def _apply(self, entry, forward: bool) -> str:
         name, i, old, new = entry

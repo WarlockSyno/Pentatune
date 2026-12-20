@@ -7,6 +7,9 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Fixed
+- **Display-scale corrections no longer apply to other ECUs' tables** (ECU-agnostic program, Phase 0 ticket 02). The 35 corrections in `cal/parser.py` (`SCALE_FIXES` / `RANGE_FIXES`, 34 tables) were traced against the T-SMEC v19 firmware but applied by table name alone, so a T-SBEC tune's `AISPN`, `BOOSTP`, `TIMED2` ... were silently re-scaled with v19's numbers (measured: 20 tables on each of the 9 T-SBEC v3 templates in the public wiki archive). `CalFile.load` now resolves the platform from the tune's `;mpassmfile` (`CalFile.platform`, via `tsmec.platform`) and applies only that platform's fix set: v19 keeps all of them, and a tune that names another firmware — or none — gets none, so the `;mp` tags' own display scales show through until corrections traced against that firmware exist. v19 behaviour is unchanged (parse output of the owner's tune, the protect template and the 14 T-SMEC wiki templates is identical before and after; no tune bytes are touched either way). Changing the `;mpassmfile` tag in an open tune (or undoing that change) re-derives every table's scale for the new platform. A v19 tune that is missing its `;mpassmfile` tag now shows the tags' scales too, because the suite will not guess a platform — MPTune writes the tag into every file in the corpus checked.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed
