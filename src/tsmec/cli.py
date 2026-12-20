@@ -11,6 +11,8 @@ from .fsutil import atomic_write
 from .cal.model import Kind
 from .cal.parser import CalFile
 from .checks.rules import ERROR, run_all
+from .platform import (ASSMFILE_TAG, REGISTRY, Platform, UnknownPlatformError,
+                       platform_for_assmfile, platform_ids)
 
 
 class CliUsageError(Exception):
@@ -18,13 +20,141 @@ class CliUsageError(Exception):
     and exit status 2, not a traceback."""
 
 
+# Every subcommand that takes a firmware ASM resolves it in the same order (ticket 05): the
+# explicit <asm> argument wins (the v19 workflow, unchanged), then --platform names a registered
+# profile for the ambiguous cases, and finally the tune's own ';mpassmfile' declaration is looked
+# up through the platform registry (tsmec.platform). Commands that take no tune (channels, log,
+# rbcp patch) have only the first two steps: there is no declaration to fall back to.
+RESOLUTION = "<asm> argument, then --platform, then the tune's ';mpassmfile' declaration"
+
+
+def _platform_notice(cal: CalFile) -> str | None:
+    """The one-line warning for a tune that names no platform this suite knows (None when it is
+    fine, nothing to announce). Printed on stderr so stdout stays machine-readable: since ticket
+    02 such a tune shows and edits the ;mp tags' own scales, and that must not be silent."""
+    declared = (cal.header.get(ASSMFILE_TAG) or "").strip()
+    if cal.platform is not None:
+        return None
+    if not declared:
+        return (f"WARNING  {cal.path.name} declares no ';{ASSMFILE_TAG}', so it names no ECU: the ;mp tags' own "
+                "scales are shown and no firmware-specific corrections or rules apply. Declare the firmware in "
+                "the tune's header, or pass --platform where the command takes one.")
+    return (f"WARNING  no platform profile matches ';{ASSMFILE_TAG} {declared}' on {cal.path.name}: the ;mp tags' "
+            f"own scales are shown and no firmware-specific corrections or rules apply (registered: "
+            f"{', '.join(platform_ids())}).")
+
+
 def _load_cal(path) -> CalFile:
     """CalFile.load, with "this file is not a calibration" (a ValueError whose message already says what to do)
-    reported as a usage error instead of a traceback."""
+    reported as a usage error instead of a traceback. Every CLI calibration load passes through here, so the
+    undeclared-ECU notice is announced once, at load, wherever a tune is opened."""
     try:
-        return CalFile.load(path)
+        cal = CalFile.load(path)
     except ValueError as e:
         raise CliUsageError(str(e)) from None
+    notice = _platform_notice(cal)
+    if notice:
+        print(notice, file=sys.stderr)
+    return cal
+
+
+def _platform_flag(s) -> None:
+    """--platform on a subcommand that takes a firmware ASM: an explicit profile for the ambiguous
+    cases (the tune declares nothing, or its firmware source is not on disk beside it)."""
+    s.add_argument("--platform", metavar="ID", choices=list(platform_ids()),
+                   help="resolve the firmware ASM from this registered platform when <asm> is omitted "
+                        f"(resolution: {RESOLUTION}; registered: {', '.join(platform_ids())})")
+
+
+def _platform_of_file(asm: Path) -> Platform | None:
+    """The platform a firmware file's name answers to (None: matches no registered profile)."""
+    try:
+        return platform_for_assmfile(asm.name)
+    except UnknownPlatformError:
+        return None
+
+
+def _find_asm_file(platform: Platform, cal_dir: Path | None, declared: str = "") -> Path:
+    """The firmware source file for `platform`: the declared ';mpassmfile' value tried as a path
+    first (the tag may carry one), then the profile's registered source names — each next to the
+    tune and in the current directory, and also matched case-insensitively, because MPTune writes
+    the tag from the tuner's machine and the file on disk need not share its spelling (the v19
+    fixture is T-SMEC_v19.asm where the tag says t-smec_v19.asm)."""
+    names = ([declared] if declared else []) + list(platform.asm_patterns)
+    dirs = ([cal_dir] if cal_dir else []) + ([] if cal_dir == Path.cwd() else [Path.cwd()])
+    for d in dirs:
+        for n in names:
+            cand = d / n.replace("\\", "/")
+            if cand.is_file():
+                return cand
+        fold = {e.name.casefold(): e for e in d.iterdir()} if d.is_dir() else {}
+        for n in names:
+            hit = fold.get(Path(n.replace("\\", "/")).name)
+            if hit is not None and hit.is_file():
+                return hit
+    looked = ", ".join(str(d) for d in dirs)
+    raise CliUsageError(f"no firmware ASM found for platform {platform.id!r}: looked for "
+                        f"{', '.join(sorted(set(names)))} in {looked}; pass <asm> explicitly "
+                        f"(resolution: {RESOLUTION})")
+
+
+def _warn_mismatch(declared: str, declared_platform: Platform | None, what: str,
+                   other: Platform | None) -> None:
+    """The chosen ASM (--platform or an explicit file) and the tune's own ';mpassmfile' disagree:
+    say so on stderr and go on. A warning, never a refusal — the explicit choice wins by design."""
+    if not declared:
+        return          # nothing declared: the undeclared-ECU notice already covered it
+    if other is declared_platform:
+        return
+    have = declared_platform.id if declared_platform else "no registered profile matches it"
+    got = other.id if other else "it matches no registered platform"
+    print(f"WARNING  the tune declares ';{ASSMFILE_TAG} {declared}' ({have}) but {what} — {got}: "
+          "using it anyway", file=sys.stderr)
+
+
+def _resolve_asm(a, cal: CalFile | None) -> tuple[Path, Platform | None]:
+    """The firmware ASM for a subcommand, in RESOLUTION order. Returns (asm path, the platform it
+    was resolved from). Warnings go to stderr; nothing here refuses an explicit choice."""
+    explicit, flag = getattr(a, "asm", None), getattr(a, "platform", None)
+    declared = (cal.header.get(ASSMFILE_TAG) or "").strip() if cal else ""
+    declared_platform = cal.platform if cal else None
+
+    if explicit:
+        asm = Path(explicit)
+        if not asm.is_file():
+            raise CliUsageError(f"{asm}: no such firmware ASM file")
+        plat = _platform_of_file(asm)
+        _warn_mismatch(declared, declared_platform, f"the <asm> you passed ({asm})", plat)
+        return asm, plat
+
+    if flag:
+        platform = REGISTRY[flag]
+        _warn_mismatch(declared, declared_platform, f"--platform {flag}", platform)
+        return _find_asm_file(platform, cal.path.parent if cal else None), platform
+
+    if cal is None:
+        raise CliUsageError(f"no firmware ASM given; pass <asm> or --platform (resolution: {RESOLUTION})")
+    if declared_platform is None:
+        if declared:
+            raise CliUsageError(f"no platform profile matches ';{ASSMFILE_TAG} {declared}' on {cal.path.name}, "
+                                f"so Pentatune will not guess the ECU; pass <asm> or --platform (registered: "
+                                f"{', '.join(platform_ids())})")
+        raise CliUsageError(f"{cal.path.name} declares no ';{ASSMFILE_TAG}', so Pentatune will not guess its "
+                            f"ECU; pass <asm> or --platform (resolution: {RESOLUTION})")
+    return _find_asm_file(declared_platform, cal.path.parent, declared), declared_platform
+
+
+def _shift_optional_asm(a) -> None:
+    """<asm> is optional on these subcommands, and argparse binds positionals from the left, so
+    when it is left out the remaining positionals shift one place: `build CAL OUT`, `footprint CAL`,
+    `emu CAL`, `log PORT OUT`. One positional that cannot be resolved is rejected by the command
+    with its usage line, never silently mis-read."""
+    if a.cmd == "build" and a.out is None and a.cal is not None:
+        a.out, a.cal, a.asm = a.cal, a.asm, None
+    elif a.cmd in ("footprint", "emu") and a.cal is None and a.asm is not None:
+        a.cal, a.asm = a.asm, None
+    elif a.cmd == "log" and a.out is None and a.port is not None:
+        a.out, a.port, a.asm = a.port, a.asm, None
 
 
 def _table_names(cal: CalFile, names: list[str]) -> None:
@@ -97,10 +227,16 @@ def _rbcp(a) -> int:
     from .logger import rbcp
     from .logger.channels import DEFAULT_NAMES, load_channels, pick
     if a.action == "patch":
-        if len(a.args) != 2:
+        if len(a.args) == 1 and a.platform:
+            # patch OUT.asm --platform ID: the ASM comes from the profile's registered source,
+            # looked for in the current directory (rbcp patch takes no tune to declare it)
+            out = Path(a.args[0])
+            src = _find_asm_file(REGISTRY[a.platform], None)
+        elif len(a.args) == 2:
+            src, out = Path(a.args[0]), Path(a.args[1])
+        else:
             print("usage: pentatune rbcp patch ASM OUT.asm", file=sys.stderr)
             return 2
-        src, out = Path(a.args[0]), Path(a.args[1])
         names = [n.strip() for n in a.channels.split(",") if n.strip()] or DEFAULT_NAMES
         chans = pick(load_channels(src, a.bar), names)
         far = [c.name for c in chans if any(x >= 0x100 for x in c.addresses)]
@@ -202,34 +338,40 @@ def _main(argv: list[str] | None) -> int:
     s = sub.add_parser("bin", help="verify a 32K BIN: checksum and known-bug signatures")
     s.add_argument("bin")
     s = sub.add_parser("build", help="assemble, merge cal, fix checksum, check")
-    s.add_argument("asm")
-    s.add_argument("cal")
-    s.add_argument("out")
+    s.add_argument("asm", nargs="?", help="firmware ASM; when omitted it is resolved: " + RESOLUTION)
+    s.add_argument("cal", nargs="?")
+    s.add_argument("out", nargs="?")
     s.add_argument("--asx", help="folder holding as6811/aslink")
     s.add_argument("--force", action="store_true", help="build even if safety errors are found")
+    _platform_flag(s)
     s = sub.add_parser("diff", help="compare two calibrations")
     s.add_argument("a")
     s.add_argument("b")
     s = sub.add_parser("analyze", help="summarise a log: AFR by rpm and boost, overshoot, knock")
     s.add_argument("log")
     s = sub.add_parser("channels", help="list loggable RAM values from the firmware ASM")
-    s.add_argument("asm")
+    s.add_argument("asm", nargs="?", help="firmware ASM (resolution: the <asm> argument, then --platform)")
+    _platform_flag(s)
     s.add_argument("--bar", type=float, default=2.0, help="MAP sensor bar rating (3 for a 3-bar)")
     s = sub.add_parser("log", help="log from the ECU over a serial port to CSV")
-    s.add_argument("asm", help="firmware ASM, for channel addresses")
-    s.add_argument("port", help="serial port, e.g. COM3 or /dev/ttyUSB0")
-    s.add_argument("out", help="CSV file to write")
+    s.add_argument("asm", nargs="?", help="firmware ASM, for channel addresses "
+                                          "(resolution: the <asm> argument, then --platform)")
+    s.add_argument("port", nargs="?", help="serial port, e.g. COM3 or /dev/ttyUSB0")
+    s.add_argument("out", nargs="?", help="CSV file to write")
     s.add_argument("--bar", type=float, default=2.0)
     s.add_argument("--preset", help="named channel set instead of the default: "
                                     "default or idle (case-insensitive; the Channels dialog lists them)")
     s.add_argument("--seconds", type=float, default=0, help="stop after this long (0 = until Ctrl+C)")
+    _platform_flag(s)
     s = sub.add_parser("footprint", help="what each firmware feature uses: code, RAM, tables, outputs (read only)")
-    s.add_argument("asm")
-    s.add_argument("cal", help="the tune (.mpt) to assemble with")
+    s.add_argument("asm", nargs="?", help="firmware ASM; when omitted it is resolved: " + RESOLUTION)
+    s.add_argument("cal", nargs="?", help="the tune (.mpt) to assemble with")
     s.add_argument("--out", help="write the Markdown report here (default: print it)")
+    _platform_flag(s)
     s = sub.add_parser("rbcp", help="One ROM single-cable logging: patch the firmware ASM, or log from its USB port")
     s.add_argument("action", choices=["patch", "log"])
     s.add_argument("args", nargs="+", help="patch: ASM OUT.asm   log: LAYOUT.json OUT.csv [PORT]")
+    _platform_flag(s)
     s.add_argument("--channels", default="", help="patch: short names, comma separated (default: the dashboard set)")
     s.add_argument("--every", type=int, default=2, help="patch: send every Nth main loop (1, 2, 4, 8, 16)")
     s.add_argument("--bar", type=float, default=2.0)
@@ -263,7 +405,9 @@ def _main(argv: list[str] | None) -> int:
     s.add_argument("-o", "--out")
     s = sub.add_parser("faults", help="decode the ECU's stored fault codes and the fault masks")
     s.add_argument("cal")
-    s.add_argument("asm", help="firmware ASM (the code table comes from it)")
+    s.add_argument("asm", nargs="?", help="firmware ASM (the code table comes from it); when omitted it is "
+                                          "resolved: " + RESOLUTION)
+    _platform_flag(s)
     s.add_argument("--log", help="a log with the fault list channels: show what was stored")
     s = sub.add_parser("tuningmode", help="freeze the ECU's adaptives while tuning (or put them back)")
     s.add_argument("cal")
@@ -314,14 +458,16 @@ def _main(argv: list[str] | None) -> int:
     s.add_argument("--save", metavar="NOTE", nargs="?", const="", help="take a snapshot now")
     s.add_argument("--restore", metavar="N", type=int, help="restore snapshot N (1 = newest) into the tune file")
     s = sub.add_parser("emu", help="run the firmware's SparkAdvance against the tune and compare with the model")
-    s.add_argument("asm")
-    s.add_argument("cal")
+    s.add_argument("asm", nargs="?", help="firmware ASM; when omitted it is resolved: " + RESOLUTION)
+    s.add_argument("cal", nargs="?")
     s.add_argument("--part", action="store_true", help="part throttle instead of full")
+    _platform_flag(s)
     s = sub.add_parser("gui", help="open the desktop app (from pentatune-cli it stays attached to the console)")
     s.add_argument("--reset-layout", action="store_true",
                    help="forget the saved window size and dock arrangement (if the window is stuck or slow)")
 
     a = p.parse_args(argv)
+    _shift_optional_asm(a)     # <asm> omitted: the remaining positionals shift one place left
 
     if a.cmd == "check":
         findings = run_all(_load_cal(a.cal))
@@ -367,8 +513,12 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "build":
         from .build.pipeline import BuildError, build
+        if a.cal is None or a.out is None:
+            raise CliUsageError("usage: pentatune build [ASM] CAL OUT (the ASM resolves: " + RESOLUTION + ")")
+        cal = _load_cal(a.cal)             # the declaration decides the ASM when none is given
+        asm, _ = _resolve_asm(a, cal)
         try:
-            rec = build(Path(a.asm), Path(a.cal), Path(a.out), Path(a.asx) if a.asx else None, a.force)
+            rec = build(asm, Path(a.cal), Path(a.out), Path(a.asx) if a.asx else None, a.force)
         except BuildError as e:
             print(e, file=sys.stderr)
             return 1
@@ -391,7 +541,8 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "channels":
         from .logger.channels import load_channels
-        for c in load_channels(a.asm, a.bar):
+        asm, _ = _resolve_asm(a, None)
+        for c in load_channels(asm, a.bar):
             print(f"{c.name:14} {c.address:#04x} {'word' if c.size == 2 else 'byte'}  {c.lo:g}..{c.hi:g} {c.unit}  {c.symbol}")
         return 0
 
@@ -409,7 +560,11 @@ def _main(argv: list[str] | None) -> int:
                                     f"(presets: {', '.join(PRESETS)})") from None
         else:
             names = DEFAULT_NAMES
-        src = SerialSource(a.port, pick(load_channels(a.asm, a.bar), names))
+        if a.port is None or a.out is None:
+            raise CliUsageError("usage: pentatune log [ASM] PORT OUT (the ASM resolves: the <asm> "
+                                "argument, then --platform)")
+        asm, _ = _resolve_asm(a, None)
+        src = SerialSource(a.port, pick(load_channels(asm, a.bar), names))
         w = LogWriter(a.out, [c.name for c in src.channels], note=f"{a.port}")
         start, n = time.monotonic(), 0
         try:
@@ -430,7 +585,11 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "footprint":
         from .emu import footprint
-        text = footprint.report(footprint.analyse(a.asm, a.cal))
+        if a.cal is None:
+            raise CliUsageError("usage: pentatune footprint [ASM] CAL (the ASM resolves: " + RESOLUTION + ")")
+        cal = _load_cal(a.cal)
+        asm, _ = _resolve_asm(a, cal)
+        text = footprint.report(footprint.analyse(asm, a.cal))
         if a.out:
             Path(a.out).write_text(text)
             print(f"wrote {a.out}")
@@ -540,19 +699,20 @@ def _main(argv: list[str] | None) -> int:
     if a.cmd == "faults":
         from .cal import faults
         cal = _load_cal(a.cal)
+        asm, _ = _resolve_asm(a, cal)
         if a.log:
             from .analysis.report import load_log
             rows = load_log(a.log)[1]
             seen = {}
             for r in rows:
                 seen.update({k: v for k, v in r.items() if v})
-            act = faults.decode(seen, a.asm)
+            act = faults.decode(seen, asm)
             print("stored faults:" if act else "no stored faults in that log")
             for f in act:
                 print(f"  {f.code:02d}  {f.description}")
-        masked = faults.masked_faults(cal, a.asm)
+        masked = faults.masked_faults(cal, asm)
         print("ignored (FLTMSK): " + (", ".join(f"{f.code:02d} {f.description}" for f in masked) or "none"))
-        for m in faults.masks(cal, a.asm):
+        for m in faults.masks(cal, asm):
             if m.is_set:
                 print(f"  {m.table} bit {m.bit} ({m.label}) on: {m.effect}")
         return 0
@@ -677,6 +837,9 @@ def _main(argv: list[str] | None) -> int:
             return 1
         for n in notes:
             print(n)
+        notice = _platform_notice(cal)      # the written tune inherits the template's declaration
+        if notice:
+            print(notice, file=sys.stderr)
         _save(cal, a.out)
         return 0
 
@@ -754,8 +917,11 @@ def _main(argv: list[str] | None) -> int:
 
     if a.cmd == "emu":
         from .emu.firmware import Firmware, spark_check
+        if a.cal is None:
+            raise CliUsageError("usage: pentatune emu [ASM] CAL (the ASM resolves: " + RESOLUTION + ")")
         cal = _load_cal(a.cal)
-        sc = spark_check(Firmware(a.asm, cal), cal, full=not a.part)
+        asm, _ = _resolve_asm(a, cal)
+        sc = spark_check(Firmware(asm, cal), cal, full=not a.part)
         bad = sc.mismatches
         n = len(sc.rpm) * len(sc.map_psi)
         print(f"firmware SparkAdvance vs suite model: {n - len(bad)} of {n} points agree")

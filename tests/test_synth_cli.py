@@ -178,7 +178,7 @@ def test_mapsensor_sensor_preset_writes_the_constants_and_prints_the_diff(tmp_pa
     out_mpt = tmp_path / "gm.mpt"
     original = src.read_bytes()
     rc, out, err = _run(capsys, ["mapsensor", src, 3.0, "--sensor", "gm-12223861", "-o", out_mpt])
-    assert rc == 0 and err == ""
+    assert rc == 0 and all(l.startswith("WARNING  ") for l in err.splitlines())   # only the undeclared-ECU notice
     assert "MAP sensor 2 to 3 bar" in out and "GM/Delphi 12223861 3-bar" in out
     assert "MAPMULT 0x00 -> 0x07" in out and "MAPADD 0x0500 -> 0x00F1" in out
     assert "worst error -0.48 psi" in out and "0.11 psi" in out
@@ -229,7 +229,9 @@ def test_fuel_set_rescales_pulsewidth_by_the_afr_ratio(synth_lf, capsys):
 
 def test_tuningmode_on_status_off_round_trip(synth_lf, capsys):
     original = synth_lf.read_bytes()
-    assert _run(capsys, ["tuningmode", synth_lf, "status"]) == (0, "tuning mode is off\n", "")
+    rc, out, err = _run(capsys, ["tuningmode", synth_lf, "status"])
+    assert rc == 0 and out == "tuning mode is off\n"
+    assert all(l.startswith("WARNING  ") for l in err.splitlines())   # only the undeclared-ECU notice
     rc, out, _ = _run(capsys, ["tuningmode", synth_lf, "on"])
     assert rc == 0
     assert "  MAPLIM = 0x00: fuel adaptive cells stop learning" in out

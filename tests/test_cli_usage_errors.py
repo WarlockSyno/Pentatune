@@ -16,7 +16,9 @@ def _run(capsys, argv):
 
 def _one_line_error(rc, err):
     assert rc == 2 and "Traceback" not in err
-    assert err.count("\n") == 1 and err.startswith("pentatune: error: ")
+    errs = [l for l in err.splitlines() if not l.startswith("WARNING  ")]
+    # one error line; the undeclared-ECU notice (ticket 05) may ride along above it
+    assert len(errs) == 1 and errs[0].startswith("pentatune: error: ")
 
 
 def test_show_with_an_unknown_table_is_one_line_and_exit_two(synth_lf, capsys):
