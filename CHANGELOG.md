@@ -7,6 +7,13 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Added
+- **Platform-keyed golden sets** (ticket 06 of the ecu-agnostic program). The golden gate is now a registry keyed by platform id (`src/tsmec/build/golden_sets.py`); the T-SMEC v19 five-pair gate is the `tsmec-v19` entry and is unchanged (no flag still runs exactly it; `python -m tsmec.build.golden --platform all`, `--platform <id>` and `--list-platforms` are new). First non-v19 sets, from the public turbonator-wiki archive: **T3** and **T3 II** rebuild their released BINs byte for byte except the `CHKFIX_*` byte and 0xFF50 (4 images, [measured]; every file SHA-256-pinned), and **T-SBEC v3** (9 calibrations) and **T-GLHS** (2) are gated on ASM-internal consistency only because the archive ships no released BIN for them - assembles, reset vector in ROM, deterministic across differently placed copies, and (SBEC only) the v19 checksum arithmetic applies. That gap is printed with every report of those sets. No family's checksum routine is traced here (ticket 07); T3 II's `ENDITM_ECUID` sits at 0x8004, not 0x8002, so the firmware's compare byte is 0x8005, not the model's 0x8003 - recorded, not resolved.
+- `scripts/fetch_golden_archive.py`: extracts the golden fixtures from the local turbonator-wiki clone (no download) into a git-ignored folder (`TSMEC_ARCHIVE_FIXTURES`, default `tests/fixtures/archive`), checking the zips and every member against pinned SHA-256s, writing a self-ignoring `.gitignore` before the first file and refusing when git would not ignore the destination. Only names and hashes are committed, never the third-party files (`docs/golden-sets.md`, `NOTICE`).
+- `scripts/check_all.py` reports each platform's golden set as its own gate (`golden:tt3-v1`, `golden:tt3ii-v1`, `golden:tsbec-v3`, `golden:tglhs-v1`), `SKIPPED` with the missing files when the archive is not extracted. The v19 `golden` gate keeps its command and skip rule and is never replaced by them.
+- `asm6811.assemble(..., quirks=...)`: two opt-in ASxxxx behaviours the T3 / T-SBEC / T-GLHS sources need (`chem`: CHeM2 metadata lines, which ASxxxx rejects with an error and skips; `hash-expr`: `~#sym` read as `~sym`), both measured against ASxxxx V05.50 - the built-in assembler equals it byte for byte on all 15 archive calibrations. Off by default, so the v19 build is strictly unchanged.
+- CI skip budget 215 -> 219 (Windows 218 -> 222) for the four archive-backed tests that cannot run without the extracted archive.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed

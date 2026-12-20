@@ -88,7 +88,12 @@ synthetic tune (file::test under tests/); deselected, not skipped, when the priv
 #   215 measured: + test_hw_threaded_exit "quit-busy" marked slow (ticket 56; the only newly-slow test that still
 #     runs without fixtures - the other five #56 slow marks skip or deselect without fixtures anyway, so the
 #     count is unchanged for them).
-CI_SKIP_BUDGET = 218 if sys.platform == "win32" else 215
+#   219 / 222: + the four archive-backed tests in tests/test_golden_platforms.py (ticket 06): the T3 / T3 II
+#     released-BIN rebuild, the planted-change + tampered-BIN pin check, the T-SBEC / T-GLHS consistency sets and the
+#     ASxxxx parity over all 15 archive images. They need the extracted turbonator-wiki archive
+#     (scripts/fetch_golden_archive.py), which CI cannot have; measured: 4 skips with TSMEC_FIXTURES=/nonexistent.
+#     Everything else in that ticket (registry, harness, fetch script, check_all gates) runs on invented data.
+CI_SKIP_BUDGET = 222 if sys.platform == "win32" else 219
 
 
 def skip_budget_verdict(skipped: int, env=os.environ) -> str | None:

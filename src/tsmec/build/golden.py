@@ -21,6 +21,17 @@ With `TSMEC_GOLDEN` unset or missing the whole check is skipped and the exit
 code is 0: a partial run over one pair must never look like the five-pair gate
 passing. Exit code is 1 when any image differs, 2 when assembly or setup fails.
 
+Platform-keyed sets (ticket 06). The five-pair check above is the platform `tsmec-v19` and runs
+exactly as before when no platform is named. Other platforms register their own set in
+`golden_sets.GOLDEN_SETS` (T3, T3 II with released BINs; T-SBEC v3 and T-GLHS, which have none and
+are gated on ASM-internal consistency only); their fixtures are extracted from the public archive
+by `scripts/fetch_golden_archive.py` into a git-ignored folder and checked by `golden_platforms`:
+
+    python -m tsmec.build.golden --list-platforms
+    python -m tsmec.build.golden --platform tt3-v1          # or tt3ii-v1, tsbec-v3, tglhs-v1, all
+
+See docs/golden-sets.md for where every golden comes from and what each set can and cannot prove.
+
 Status of the two assembler paths, stated honestly:
 
 * built-in assembler (`assembler="python"`, `asm6811.assemble`): [measured],
@@ -39,7 +50,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import asm6811, checksum, pipeline
+from . import asm6811, checksum, golden_sets, pipeline
 
 ROM_BASE = checksum.ROM_BASE
 ROM_SIZE = 0x8000
@@ -180,6 +191,7 @@ class Result:
     masked_hits: list[int] = field(default_factory=list)
     detail: str = ""                 # skip reason or error message
     cal: Path | None = None
+    notes: list[str] = field(default_factory=list)  # short facts a platform set reports per image (golden_platforms)
 
     @property
     def ok(self) -> bool:
@@ -332,21 +344,67 @@ def check(golden_dir: Path | str | None = None, fixtures: Path | str | None = No
     return Report(assembler, results, found.directory, masked)
 
 
+def _platform_listing() -> str:
+    rows = ["golden sets by platform:"]
+    for g in golden_sets.GOLDEN_SETS:
+        if g.legacy:
+            rows.append(f"  {g.platform:<9} {g.kind:<12} {g.title}")
+        else:
+            miss = golden_sets.missing_files(g)
+            state = "fixtures present" if not miss else f"{len(miss)} of {len(g.files())} fixture file(s) missing"
+            rows.append(f"  {g.platform:<9} {g.kind:<12} {len(g.images)} image(s), {state}: {g.title}")
+    return "\n".join(rows)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m tsmec.build.golden",
                                  description="Assemble each golden calibration and compare it "
                                              "byte for byte with its reference BIN.")
+    ap.add_argument("--platform", default=golden_sets.V19,
+                    help=f"which platform's golden set to run: one of {', '.join(golden_sets.platforms())}, "
+                         f"or 'all' (default: {golden_sets.V19}, the five-pair gate)")
+    ap.add_argument("--list-platforms", action="store_true", help="list the registered golden sets and exit")
+    ap.add_argument("--archive", type=Path, help=f"folder the archive fixtures were extracted into, for the "
+                                                f"non-v19 platforms (default: ${golden_sets.ARCHIVE_ENV} or "
+                                                f"<fixtures>/archive)")
     ap.add_argument("--golden", type=Path, help=f"folder of *.mpt/*.bin pairs (default: ${GOLDEN_ENV})")
     ap.add_argument("--fixtures", type=Path, help=f"folder holding the car's pair (default: ${FIXTURES_ENV} "
                                                  f"or tests/fixtures)")
     ap.add_argument("--asm", type=Path, help=f"firmware source (default: <fixtures>/{DEFAULT_FIRMWARE})")
-    ap.add_argument("--assembler", choices=("python", "asxxxx", "auto"), default="python",
-                    help="built-in asm6811 (default), ASxxxx V5, or whichever is installed")
+    ap.add_argument("--assembler", choices=("python", "asxxxx", "auto"), default=None,
+                    help="built-in asm6811 (default), ASxxxx V5, or whichever is installed (tsmec-v19 only)")
     ap.add_argument("--asx-dir", type=Path, help="folder holding as6811/aslink")
     a = ap.parse_args(argv)
-    report = check(a.golden, a.fixtures, a.asm, a.assembler, a.asx_dir)
-    print(report.text())
-    return report.exit_code
+    if a.list_platforms:
+        print(_platform_listing())
+        return 0
+    known = golden_sets.platforms()
+    if a.platform != "all" and a.platform not in known:
+        print(f"unknown platform {a.platform!r}; known: {', '.join(known)}, all")
+        return 2
+    wanted = list(known) if a.platform == "all" else [a.platform]
+    if a.assembler not in (None, "python") and wanted != [golden_sets.V19]:
+        print("--assembler asxxxx/auto applies to tsmec-v19 only: the other sets are built with the built-in "
+              "assembler")
+        return 2
+
+    code = 0
+    for i, platform in enumerate(wanted):
+        if i:
+            print()
+        if platform == golden_sets.V19:
+            report = check(a.golden, a.fixtures, a.asm, a.assembler or "python", a.asx_dir)
+        else:
+            from . import golden_platforms   # lazy: the v19 path never needs it
+            try:
+                report = golden_platforms.check_set(platform, a.archive)
+            except GoldenError as e:
+                print(f"golden set [{platform}]: could not run: {e}")
+                code = max(code, 2)
+                continue
+        print(report.text())
+        code = max(code, report.exit_code)
+    return code
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through subprocess in tests

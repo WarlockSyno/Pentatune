@@ -71,6 +71,7 @@ Windows path or fixture-discovery problem.
 |---:|---|---|
 | 6 | `TSMEC_LOG` not set: no real car log on this machine (`test_analysis_real_log.py`) | point `TSMEC_LOG` at a real log |
 | 6 | `TSMEC_GOLDEN` not set: the four archived third-party calibrations are private (`test_golden.py`) | point `TSMEC_GOLDEN` at the archive |
+| 4 | archive fixtures not extracted: the T3 / T3 II released-BIN rebuild, the planted-change/tamper check, the T-SBEC / T-GLHS consistency sets and the ASxxxx parity over all 15 archive images (`test_golden_platforms.py`; added by ticket 06, after the measurement above) | `python scripts/fetch_golden_archive.py` (the parity test also needs ASxxxx) |
 | 4 | ASxxxx (`as6811`/`aslink`) not on PATH: `test_asm6811` (1), `test_asxxxx_warnings` (2), `test_golden` parity (1) | install ASxxxx, see below |
 | 8 | slow tests, opt-in (`test_hardware_model` 1, `test_scenarios` 3, `test_diffharness` 1, `test_replay_check` 2, `test_hw_threaded_exit` quit-busy 1; ticket 56 added the last seven) | `--full` or `TSMEC_FULL=1` |
 | 2 | Windows only: `subprocess.run` itself waits for a grandchild that holds the pipes after a kill (`test_proc_cancel`) | cannot run on Windows by design |
@@ -100,6 +101,8 @@ TSMEC_GOLDEN=/path/to/_reference pytest -q tests/test_golden.py
 ```
 
 It assembles each pair with the built-in assembler, ignores exactly the two bytes the playbook names (0x800C and 0xFF50, both written after assembly), reports any other difference by address with the nearest label, and exits non-zero on one. `--assembler asxxxx` runs the same comparison over ASxxxx output.
+
+That is the platform `tsmec-v19`. Other platforms register their own golden sets (T3 and T3 II rebuild released BINs; T-SBEC v3 and T-GLHS have none, so they are gated on ASM-internal consistency only), keyed by platform id: `python -m tsmec.build.golden --list-platforms`, `--platform tt3-v1`, `--platform all`. Their fixtures come from the public turbonator-wiki archive, extracted by `python scripts/fetch_golden_archive.py` into a git-ignored folder (`TSMEC_ARCHIVE_FIXTURES`, default `tests/fixtures/archive`); with no flag the command is still the v19 gate, byte for byte as before. [`golden-sets.md`](golden-sets.md) says where every golden comes from and what each set can and cannot prove.
 
 ### ASxxxx (optional, for the independent cross-check)
 
@@ -149,6 +152,7 @@ failing gate does not stop the later ones. `QT_QPA_PLATFORM=offscreen` is set fo
 | `budgets` | `python -m tsmec.emu.scenarios`: ten scenarios from reset, 10.75 ms loop budget, 34-byte stack hard fail, ROM layout | same two fixtures |
 | `ratchet` | `scripts/check_coverage.py` (suite under coverage with `--full`, per-module floors) | all five private fixtures and `TSMEC_GOLDEN` |
 | `golden` | `python -m tsmec.build.golden` | `TSMEC_GOLDEN` pointing at a folder |
+| `golden:<platform>` (`tt3-v1`, `tt3ii-v1`, `tsbec-v3`, `tglhs-v1`) | `python -m tsmec.build.golden --platform <platform>` | the archive fixtures (`python scripts/fetch_golden_archive.py`); one line per platform, never a substitute for `golden` |
 
 `lint` and `budgets` are also enforced inside `pytest` (`tests/test_lint.py`,
 `tests/test_scenarios.py`); the standalone gates run the same code through their own CLIs so a
@@ -163,7 +167,7 @@ and fire falsely without them (observed: without `TSMEC_GOLDEN`,
 summary, not just the exit code: a green run with `SKIPPED` lines covered less.
 
 CI (`.github/workflows/ci.yml`) calls this same command. By decision CI never gets the private
-fixtures or the golden set, so there `lint`, `budgets`, `ratchet` and `golden` print `SKIPPED`
+fixtures or the golden set, so there `lint`, `budgets`, `ratchet`, `golden` and every `golden:<platform>` print `SKIPPED`
 and only `pytest` gates; the full set runs locally. Nothing in the entry point prints fixture
 contents.
 

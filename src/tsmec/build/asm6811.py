@@ -32,6 +32,25 @@ from pathlib import Path
 ROM_BASE = 0x8000
 ROM_SIZE = 0x8000
 
+# Opt-in dialect quirks, named so a caller says exactly which ASxxxx behaviour it wants. The default
+# (no quirks) is the strict v19 behaviour every existing build and the v19 golden set rely on, so
+# nothing below changes it: a quirk only ever turns an AsmError into an accepted line.
+QUIRKS = {
+    # `chem2 title ...` and `.chem 3 n LB600 ...` are CHeM2 calibration-header metadata in the T-SBEC /
+    # T3 / T3 II sources. ASxxxx rejects each with an 'o' error ("directive / mnemonic error"), still
+    # writes the object file and emits no bytes for the line [measured: the T3 / T3 II released BINs
+    # equal an ASxxxx build made with those errors, see tests/test_golden_platforms.py]. This quirk
+    # skips the lines the same way, and records each skip in Result.messages.
+    "chem": "skip CHeM2 metadata statements (chem2 ..., .chem ...) like ASxxxx's error-and-continue",
+    # T-GLHS has `anda ~#flg_bit5` and `andb ~#0x20`. ASxxxx assembles both as extended-mode ANDs of
+    # $FFDF (B4 FF DF, F4 FF DF): the `#` right after a `~` is a no-op, so `~#x` means `~x` [measured
+    # against ASxxxx V5 on the desktop; only the `~#` shape occurs in the sources, so only it is handled].
+    # The author plainly meant an immediate; the bytes ASxxxx (hence MPTune) produce are what is reproduced.
+    "hash-expr": "a '#' right after '~' inside an expression is ignored (ASxxxx reads ~#x as ~x)",
+}
+_HASH_IN_EXPR = re.compile(r"(?<=~)\s*#")
+_CHEM_STATEMENTS = ("chem2", ".chem")
+
 
 class AsmError(Exception):
     """Assembly failed. The message starts with file:line."""
@@ -283,7 +302,9 @@ def _read(path: Path) -> list[str]:
 
 
 class _Assembler:
-    def __init__(self, asm_path: Path, defines: dict[str, str], include_dirs: list[Path]):
+    def __init__(self, asm_path: Path, defines: dict[str, str], include_dirs: list[Path],
+                 quirks: frozenset[str] = frozenset()):
+        self.quirks = quirks
         self.asm_path = asm_path
         self.forced = dict(defines)
         self.include_dirs = include_dirs
@@ -308,6 +329,8 @@ class _Assembler:
         return None
 
     def ev(self, text, need=False):
+        if "hash-expr" in self.quirks:
+            text = _HASH_IN_EXPR.sub("", text)
         v = _Expr(text, self.lookup, self.where).value()
         if v is None and need:
             self.err(f"value of {text!r} must be known here (no forward references)")
@@ -477,6 +500,10 @@ class _Assembler:
         parts = s.strip().split(None, 1)
         op = parts[0].lower()
         rest = parts[1].strip() if len(parts) > 1 else ""
+        if "chem" in self.quirks and op in _CHEM_STATEMENTS:
+            if self.pass_no == 2:
+                self.messages.append(f"{self.where}: skipped CHeM2 metadata ({op})")
+            return
         if op.startswith("."):
             self.directive(op, rest, path, depth)
         elif op in MNEMONICS or (re.match(r"[abdxy](\s|$)", rest, re.I) and op + rest[0].lower() in MNEMONICS):
@@ -689,14 +716,21 @@ class _Assembler:
 
 
 def assemble(asm_path, cal_path=None, *, defines: dict[str, str] | None = None,
-             include_dirs=(), base: int = ROM_BASE, size: int = ROM_SIZE, fill: int = 0xFF) -> Result:
+             include_dirs=(), base: int = ROM_BASE, size: int = ROM_SIZE, fill: int = 0xFF,
+             quirks=()) -> Result:
     """Assemble `asm_path`. `cal_path` replaces the file named by `.define
-    CalDataFile` (what MPTune rewrites). Returns a Result; raises AsmError."""
+    CalDataFile` (what MPTune rewrites). Returns a Result; raises AsmError.
+
+    `quirks` names opt-in ASxxxx behaviours from `QUIRKS` (none by default, which is the strict
+    behaviour T-SMEC v19 is built with); an unknown name is a ValueError, never silently ignored."""
     asm_path = Path(asm_path)
+    unknown = sorted(set(quirks) - set(QUIRKS))
+    if unknown:
+        raise ValueError(f"unknown assembler quirk(s) {unknown}; known: {sorted(QUIRKS)}")
     defs = dict(defines or {})
     if cal_path is not None:
         defs["CalDataFile"] = str(Path(cal_path).resolve())
-    a = _Assembler(asm_path, defs, [Path(p) for p in include_dirs])
+    a = _Assembler(asm_path, defs, [Path(p) for p in include_dirs], frozenset(quirks))
     a.run()
     img = bytearray([fill]) * size
     for addr, b in a.mem.items():
