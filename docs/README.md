@@ -15,6 +15,7 @@ Documentation for Pentatune, organized by who needs it.
 |---|---|
 | [`development.md`](development.md) | Building from source, running tests and quality gates, hardware worker mode, and cutting releases. |
 | [`firmware-refactor-playbook.md`](firmware-refactor-playbook.md) | Ground rules and phase plan for changing T-SMEC v19 without ever changing engine behaviour by accident: the golden set, proof levels, the 68HC11 rules. |
+| [`golden-sets.md`](golden-sets.md) | The golden sets by platform: which archive zips they come from (hash-pinned), how to extract them (`scripts/fetch_golden_archive.py`), and what each set can and cannot prove - T3 / T3 II rebuild released BINs, T-SBEC / T-GLHS have none and are gated on ASM-internal consistency. |
 | [`tsmec-module-system.md`](tsmec-module-system.md) | The four-layer design for a modular firmware build: build-time modules, the OUTMAP output router, user-defined outputs, module segment / segment swap. |
 | [`bench-runbook.md`](bench-runbook.md) | The script for hardware sessions with the car: step order, what each step proves, what to capture. Warlock runs the car side; nothing here authorises a flash. |
 | [`bench-fixtures.md`](bench-fixtures.md) | Schema for turning a bench session into a replayable fixture, for whoever imports a new capture. |
