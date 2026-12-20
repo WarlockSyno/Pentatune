@@ -44,6 +44,10 @@ def _fuel_targets() -> dict[str, str]:
 
 
 HEADER.update(_fuel_targets())
+# The default tune declares no `;mpassmfile`, so it resolves to no platform and gets none of the
+# firmware-specific display corrections (cal/parser.py, ticket 02). A test about those corrections
+# passes this header, which is what a real T-SMEC v19 tune carries.
+V19_HEADER = {**HEADER, "mpassmfile": "T-SMEC_v19.asm"}
 REVISION_NOTES = ["Synthetic calibration for the test suite.", "Invented numbers; not a real tune."]
 
 

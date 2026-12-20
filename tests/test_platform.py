@@ -286,10 +286,12 @@ def _imports_of_the_platform_module() -> list[str]:
     return sorted(hits)
 
 
-def test_ticket_01_adds_the_layer_without_wiring_it_in():
-    """Phase 0 is "no behavior change" (spec): until ticket 02 reads a profile, none may. When a
-    lane starts consuming it, update this test to name that module instead of an empty list."""
-    assert _imports_of_the_platform_module() == []
+def test_only_the_lanes_that_have_wired_the_layer_in_read_it():
+    """Phase 0 is "no behavior change" (spec): a module reads a profile only once its lane has moved
+    that consumer onto it. Ticket 02 wired the parser (`CalFile.load` resolves the platform from
+    `;mpassmfile` and applies only its scale fixes); when another lane starts consuming the profile,
+    add that module here so the list stays a deliberate record, not an accident."""
+    assert _imports_of_the_platform_module() == ["parser.py"]
 
 
 def test_a_module_named_platform_does_not_shadow_the_stdlib_one():

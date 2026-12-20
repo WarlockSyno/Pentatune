@@ -46,8 +46,11 @@ def test_known_values_and_kinds(synth_mpt):
     assert cal.by_name["SPKFRC"].choice_options() == [("Off", 0), ("On", 1), ("Auto", 2)]
 
 
-def test_scale_fix_overrides_the_tagged_axis(synth_mpt):
-    t = CalFile.load(synth_mpt).by_name["IDLDEF"]
+@pytest.mark.parametrize("newline", [synth.CRLF, synth.LF], ids=["crlf", "lf"])
+def test_scale_fix_overrides_the_tagged_axis(tmp_path, newline):
+    # corrections belong to a platform (ticket 02): this tune has to say it is a v19 one
+    p = synth.write_synth_mpt(tmp_path / "v19.mpt", newline, header=synth.V19_HEADER)
+    t = CalFile.load(p).by_name["IDLDEF"]
     assert t.tags["mpyaxis"] == "Idle_rpm 0 8160 rpm"      # the tag as written is left alone
     assert t.yaxis.hi == 2040.0                             # the display scale is corrected
     assert t.desc.startswith("Shown at 8 rpm per count")
@@ -58,7 +61,7 @@ def test_scale_fix_needs_the_matching_tagged_range(tmp_path):
     """A SCALE_FIXES entry only applies when the tag still says the old range."""
     other = [t for t in synth.default_tables() if t.cname != "IDLDEF"]
     other.append(synth.scalar("IDLDEF", 125, "Idle_rpm 0 2040 rpm"))
-    p = synth.write_synth_mpt(tmp_path / "x.mpt", tables=other)
+    p = synth.write_synth_mpt(tmp_path / "x.mpt", tables=other, header=synth.V19_HEADER)
     t = CalFile.load(p).by_name["IDLDEF"]
     assert t.yaxis.hi == 2040.0 and not t.desc.startswith("Shown at")
 

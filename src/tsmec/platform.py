@@ -1,14 +1,14 @@
 """Platform profiles: which ECU a calibration belongs to, and what that implies.
 
 Phase 0 of the ECU-agnostic program (`.scratch/ecu-agnostic/spec.md`, ticket 01). This
-module only *describes* platforms and resolves a `;mpassmfile` header tag to a
-description. Nothing in the existing code path reads it yet, so T-SMEC v19 behaviour and
-bytes are unchanged: the profile is a mirror of facts the code already hard-codes, not a
-new authority. The lanes that follow take it over —
+module *describes* platforms and resolves a `;mpassmfile` header tag to a description. The
+profile is a mirror of facts the code already hard-codes, not a new authority, and each
+lane that follows moves one consumer onto it with T-SMEC v19 behaviour and bytes unchanged —
 
-  * ticket 02 gates `SCALE_FIXES` / `RANGE_FIXES` on `Platform.scale_fixes` (today they
-    apply unconditionally by table name, which is the latent cross-platform misfire the
-    spec measured),
+  * ticket 02 (done) gates `SCALE_FIXES` / `RANGE_FIXES` on `Platform.scale_fixes`:
+    `CalFile.load` resolves the platform from `;mpassmfile` and applies only that platform's
+    fix set, none for an unknown one (they used to apply unconditionally by table name,
+    which is the latent cross-platform misfire the spec measured),
   * ticket 03 replaces the `0x8000` / `0xFF50` / `0x8F00` constants with `Platform.memory`,
   * ticket 04 registers rules per `Platform.rules`,
   * ticket 05 lets the CLI ask `platform_for_header(cal.header)` instead of taking `<asm>`.
@@ -69,8 +69,9 @@ RE gate. The review asks one question per NGC3 fact: can this schema say it toda
    empty, so a profile can be registered and selected by an id/pack while staying invisible
    to tag resolution — `platform_for_assmfile` never guesses a platform it cannot match.
    The one tag-shaped leftover is `ScaleFixSet.load`, whose tuples are the parser's
-   `(SCALE_FIXES, RANGE_FIXES)` rows; ticket 02 should keep the *reference* (name,
-   provenance, lazy source) and let a definitions-based fix set supply its own row type.
+   `(SCALE_FIXES, RANGE_FIXES)` rows. Ticket 02 kept the *reference* (name, provenance, lazy
+   source) and the row shapes `CalFile._finish` consumes; a definitions-based fix set brings
+   its own row type when one exists, behind the same reference.
 8. CPU address -> file offset is layout-dependent even today: a 32K T-SMEC BIN starts at
    0x8000 in the ECU and at file offset 0, a 64K dump at offset 0x8000 (`cal/binimage.py`).
    Not encoded here on purpose; ticket 03 decides (a per-window file offset, or a loader
@@ -87,8 +88,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Mapping, Sequence
 
-# The parser's correction rows, whatever shape they have today (SCALE_FIXES / RANGE_FIXES).
-# Deliberately not re-typed here: ticket 02 owns their shape, and this module only points.
+# The parser's correction rows, in the tuple shapes `CalFile._finish` consumes (SCALE_FIXES /
+# RANGE_FIXES in cal/parser.py). Deliberately not re-typed here: the parser owns the shape, and
+# this module only points.
 FixRows = Sequence[object]
 
 # The `;mp` header tag that names the firmware source the calibration was written against.
@@ -246,15 +248,18 @@ class ChecksumModel:
 class ScaleFixSet:
     """The display-scale corrections that belong to one platform.
 
-    Ticket 01 only *refers* to them. `cal/parser.py` still owns `SCALE_FIXES` /
-    `RANGE_FIXES` and still applies them to any table name it recognises, so nothing about
-    a v19 display moves here. `load` returns those very tuples — not copies — so the
-    profile cannot drift from what the parser applies (a test asserts the identity).
+    The rows still live in `cal/parser.py` (`SCALE_FIXES` / `RANGE_FIXES`, with the reason
+    for each and the doc note on where tag corrections are recorded); this object is the
+    *reference* that says which platform they belong to. `CalFile.load` resolves the platform
+    from `;mpassmfile` and applies exactly `platform.scale_fixes.entries()`, so a set can only
+    ever reach a calibration of the platform that owns it. `load` returns the v19 rows as the
+    parser holds them — not copies — so the profile cannot drift from them (a test asserts the
+    identity).
 
-    It is a callable because importing `cal.parser` at module load would tie this module to
-    the parser; later, when the parser imports this module (ticket 02), a direct import
-    would be a cycle. `provenance` is a field because a scale fix applied to a platform it
-    was never checked against shows a real number wrongly — the reason ticket 02 exists."""
+    It is a callable because the parser imports this module (ticket 02) and a module-level
+    import of `cal.parser` from here would be a cycle. `provenance` is a field because a scale
+    fix applied to a platform it was never checked against shows a real number wrongly — the
+    reason ticket 02 exists."""
 
     name: str
     provenance: str
@@ -263,6 +268,16 @@ class ScaleFixSet:
     def entries(self) -> tuple[FixRows, FixRows]:
         """(SCALE_FIXES, RANGE_FIXES) as the parser holds them."""
         return self.load()
+
+
+# What a platform with no ASM-traced corrections gets, and what a calibration of an unknown or
+# undeclared platform is given: the tags' own display scales, untouched. Honest, not a guess.
+NO_SCALE_FIXES = ScaleFixSet(
+    name="none",
+    provenance="no display-scale corrections have been traced against this firmware's ASM, so the "
+               "`;mp` tags' scales pass through as written",
+    load=lambda: ((), ()),
+)
 
 
 def _load_v19_scale_fixes() -> tuple[FixRows, FixRows]:
@@ -408,7 +423,7 @@ def platform_for_assmfile(value: str) -> Platform:
 def platform_for_header(header: Mapping[str, str]) -> Platform:
     """Resolve from a `CalFile.header` (the tag is already captured there, cal/parser.py).
 
-    This is the call tickets 02-05 make; ticket 01 adds it without wiring it into anything."""
+    This is the call tickets 02-05 make; `CalFile.platform` (ticket 02) is the first consumer."""
     value = (header.get(ASSMFILE_TAG) or "").strip()
     if not value:
         raise _unknown(None)
@@ -523,7 +538,8 @@ TSMEC_V19 = Platform(
     asm_patterns=("t-smec_v19.asm", "t-smec_v19_protect.asm"),
     memory=(_V19_ROM, _V19_EEPROM),
     checksums=(_V19_ROM_SUM,),
-    notes="Phase 0 mirror: this profile records what the code already does. Nothing reads it until ticket 02.",
+    notes="Phase 0 mirror: this profile records what the code already does. Only the scale-fix gate "
+          "(ticket 02) reads it so far.",
 )
 
 register(TSMEC_V19)
