@@ -220,7 +220,7 @@ class PreflightDialog(QDialog):
 
         # The diff section: what the outgoing image changes, not what the open tune edited.
         rows: list[TableDiff] = []
-        if image is not None and cal and baseline and len(image) == 0x8000:
+        if image is not None and cal and baseline and len(image) == checksum.ROM_SIZE:
             rows = _image_diff_rows(cal, baseline, image)
         elif cal and baseline:
             rows = [d for d in diff(baseline, cal) if d.status != "only in this"]

@@ -32,6 +32,9 @@ from typing import NoReturn
 
 from . import fixtures
 from . import redact
+from ..platform import TSMEC_V19
+
+_ROM = TSMEC_V19.need_window("rom")     # an Ostrich capture addresses the ROM window (ticket 03)
 
 # Raw keys hwcheck writes into Report.extra that are safe and useful to keep. Anything
 # else is dropped by name (never by value): a future report field cannot leak into a
@@ -284,7 +287,7 @@ def _ostrich_read(steps: list[dict]) -> dict | None:
             continue
         addr = int(m["addr"], 16)
         data = bytes.fromhex(m["bytes"].replace(" ", ""))
-        if not 0x8000 <= addr or addr + len(data) > 0x10000:
+        if not _ROM.start <= addr or addr + len(data) > _ROM.end:
             continue
         return {"device": "ostrich", "name": f"read_{addr:04x}", "format": "read",
                 "encoding": "hex", "provenance": "raw", "address": f"0x{addr:04x}",
@@ -389,7 +392,7 @@ def fixture_from_report(path: str | Path, rom: str | Path | None = None,
             if not img_path.is_file():
                 _refuse(str(img_path), "ROM image not found")
             img = img_path.read_bytes()
-            if len(img) != 0x8000:
+            if len(img) != _ROM.size:
                 _refuse(str(img_path), f"a ROM image is 32768 bytes, got {len(img)}")
             captures.insert(0, {"device": "ostrich", "name": "rom_image", "format": "image",
                                 "encoding": "base64", "provenance": "raw",

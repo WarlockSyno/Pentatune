@@ -14,9 +14,11 @@ import os
 from pathlib import Path
 
 from ..build import checksum
+from ..platform import TSMEC_V19
 from .parser import CalFile
 
-ROM_BASE = 0x8000
+_ROM = TSMEC_V19.need_window("rom")
+ROM_BASE = _ROM.start
 
 
 def cal_bytes(cal: CalFile) -> bytes:
@@ -27,8 +29,12 @@ def cal_bytes(cal: CalFile) -> bytes:
 
 
 def _offset(image: bytes) -> int:
-    """File offset of 0x8000: 0 for a 32 KB image, 0x8000 for a 64 KB one."""
-    return 0x8000 if len(image) >= 0x10000 else 0
+    """File offset of the ROM base, from the platform's image layouts: 0 for a 32 KB
+    image (file offset 0 is CPU 0x8000), 0x8000 for a 64 KB dump (the ROM window sits
+    halfway up). The 32K-or-64K choice is the largest declared layout that fits the file;
+    a file too short for even that reads as the smallest layout and fails below, where
+    the error can say what it was missing."""
+    return _ROM.start - TSMEC_V19.layout_for_size(len(image)).base
 
 
 def layout_mismatches(cal: CalFile, tmpl: CalFile) -> list[str]:

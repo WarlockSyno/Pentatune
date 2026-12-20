@@ -30,7 +30,11 @@ from __future__ import annotations
 
 import re
 
-OUTMAP = 0x8F00
+from ..platform import TSMEC_V19
+
+# The OUTMAP slot the router patch reserves with its own `.org`; the address is profile
+# data (the `outmap` window) since ticket 03, so a later platform can route elsewhere.
+OUTMAP = TSMEC_V19.need_window("outmap").start
 SIZE = 17
 SLOTS = 4
 FLAG_ON = 0x01

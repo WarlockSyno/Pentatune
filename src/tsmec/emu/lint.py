@@ -63,7 +63,10 @@ from pathlib import Path
 from ..build import asm6811
 from ..cal import binimage
 from ..cal.parser import CalFile
+from ..platform import TSMEC_V19
 from .decode import WIDE, Insn, decode
+
+_ROM_BASE = TSMEC_V19.need_window("rom").start   # image offset 0 (ticket 03)
 
 RAM_END = 0x100
 STACK = range(0xDA, 0x100)        # same stack window footprint.py uses
@@ -441,8 +444,8 @@ def lint_firmware(asm: str | Path, cal: str | Path) -> LintResult:
     """Assemble the firmware with a tune and lint it with the firmware's conventions."""
     res = asm6811.assemble(asm, cal)
     mem = bytearray(0x10000)
-    mem[0x8000:] = res.image
-    code_lo = 0x8000 + len(binimage.cal_bytes(CalFile.load(cal)))
+    mem[_ROM_BASE:] = res.image
+    code_lo = _ROM_BASE + len(binimage.cal_bytes(CalFile.load(cal)))
     return analyse(mem, res.symbols, code_lo=code_lo, listing=res.listing)
 
 

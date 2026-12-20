@@ -29,8 +29,13 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROM_BASE = 0x8000
-ROM_SIZE = 0x8000
+from ..platform import TSMEC_V19
+
+_ROM = TSMEC_V19.need_window("rom")    # the image this assembler emits covers the ROM window (ticket 03)
+ISA = TSMEC_V19.isa
+
+ROM_BASE = _ROM.start
+ROM_SIZE = _ROM.size
 
 
 class AsmError(Exception):
@@ -419,7 +424,7 @@ class _Assembler:
                 self.cond.append(((known if d0 == ".ifdef" else not known), True))
             else:
                 v = self.ev(arg, need=True)
-                v = v - 0x10000 if v & 0x8000 else v
+                v = v - (1 << ISA.word_bits) if v & ISA.sign_bit else v   # 16-bit sign extension, from the profile (ticket 03)
                 ok = {".if": v != 0, ".ifne": v != 0, ".ifeq": v == 0, ".ifgt": v > 0, ".iflt": v < 0,
                       ".ifge": v >= 0, ".ifle": v <= 0}[d0]
                 self.cond.append((ok, True))

@@ -94,6 +94,7 @@ from __future__ import annotations
 import heapq
 from dataclasses import dataclass, field
 
+from ..platform import TSMEC_V19
 from .hc11mini import CPU
 
 # ---- the register block, addresses from the firmware's own CPU_* equates
@@ -142,7 +143,7 @@ EXPECTED_HANDLERS = {
 PRIORITY = ("COP", "IRQ", "RTI", "TOI", "OC5", "OC4", "OC3", "OC2", "OC1",
             "IC3", "IC2", "IC1", "SPI", "SCI")
 
-CODE_LO, CODE_HI = 0x8000, 0xFEA0        # image start .. before vectors/copyright
+CODE_LO, CODE_HI = TSMEC_V19.need_window("rom").start, 0xFEA0   # image start .. before vectors/copyright
 RTI_RATES = (8192, 16384, 32768, 65536)  # E cycles per RTR setting: 4.1/8.2/16.4/32.8 ms
 
 

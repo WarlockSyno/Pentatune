@@ -24,7 +24,10 @@ from pathlib import Path
 from ..build import asm6811
 from ..cal import binimage, timing
 from ..cal.parser import CalFile
+from ..platform import TSMEC_V19
 from .hc11mini import CPU
+
+_ROM_BASE = TSMEC_V19.need_window("rom").start   # image offset 0 (ticket 03)
 
 
 @dataclass
@@ -41,7 +44,7 @@ class Firmware:
             p.write_bytes(cal.text().encode("latin-1"))
             res = asm6811.assemble(asm, p)
         self.image = res.image
-        self.code_start = 0x8000 + len(binimage.cal_bytes(cal))
+        self.code_start = _ROM_BASE + len(binimage.cal_bytes(cal))
         self.symbols = res.symbols
         self._lower = {k.lower(): v for k, v in res.symbols.items()}
         self._names = {}
@@ -65,7 +68,7 @@ class Firmware:
         for name, v in inputs.items():
             cpu.m[self.addr(name)] = v & 0xFF
         steps = cpu.call(self.addr(routine), max_steps)
-        writes = [(self._names.get(a, f"{a:#06x}"), v) for a, v in cpu.writes if a < 0x8000]
+        writes = [(self._names.get(a, f"{a:#06x}"), v) for a, v in cpu.writes if a < _ROM_BASE]
         return RunResult(steps, {o: cpu.m[self.addr(o)] for o in outputs}, writes)
 
     # ----- spark -----

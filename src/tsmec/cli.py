@@ -356,7 +356,7 @@ def _main(argv: list[str] | None) -> int:
     if a.cmd == "bin":
         from .build import checksum, signatures
         img = Path(a.bin).read_bytes()
-        if len(img) != 0x8000:
+        if len(img) != checksum.ROM_SIZE:
             raise CliUsageError(f"{a.bin}: not a 32K ROM image ({len(img)} bytes, expected 32768)")
         print(f"checksum: {'OK' if checksum.is_valid(img) else 'BAD (fault 53)'}")
         rv = checksum.reset_vector(img)

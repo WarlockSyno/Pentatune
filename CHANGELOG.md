@@ -7,6 +7,9 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Changed
+- **Memory-map constants come from the platform profile** (ECU-agnostic program, Phase 0 ticket 03): the bare `0x8000` (ROM/bank base), `0xFF50` (MPTune's checksum fix-up byte) and `0x8F00` (the OUTMAP router slot) literals are gone from `src/tsmec/` — build (checksum, golden, router, asm6811, s19), the emulators (hc11mini, hardware, firmware, scenarios, races, replay_check, lint, footprint, diffharness), the devices (Ostrich, One ROM, RBCP logging, hwcheck, bench kit), and the cal/CLI/GUI image-size checks now resolve them from the `tsmec-v19` profile's windows, image layouts and checksum model. Numbers are unchanged: `tsmec bin`/`build` outputs and the v19 golden set stay byte-identical. New in the profile schema: `ImageLayout` + `Platform.image_layouts` encode the CPU address -> file-offset mapping as data (a 32K BIN's offset 0 is CPU 0x8000; a 64K dump carries it at 0x8000 — the decision ticket 01's review deferred), `Platform.need_window` refuses a missing window loudly, and `Isa.sign_bit` replaces the `& 0x8000` flag-arithmetic masks with `1 << (word_bits - 1)`. `tests/test_memmap_profile.py` enforces the literal ban at the token level (comments and docstrings may still quote the addresses); `tests/test_platform.py`'s drift guard now pins the code's constants to the profile from the code side.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed

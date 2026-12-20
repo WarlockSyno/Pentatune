@@ -30,12 +30,13 @@ from contextlib import contextmanager
 
 from .build import checksum
 from .cal.parser import CalFile
+from .platform import TSMEC_V19
 
 log = logging.getLogger(__name__)
 
 BAUD = 921600
-ROM_SIZE = 0x8000
-ROM_BASE = 0x10000 - ROM_SIZE
+ROM_SIZE = TSMEC_V19.need_window("rom").size   # the image the Ostrich serves is the ROM window (ticket 03)
+ROM_BASE = 0x10000 - ROM_SIZE                  # the device's 64K window, ROM at the top, as MPTune pages it
 BLOCK = 0x1000          # bulk transfer size, as MPTune uses
 SMALL_MAX = 255         # largest 'W' / 'R' payload we send in one command
 OK = ord("O")

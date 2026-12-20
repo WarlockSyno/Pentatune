@@ -24,7 +24,10 @@ from pathlib import Path
 from ..build import asm6811
 from ..cal import binimage
 from ..cal.parser import CalFile
+from ..platform import TSMEC_V19
 from .decode import Insn, decode
+
+_ROM_BASE = TSMEC_V19.need_window("rom").start   # image offset 0 (ticket 03)
 
 RAM_END = 0x100
 CODE_END = 0xFEA0                 # copyright strings and vectors after this
@@ -154,7 +157,7 @@ def _ram_names(asm_text: str) -> dict[int, str]:
 def _table_spans(cal: CalFile, symbols: dict[str, int]) -> list[tuple[int, int, str]]:
     lower = {k.lower(): v for k, v in symbols.items()}
     starts = sorted((lower[t.label.lower()], t.cname) for t in cal.tables if t.label.lower() in lower)
-    end = 0x8000 + len(binimage.cal_bytes(cal))
+    end = _ROM_BASE + len(binimage.cal_bytes(cal))
     return [(a, (starts[i + 1][0] if i + 1 < len(starts) else end), n) for i, (a, n) in enumerate(starts)]
 
 
@@ -331,9 +334,9 @@ def analyse(asm: str | Path, cal_path: str | Path, subfeatures: dict[str, str] |
     cal = CalFile.load(cal_path)
     res = asm6811.assemble(asm, cal_path)
     mem = bytearray(0x10000)
-    mem[0x8000:] = res.image
+    mem[_ROM_BASE:] = res.image
     sym = {k.lower(): v for k, v in res.symbols.items()}
-    code_lo = 0x8000 + len(binimage.cal_bytes(cal))
+    code_lo = _ROM_BASE + len(binimage.cal_bytes(cal))
     labels = {v for v in res.symbols.values() if code_lo <= v < CODE_END}
     names = _labels(res.listing, code_lo)
     w = _Walker(mem, labels, code_lo)

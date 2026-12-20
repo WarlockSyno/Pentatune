@@ -39,8 +39,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .channels import Channel
+from ..platform import TSMEC_V19 as _V19
 
-ROM_BASE = 0x8000
+ROM_BASE = _V19.need_window("rom").start     # ECU address of image offset 0 (ticket 03)
 CODE_ORG = 0xF000
 BCH = 0xFC00                 # back-channel (4-byte aligned), ROM offset 0x7C00
 BCH_SIZE = 16

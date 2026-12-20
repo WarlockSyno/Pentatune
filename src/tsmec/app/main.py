@@ -2501,7 +2501,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         if not path:
             return
         img = Path(path).read_bytes()
-        if len(img) != 0x8000:
+        if len(img) != checksum.ROM_SIZE:
             QMessageBox.warning(self, "Ostrich", f"Expected a 32K BIN, got {len(img)} bytes.")
             return
         work = self._banks()[0]

@@ -12,9 +12,13 @@ Two sources:
 """
 from __future__ import annotations
 
+from ..platform import TSMEC_V19
 from .curves import has_slope
 from .model import Kind, Table
 from .parser import CalFile
+
+# Where the view defaults to when nothing is selected yet: the start of the calibration.
+_ROM_BASE = TSMEC_V19.need_window("rom").start
 
 ATMOSPHERIC = 14.7
 
@@ -89,8 +93,8 @@ class TraceMap:
                 for k in range(d.size):
                     self.at[addr + k] = hit
         self.cal = cal
-        self.lo = min(self.at) if self.at else 0x8000
-        self.hi = max(self.at) if self.at else 0x8000
+        self.lo = min(self.at) if self.at else _ROM_BASE
+        self.hi = max(self.at) if self.at else _ROM_BASE
 
     def active(self, hits: list[int]) -> dict[str, int]:
         """Table -> active point, from a batch of trace hits (the last slope or y read wins)."""

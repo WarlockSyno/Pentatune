@@ -20,9 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..fsutil import atomic_write
+from ..platform import TSMEC_V19
 from .parser import CalFile
 
-ROM_BASE = 0x8000
+ROM_BASE = TSMEC_V19.need_window("rom").start    # image offset 0 (ticket 03)
 
 
 def image_values(cal: CalFile, image: bytes) -> dict[str, list[int]]:

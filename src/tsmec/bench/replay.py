@@ -29,7 +29,10 @@ from ..logger.protocol import (CMD_CONFIRM, CMD_EXIT, CMD_HISPEED, HIGH_BAUD, LO
                                SmecLink)
 from ..logger.wideband import AemParser, InnovateParser
 from ..ostrich import Ostrich, ROM_SIZE, SimulatedOstrich
+from ..platform import TSMEC_V19
 from .fixtures import Fixture, FixtureError
+
+_ROM_BASE = TSMEC_V19.need_window("rom").start   # a capture without an address sits at image offset 0 (ticket 03)
 
 TOL = 1e-6
 
@@ -237,7 +240,7 @@ def replay_ostrich(fx: Fixture) -> dict:
             raise ReplayError(f"{cap.name}: an empty retry transcript")
         final_req = cap.exchanges[-1][0]
         data = final_req[5:-1]                 # the ZW request's block bytes (header + data + checksum)
-        dev._write_block_once_more(cap.address or 0x8000, data, 1, 1)
+        dev._write_block_once_more(cap.address or _ROM_BASE, data, 1, 1)
         port.assert_done()
         out["captures"].append(cap.name)
         out["retry"] = True
