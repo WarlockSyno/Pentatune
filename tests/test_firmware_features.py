@@ -153,6 +153,57 @@ def test_tuning_mode_round_trip(cal, car_mpt):
         tm.disable(cal)
 
 
+def test_tuning_mode_line_is_a_plain_comment(synth_lf):
+    cal = CalFile.load(synth_lf)
+    before = cal.text()
+    stock = {s.table: cal.raw(s.table) for s in tm.SETTINGS
+             if s.table in cal.by_name and cal.by_name[s.table].data}
+    tm.enable(cal)
+    assert tm.is_enabled(cal)
+    assert tm.saved(cal) == stock                                     # the stock bytes, kept verbatim
+    line = next(l for l in cal.lines if tm.TAG_LINE_RE.match(l))
+    assert line.startswith(";" + tm.TAG_NEW + " ")                    # the new plain-comment form
+    assert tm.TAG_NEW not in cal.header_lines                         # never parsed as an ';mp' tag
+    cal.save()
+    again = CalFile.load(synth_lf)
+    assert tm.is_enabled(again) and tm.saved(again) == stock          # survives the save/reload
+    tm.disable(again)
+    assert again.text() == before                                     # every byte back, the line gone
+    with pytest.raises(ValueError):
+        tm.disable(again)
+
+
+def test_tuning_mode_still_reads_the_legacy_mptuningmode_line(synth_lf):
+    cal = CalFile.load(synth_lf)
+    before = cal.text()
+    stock = {s.table: cal.raw(s.table) for s in tm.SETTINGS
+             if s.table in cal.by_name and cal.by_name[s.table].data}
+    legacy = ";mptuningmode " + ",".join(f"{k}=0x{v:02X}" for k, v in stock.items())
+    cal.replace_lines(tm._insert_at(cal), 0, [legacy])                # hand-written, as an older Pentatune saved it
+    assert tm.is_enabled(cal) and tm.saved(cal) == stock              # detected and parsed like before
+    cal.save()
+    again = CalFile.load(synth_lf)
+    assert again.header_lines.get(tm.TAG) is not None                 # the parser registered the legacy ';mp' tag
+    tm.disable(again)
+    assert again.text() == before                                     # line removed, bytes restored
+    assert tm.TAG not in again.header_lines and tm.TAG not in again.header   # stale registration forgotten
+    cal.undo()
+    assert cal.text() == before and not tm.is_enabled(cal)
+    with pytest.raises(ValueError):
+        tm.disable(cal)
+
+
+def test_tuning_mode_writes_outside_mptunes_mp_namespace(synth_lf):
+    # MPTune warns "Unknown table definition code" about any ';mp...' code it does not know, so
+    # whatever enable() writes must stay out of that vocabulary. Guard this forever.
+    cal = CalFile.load(synth_lf)
+    tm.enable(cal)
+    written = [l for l in cal.lines if tm.TAG_LINE_RE.match(l)]
+    assert len(written) == 1
+    assert not written[0].startswith(";mp")
+    assert not tm.TAG_NEW.startswith("mp")
+
+
 @needs_asm
 def test_adaptive_channels():
     chans = tm.adaptive_channels(ASM, 3.0)

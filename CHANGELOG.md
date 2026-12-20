@@ -7,6 +7,9 @@ work landed on `main`.
 
 ## [Unreleased]
 
+### Fixed
+- **Tuning mode no longer trips MPTune's "Unknown table definition code" warning** (tuningmode-mptune-warning ticket 01). The saved-stock-values bookkeeping line `enable()` writes used the `;mp` tag namespace (`;mptuningmode NAME=0xNN,...`), which MPTune reserves for itself, so every re-open of a tuning-mode tune in MPTune printed `Warning->Unknown table definition code at location 7, code = tuningmode` - cosmetic, but it reads like corruption. The line is now a plain comment, `;pentatune-tuningmode NAME=0xNN,...`, outside that vocabulary, so MPTune has no unknown tag to complain about [inferred: plain comments round-trip MPTune untouched, like the template revision blocks; the Windows-bench open/re-save check is still pending]. `is_enabled()`, `saved()` and `disable()` read both forms, so tunes saved by earlier versions still detect and restore, and `disable()` removes whichever form it finds (still forgetting the stale header entry the parser registered for the legacy tag). Which bytes tuning mode writes is unchanged, and an untouched tune still saves byte for byte.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed
