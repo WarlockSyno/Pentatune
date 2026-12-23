@@ -7,6 +7,8 @@ work landed on `main`.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-22
+
 ### Added
 - **File > Close calibration (Ctrl+W)** closes the open tune and returns to the start page, and the next launch opens nothing - the auto-reopen of the last tune now stops the moment you close it, instead of only when you replace it or quit. Closing never writes the tune and never removes it from the start page's recent list; its only disk writes are removing the session keys (`last_cal`, and the per-tune editor-restore keys). Opening another tune or a BIN while an Ostrich/One ROM is still connected now asks once before swapping away - the device keeps serving the last-uploaded image whatever the editor shows - and Close asks the same question. Cancel at either prompt (unsaved changes, device warning) leaves everything exactly as it was; a running log or replay keeps running; Quit is unchanged and still disconnects the device.
 
