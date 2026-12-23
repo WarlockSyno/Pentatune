@@ -153,6 +153,30 @@ class TuneTab(QWidget):
     def load(self, path: str):
         self.set_cal(CalFile.load(path))
 
+    def unload(self):
+        """Back to the exact no-tune state (File > Close calibration): empty tree, no pins, no
+        history, no saved baseline. set_cal cannot take None (notes/locks read cal.path), so this
+        is the explicit inverse of a load; the main window puts the start page back in the editor
+        right after."""
+        self.cal = None
+        self.dirty = False
+        self.saved = None
+        self.notes = {}
+        self.history, self.hpos = [], -1
+        self._navigating = False
+        self.follow = "off"
+        self.ost_values = None
+        self.bin_values = None
+        self.groups = {}
+        self.desc_overrides = {}
+        self._calc_names = set()
+        while self.pinned.count():
+            self._unpin(0)
+        self.tree.clear()
+        self.items.clear()
+        self.search.clear()
+        self.changed_only.setChecked(False)
+
     def set_cal(self, cal: CalFile, dirty: bool = False):
         if cal is not self.cal:
             from ..cal import editstate, locks, tablenotes

@@ -262,8 +262,61 @@ class DocumentMixin:
         if not self._maybe_save():
             return
         path, _ = QFileDialog.getOpenFileName(self, "Open calibration", "", "Calibration (*.mpt *.tpl);;All files (*)")
-        if path:
+        if path and self._tune_swap_guard("open another calibration"):
             self._load(path)
+
+    def close_cal(self):
+        """File > Close calibration (Ctrl+W): back to the start page, and the next launch opens
+        nothing. Never writes the tune and never touches the recent list — its only disk writes
+        are the session keys it removes, so startup has no last_cal to reopen."""
+        if not self.tune.cal:
+            return
+        if not self._maybe_save():
+            return          # cancelled or the save failed: the tune stays exactly as it was
+        if not self._tune_swap_guard("close the calibration"):
+            return          # a device is still serving this tune: the user keeps it loaded
+        crash.crumb(f"closed tune {self.tune.cal.path.name}")
+        self._unload_tune()
+
+    def _tune_swap_guard(self, action: str) -> bool:
+        """Shared gate for every path that swaps or abandons a tune while a device is connected
+        (Close calibration, Open calibration..., Open BIN as template): the device keeps serving
+        the last-uploaded image whatever the editor shows, so say so once and let the user decide.
+        True = carry on. No tune open means nothing is being abandoned, so no warning. Quit is not
+        a caller: closing the window disconnects the device anyway."""
+        if self.tune.cal is None:
+            return True
+        info = self._hw_info()
+        if info is None:
+            return True
+        box = QMessageBox(QMessageBox.Question, "Device still connected",
+                          f"The {info.name} is still connected and serving this tune's last-uploaded "
+                          f"image.\n\n{action.capitalize()} anyway?", parent=self)
+        proceed = box.addButton(f"{action.split()[0].capitalize()} anyway", QMessageBox.AcceptRole)
+        cancel = box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is proceed
+
+    def _unload_tune(self):
+        """The inverse of _loaded(): every consumer back to its no-tune state, then the start page.
+        Keeps the recent list (the way back), the ASM/port/unit settings, any device connection and
+        any live log or replay; wipes the per-session state (a close is a clean slate)."""
+        self.tune.unload()
+        self.log.set_cal(None)
+        self.analyze.hist.set_cal(None)
+        self.undo_panel.set_cal(None)
+        self.tuning_act.setChecked(False)
+        for key in ("last_cal", "ui/last_cal_path", "ui/pinned", "ui/last_table"):
+            self.settings.remove(key)
+        self._title()
+        self._sync_hardware_ui()
+        # follow mode off without set_follow()'s set_live() side path (the tune is gone; _follow
+        # guards on self.cal, but the combo and the radio must move too)
+        self.follow_box.setCurrentIndex(self.follow_box.findData("off"))
+        self.follow_acts["off"].setChecked(True)
+        self.show_start_page()
+        self.statusBar().showMessage("No calibration open")
 
     def _load(self, path: str):
         try:
@@ -322,6 +375,8 @@ class DocumentMixin:
             return
         bin_path, _ = QFileDialog.getOpenFileName(self, "Open BIN", "", "ROM image (*.bin);;All files (*)")
         if not bin_path:
+            return
+        if not self._tune_swap_guard("open a BIN as a new tune"):
             return
         tmpl = self._template("Open BIN")
         if not tmpl:

@@ -378,6 +378,7 @@ class MainWindow(DocumentMixin, QMainWindow):
         act(m, "Open calibration...", self.open_cal, QKeySequence.Open, tb=True)
         self._tune_actions.append(act(m, "Save", self.save, QKeySequence.Save, tb=True))
         self._tune_actions.append(act(m, "Save as...", self.save_as, QKeySequence.SaveAs))
+        self._tune_actions.append(act(m, "Close calibration", self.close_cal, "Ctrl+W"))
         act(m, "Open BIN with a tune as template...", self.open_bin)
         m.addSeparator()
         self._tune_actions.append(act(m, "Compare with...", self.compare, tb=True))
